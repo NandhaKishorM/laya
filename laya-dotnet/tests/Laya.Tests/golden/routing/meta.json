@@ -7,8 +7,8 @@
     "shortlist_probe": "Non-finite floats (NaN, +Inf, -Inf) inside a case's 'vectors' matrix are encoded as the JSON strings \"nan\", \"inf\", \"-inf\" because JSON has no native literal for them; a case with vectors=null is a k>=n passthrough case where embed_fn must never be called."
   },
   "counts": {
-    "lang_probe": 246,
-    "route_probe": 142,
+    "lang_probe": 261,
+    "route_probe": 159,
     "route_batch_probe": 10,
     "route_batch_probe_errors": 6,
     "confidence_probe_scalars": 18,
@@ -32,7 +32,7 @@
     "email_probe_state": 22,
     "shortlist_probe": 22,
     "hashing_embedder_probe": 22,
-    "lang_explain_probe": 305,
+    "lang_explain_probe": 320,
     "route_explain_probe": 26,
     "route_batch_explain_probe": 5,
     "predict_batch_diagnostics_probe": 17,

@@ -37,6 +37,14 @@ goldens: 0.5.12).
   the router already ran. `LayaRouterOptions.EngineOptions` refuses hooks, as Python refuses them in `agent_kwargs`. The route and
   route-batch hook cases Python recorded in `laya-go/fixtures/go_extra.json` are replayed without a checkpoint. Existing
   signatures are unchanged.
+- Question-level option ordering, Python's `option_order` (agent.py `_check_question`, common.py
+  `build_sequence` / `unpermute_probs`): `ChoiceQuestion`, `ScoreQuestion` and `NoulQuestion` gain
+  `WithOptionOrder(...)` (a copy of the question) and `Question.OptionOrder`. Slot `s` shows option
+  `order[s]`; the softmax runs over the row in slot order and is scattered back to option order before the
+  answer, the temperature bucket and the abstention gate are computed. An order that is not a permutation of
+  the option indices is rejected by `Predict`, `PredictBatch` and `PredictLong` with Python's text, naming
+  the question. `LayaRouter` batch grouping includes the order, and `LayaShortlist.Predict` drops the order of a
+  choice it narrows with Python's warning. Existing signatures are unchanged.
 - `LayaEngine.PredictBatch` (`ILayaBatchPredictor`), `LayaBatchOptions` (`BatchSize`, `SortByLength`),
   `LayaRouter.PredictBatch` and `LayaRouter.RouteBatch` over `LayaBatchRequest`, ported from Python
   `ONNXAgent.predict_batch` and `Router.predict_batch` / `route_batch`: shared forward passes, `batch_size`
@@ -183,5 +191,5 @@ goldens: 0.5.12).
 
 ### Known gaps
 
-- Python-only opt-in features are not yet ported: question option ordering, digest controls, the router's hooks and
+- Python-only opt-in features are not yet ported: digest controls, the router's hooks and
   calibration binning (`load_calibration`). Batching and engine hooks are ported.

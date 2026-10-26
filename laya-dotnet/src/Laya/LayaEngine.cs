@@ -330,6 +330,15 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
         return InferStates(EncodeStates(states, questions, call), questions, diagnostics, call.Lang);
     }
 
+    /// <summary>
+    /// The part of Python's <c>_check_question</c> a typed question can still fail: its option order,
+    /// checked over the questions in declaration order before any is tokenized (onnx_agent.py:600, :882).
+    /// </summary>
+    private static void CheckQuestions(QuestionSet questions)
+    {
+        foreach (var (id, question) in questions) question.CheckOptionOrder(id);
+    }
+
     private IReadOnlyList<EncodedState> EncodeStates(IReadOnlyList<object?> states, QuestionSet questions, CallSettings call)
     {
         var ids = questions.Ids;
@@ -450,6 +459,8 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
                 ? byBucket
                 : langTemperature.Temperature[(int)question.Type];
         var p = Calibration.Probabilities(rowLogits, k, scale);
+        // The row comes back in slot order; everything below indexes by option (onnx_agent.py:813).
+        p = Question.Unpermute(p, question.OptionOrder);
         var answerConfidence = Calibration.AnswerConfidence(p, k);
         if (binningMap is not null && langTemperature is null)
             answerConfidence = CalibrationFile.ApplyBinning(answerConfidence, bucket, binningMap);

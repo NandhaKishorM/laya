@@ -185,6 +185,8 @@ public sealed partial class LayaEngine
         if (_fakeInference is not null) return _fakeInference(list, questions, call.MaxLen, call.HeadMaxLen);
         // onnx_agent.py:415: no questions is an empty answer set per state, not an error.
         if (questions.Count == 0) return PredictStates(list, questions, diagnostics: true, call);
+        // onnx_agent.py:882: every question is validated once (after the empty case), before anything is tokenized.
+        CheckQuestions(questions);
         return BatchPlanning.Execute<EncodedState, LayaResult>(
             list, batchSize, sortByLength,
             part => EncodeStates(part, questions, call),
@@ -200,6 +202,8 @@ public sealed partial class LayaEngine
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
         if (aggregate != "auto")
             throw new ArgumentException("predict_long: only aggregate='auto' is supported", nameof(aggregate));
+        // onnx_agent.py:600: validated before the window budget is sized and before any start hook runs.
+        CheckQuestions(questions);
 
         int budget, step, room;
         int[] stateIds;

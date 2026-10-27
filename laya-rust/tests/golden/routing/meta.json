@@ -31,6 +31,10 @@
     "lang_explain_probe": 320,
     "route_explain_probe": 26,
     "route_batch_explain_probe": 5,
-    "predict_batch_diagnostics_probe": 17
+    "predict_batch_diagnostics_probe": 17,
+    "revision_probe_resolve": 33,
+    "revision_probe_verify": 64,
+    "revision_probe_digests_from_env": 24,
+    "revision_probe_merge": 11
   }
 }

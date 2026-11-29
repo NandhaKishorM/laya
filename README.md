@@ -68,11 +68,6 @@ Python 3.10 or newer. Optional extras (HTTP server, MCP, LangChain, ONNX, images
 - **Abstain and unbound**, explained below.
 - **Physics, not text generation.** Each candidate answer is a valley; the input is a particle that rolls and settles in one. Deterministic, constant cost, nothing generated.
 - **Any LLM as the reader.** One small decision engine on top of a frozen reader, from 0.8B to 27B.
-- **Continuous learning** (`pip install vegaml-learn`, noncommercial licence, see the note below). `from laya import Learner`: it answers from day one and learns from every answer your team confirms, on your own machine, in seconds on a CPU with no fine-tuning.
-- **A teacher for what it is unsure of.** `laya.Escalator(learner, teacher)` sends only the records it abstains on, finds unbound or is not yet sure of to your teacher (a review queue, a rules engine, or a model you serve yourself with `laya.vllm_teacher`), serves that answer and learns from it, so the teacher is needed less and less. [Guide](https://github.com/NandhaKishorM/laya/blob/main/docs/vegaml.md#a-teacher-for-what-it-is-unsure-of).
-
-> [!IMPORTANT]
-> **laya is Apache 2.0, free for any use. Continuous learning is not.** `laya.Learner`, `laya.Escalator` and `laya.vllm_teacher` need the separate package `vegaml-learn`, which is **noncommercial only** (PolyForm Noncommercial 1.0.0). Research, study, personal projects, charities, schools and government are free. Using it in a company, a product or a paid service needs a commercial licence: [embedding.in/licence](https://embedding.in/licence), or write to [nandakishor@embedding.in](mailto:nandakishor@embedding.in). Everything else in laya is unaffected.
 
 ### How abstain and unbound work
 
@@ -84,17 +79,6 @@ The input is placed as a particle in a small decision space where every candidat
 - **`route`**: what to do with it, `auto` or `review`. Without labels, `review` when it abstains or the set holds more than one option. With labels (`agent.fit` / `agent.calibrate`), a band placed where precision holds at 95% on your rows decides. Gate on `route`, never on a confidence number.
 
 ### Benchmarks at a glance
-
-**Continuous learning.** 14 decision templates (31 questions), each starting from about 600 generated examples, then learning from confirmed answers; scored on 60 held-out rows per template.
-
-| | day one | after 40 confirmed answers | after 120 |
-|---|---|---|---|
-| laya, `laya.Learner` | 84.7% | 91.6% | **96.0%** |
-| Jev 1.14, confirmed answers written into its criteria | **89.5%** | 91.5% | 92.6% |
-
-Jev leads on day one (23 of 31 questions); they are level at 40; laya leads at 120 (12 wins, 7 losses, 12 ties). Jev cannot be taught, only prompted, and is a hosted API (364 ms a request from India).
-
-**What learning costs.** laya learns from 300 answers in 34 s on 8 CPU threads, with no GPU (0.72 s an answer, 6.4 GB of RAM; on a GPU 40 ms and 2 GB). Fine-tuning the classic encoder on the same 300 rows takes 89 s on a GPU with 9 GB and rewrites all 421M weights.
 
 **Learning from a stream, November 2026** (4B reader, held-out rows):
 
@@ -320,6 +304,11 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
 
+## What's new in 0.5.7
+
+* `laya.Learner`, `laya.Escalator` and `laya.vllm_teacher` are removed, and laya now needs vegaml 0.20 or
+  later. Nothing else changes.
+
 ## What's new in 0.5.6
 
 * **Schema answers stay inside the schema** (#1544): a `choice` answer that matches none of a field's
@@ -334,11 +323,6 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 From 0.5.5: the paper is cited at the top of this README
 ([doi:10.20944/preprints202611.0781.v1](https://doi.org/10.20944/preprints202611.0781.v1)).
-
-From 0.5.4: **continuous learning has its own package and licence.** `laya.Learner`, `laya.Escalator` and
-  `laya.vllm_teacher` now come from `pip install vegaml-learn`, which is free for noncommercial use
-  (PolyForm Noncommercial 1.0.0); commercial use needs a [paid licence](https://embedding.in/licence). Your code does not change. Without the package, each one says
-  how to install it. laya itself stays Apache 2.0.
 
 From 0.5.3: a choice label comes back exactly as you wrote it on the new engine (#1519), and short
 unaccented Spanish and Portuguese route to the multilingual checkpoint (#1526).
@@ -1710,7 +1694,7 @@ scheduled workflow evaluates the English checkpoint against the committed baseli
 
 ## Benchmarks: the classic laya checkpoints
 
-The new engine's numbers, including continuous learning, are in [Benchmarks at a glance](https://github.com/NandhaKishorM/laya#benchmarks-at-a-glance) at the top. This section measures the classic encoder checkpoints.
+The new engine's numbers are in [Benchmarks at a glance](https://github.com/NandhaKishorM/laya#benchmarks-at-a-glance) at the top. This section measures the classic encoder checkpoints.
 
 Community diagnostics: [Chinese workplace decisions (Feishu-style)](https://github.com/NandhaKishorM/laya/blob/main/research/benchmarks/feishu_zh/README.md) · [中文说明](https://github.com/NandhaKishorM/laya/blob/main/research/benchmarks/feishu_zh/README.zh-CN.md). Includes frozen synthetic cases, archived paired Laya/Jev responses, and an offline audit; separate from the benchmark suites below. Also [Chinese short-command routing](https://github.com/NandhaKishorM/laya/blob/main/research/benchmarks/zh_short_commands/README.md) · [中文说明](https://github.com/NandhaKishorM/laya/blob/main/research/benchmarks/zh_short_commands/README.zh-CN.md): 18 frozen commands and a seven-rung ablation of the documented prompt guidance, which locates the accuracy loss on the four-question path rather than the six-option one.
 
@@ -2037,7 +2021,4 @@ If Laya helps your research or products, consider supporting independent researc
 
 ## License
 
-Apache 2.0. Developed by Convai Innovations. Continuous learning (`laya.Learner`, `laya.Escalator`,
-`laya.vllm_teacher`) needs the separate vegaml-learn package, which is free for noncommercial use under the
-PolyForm Noncommercial License 1.0.0; commercial use of it needs a paid licence:
-[embedding.in/licence](https://embedding.in/licence) or nandakishor@embedding.in.
+Apache 2.0. Developed by Convai Innovations.

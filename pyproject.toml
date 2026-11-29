@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "laya"
-version = "0.5.6"
+version = "0.5.7"
 description = "Fast, non-autoregressive System 1 decision engine with calibrated probabilities"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -34,9 +34,7 @@ dependencies = [
     # abstain and unbound flags, heads fitted on your labels, a refit calibration, 73k tokens of context,
     # images and speech. A core dependency since 0.4.23 so a plain `pip install laya` carries it; the module
     # itself is imported only when the argument is given, so `import laya` stays as light as before.
-    # Continuous learning (`laya.Learner`) is the separate vegaml-learn package (noncommercial licence) and is
-    # deliberately not a dependency or an extra: a user installs it by name.
-    "vegaml>=0.18.0",
+    "vegaml>=0.20.0",
     # Verifies the Ed25519 signature on policies exported from Embedding Studio (laya/policy.py).
     "cryptography>=41",
 ]

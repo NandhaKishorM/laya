@@ -123,7 +123,7 @@ function isHookLike(item: unknown): item is Hook {
   return (
     typeof item === "object" &&
     item !== null &&
-    HOOK_EVENTS.some((e) => typeof (item as Record<string, unknown>)[e] === "function")
+    HOOK_EVENTS.some((e) => (item as Record<string, unknown>)[e] != null)
   );
 }
 
@@ -172,6 +172,13 @@ export function normaliseHooks(
       throw new TypeError(
         `a hook must implement at least one hook method (${HOOK_EVENTS.join(", ")})`,
       );
+    }
+    // Python refuses a non-callable event attribute; dispatch would skip it, so it never fired.
+    for (const e of HOOK_EVENTS) {
+      const method = (item as Record<string, unknown>)[e];
+      if (method !== undefined && method !== null && typeof method !== "function") {
+        throw new TypeError(`hooks entry ${typeName(item)}.${e} must be callable, got ${typeName(method)}`);
+      }
     }
     out.push(item as Hook);
   };

@@ -21,7 +21,7 @@
  */
 import type { QuestionDef } from "./agent.js";
 import type { PredictBatchOptions } from "./router.js";
-import { checkMinConfidence, flagLowConfidence } from "./common.js";
+import { checkMinConfidence, flagLowConfidence, pyRepr as pyValueRepr } from "./common.js";
 import type { MinConfidence } from "./common.js";
 
 export const MAX_PROPERTIES = 32;
@@ -201,6 +201,11 @@ function scoreField(path: string, name: string, prop: Record<string, unknown>, d
 
 const LOCAL_REFS: ReadonlyArray<readonly [string, string]> = [["#/$defs/", "$defs"], ["#/definitions/", "definitions"]];
 
+/** Python truthiness of a JSON value: null, false, 0, "", [] and {} are false; NaN is true. */
+const pyTruthy = (v: unknown): boolean =>
+  Array.isArray(v) ? v.length > 0 : isDict(v) ? Object.keys(v).length > 0
+    : typeof v === "number" ? v !== 0 : Boolean(v);
+
 const isDict = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
 const pyRepr = (v: unknown): string => (typeof v === "string" ? `'${v}'` : JSON.stringify(v));
@@ -253,7 +258,8 @@ function fieldFor(
       const { allOf: _allOf, ...outer } = p;
       return fieldFor(path, name, { ...wrapped[0], ...outer }, root, seen);
     }
-    const union = (p.anyOf ?? p.oneOf) as unknown[] | undefined;
+    // Python's `prop.get("anyOf") or prop.get("oneOf")`: an empty or falsy `anyOf` falls through.
+    const union = (pyTruthy(p.anyOf) ? p.anyOf : p.oneOf) as unknown[] | undefined;
     if (union !== undefined && Array.isArray(union)) {
       const branches = union.filter(
         (b) => b !== null && typeof b === "object" && !Array.isArray(b) && (b as Record<string, unknown>).type !== "null",
@@ -290,7 +296,7 @@ function fieldFor(
   if (jtype === "integer" || jtype === "number") return scoreField(path, name, p, description);
   if (jtype === "array") throw new SchemaError(`${path}: arrays are not supported; ask one field per element`);
   if (jtype === "object") throw new SchemaError(`${path}: nested objects are not supported; flatten the schema`);
-  throw new SchemaError(`${path}: unsupported schema ${JSON.stringify(p)}`);
+  throw new SchemaError(`${path}: unsupported schema ${pyValueRepr(p)}`);
 }
 
 /** Validate a JSON schema and return one planned field per property. */
@@ -367,7 +373,10 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
         // `score` is always the probability-weighted 0-based level index,
         // the same space `idx` is in above -- not an absolute field value --
         // so it is rounded on its own, with no `minimum` subtracted first.
-        idx = Math.round(Number(answer.score ?? 0.0));
+        // Python's `round()` breaks a tie to the even level (2.5 -> 2), Math.round upward.
+        const score = Number(answer.score ?? 0.0);
+        idx = Math.round(score);
+        if (Math.abs(score % 1) === 0.5 && idx % 2 !== 0) idx -= 1;
       }
       values[f.name] = (f.minimum ?? 0) + idx;
     } else {

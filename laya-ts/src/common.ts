@@ -486,6 +486,10 @@ export function resolveMinConfidence(
  * null means no usable number, never an unusable one, which is what lets the caller tell
  * "nothing to gate on" from "a gate ran".
  */
+/** Python's `isinstance(x, dict)` for a JSON-shaped value: an object that is not an array. */
+const isPlainDict = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+
 function gateConfidence(answer: Record<string, unknown>): number | null {
   const primary = answer.answer_confidence;
   if (typeof primary === "number" && Number.isFinite(primary)) return primary;
@@ -511,16 +515,16 @@ function gateConfidence(answer: Record<string, unknown>): number | null {
  * left on a reused payload (#910).
  */
 export function flagLowConfidence(
-  results: Array<Record<string, unknown>> | Record<string, unknown>,
+  results: object | readonly object[],
   minConfidence: MinConfidence,
 ): void {
   const isMap = typeof minConfidence === "object" && minConfidence !== null;
   const list = Array.isArray(results) ? results : [results];
   for (const res of list) {
     const answers = res && typeof res === "object" ? (res as Record<string, unknown>).answers : null;
-    if (!answers || typeof answers !== "object") continue;
-    for (const a of Object.values(answers as Record<string, unknown>)) {
-      if (!a || typeof a !== "object") continue;
+    if (!isPlainDict(answers)) continue;
+    for (const a of Object.values(answers)) {
+      if (!isPlainDict(a)) continue;
       const ansObj = a as Record<string, unknown>;
       const conf = gateConfidence(ansObj);
       if (conf === null) {
@@ -533,6 +537,45 @@ export function flagLowConfidence(
       } else {
         delete ansObj.low_confidence;
       }
+    }
+  }
+}
+
+/**
+ * The states `applyConfidenceGate` reports, and the only ones (Python `laya.confidence.GATE_STATES`).
+ * There is no "no gate configured" member: an ungated call writes nothing, so the presence of
+ * `abstention` is what tells a caller a gate ran.
+ */
+export const GATE_STATES = ["passed", "abstained", "unevaluated"] as const;
+export type GateState = (typeof GATE_STATES)[number];
+
+/**
+ * Report the confidence gate's state on every answer a gate was applied to (Python
+ * `laya.confidence.apply_confidence_gate`).
+ *
+ * With `minConfidence` set, every answer gets `abstention` -- `"abstained"` when it is flagged,
+ * `"unevaluated"` when it carries no usable confidence, `"passed"` otherwise -- and
+ * `abstention_threshold`, the threshold its own bucket was gated at. With it null or undefined
+ * this writes nothing, so an ungated call returns exactly the payload it did before. The flag
+ * itself stays `flagLowConfidence`'s, so the boolean and the state cannot drift apart.
+ */
+export function applyConfidenceGate(
+  results: object | readonly object[],
+  minConfidence?: MinConfidence | null,
+): void {
+  if (minConfidence === null || minConfidence === undefined) return;
+  flagLowConfidence(results, minConfidence);
+  const isMap = typeof minConfidence === "object";
+  const list = Array.isArray(results) ? results : [results];
+  for (const res of list) {
+    const answers = res && typeof res === "object" ? (res as Record<string, unknown>).answers : null;
+    if (!isPlainDict(answers)) continue;
+    for (const a of Object.values(answers)) {
+      if (!isPlainDict(a)) continue;
+      const ansObj = a as Record<string, unknown>;
+      ansObj.abstention = ansObj.low_confidence ? "abstained"
+        : gateConfidence(ansObj) === null ? "unevaluated" : "passed";
+      ansObj.abstention_threshold = isMap ? resolveMinConfidence(ansObj, minConfidence) : minConfidence;
     }
   }
 }

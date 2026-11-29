@@ -1,7 +1,7 @@
 import { analyse, validateExplain, type AnalyseOptions, type AnalyseResult } from "./lang.js";
 import { checkQuestion, type PredictOptions, type QuestionDef, type SystemOneResult } from "./agent.js";
 import { skippedLongResult, validateLongOptions, validateLongResult, type LongPredictOptions, type LongResult } from "./predict-long.js";
-import { checkMaxLoaded, checkMinConfidence, flagLowConfidence } from "./common.js";
+import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence } from "./common.js";
 import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
 import {
   HookRegistry,
@@ -817,9 +817,7 @@ export class Router extends HookRegistry {
       ctx.markElapsed();
       if (ctx.results !== null && (!scan || Array.isArray(ctx.results))) {
         ctx.usage = aggregateUsage(ctx.results);
-        if (mc !== null) {
-          flagLowConfidence(ctx.results as unknown as Record<string, unknown>[], mc);
-        }
+        applyConfidenceGate(ctx.results as unknown as Record<string, unknown>[], mc);
       }
       try {
         await dispatchAsync(active, "onPredictEnd", ctx, { raiseErrors, timeoutMs });
@@ -1010,7 +1008,7 @@ export class Router extends HookRegistry {
     const gate = (contexts: PredictContext[]): void => {
       if (mc === null) return;
       for (const ctx of contexts) {
-        if (ctx.results !== null) flagLowConfidence(ctx.results, mc);
+        if (ctx.results !== null) applyConfidenceGate(ctx.results, mc);
       }
     };
 

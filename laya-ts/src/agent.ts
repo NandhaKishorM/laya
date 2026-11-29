@@ -10,7 +10,7 @@ import {
   confidenceFromProbs,
   answerConfidence,
   checkMinConfidence,
-  flagLowConfidence,
+  applyConfidenceGate,
   renderCriterion,
   renderOptions,
   sequenceWithState,
@@ -19,7 +19,7 @@ import {
   tempBucket,
   unpermuteProbs,
 } from "./common.js";
-import type { BinningMap, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
+import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
 import type { Batch, SessionProvider } from "./providers.js";
 import type { OptionStabilityReport } from "./option-stability.js";
 import { predictLong, recordLongResults, finishLongResults, isLongCall, type LongPredictOptions, type LongResult } from "./predict-long.js";
@@ -60,6 +60,8 @@ export interface ChoiceAnswer {
   answer_confidence: number;
   action: ActionInfo;
   low_confidence?: boolean;
+  abstention?: GateState;
+  abstention_threshold?: number;
   reliability?: OptionStabilityReport;
 }
 
@@ -72,6 +74,8 @@ export interface ScoreAnswer {
   answer_confidence: number;
   action: ActionInfo;
   low_confidence?: boolean;
+  abstention?: GateState;
+  abstention_threshold?: number;
 }
 
 export interface NoulAnswer {
@@ -81,6 +85,8 @@ export interface NoulAnswer {
   answer_confidence: number;
   action: ActionInfo;
   low_confidence?: boolean;
+  abstention?: GateState;
+  abstention_threshold?: number;
 }
 
 export type SystemAnswer = ChoiceAnswer | ScoreAnswer | NoulAnswer;
@@ -625,9 +631,7 @@ export class Agent extends HookRegistry {
       ctx.markElapsed();
       if (ctx.results !== null && (!isLongCall(opts) || Array.isArray(ctx.results))) {
         ctx.usage = aggregateUsage(ctx.results);
-        if (mc !== null) {
-          flagLowConfidence(ctx.results as unknown as Record<string, unknown>[], mc);
-        }
+        applyConfidenceGate(ctx.results as unknown as Record<string, unknown>[], mc);
         recordLongResults(opts, ctx);
       }
       try {

@@ -21,7 +21,7 @@
  */
 import type { QuestionDef } from "./agent.js";
 import type { PredictBatchOptions } from "./router.js";
-import { checkMinConfidence, flagLowConfidence } from "./common.js";
+import { applyConfidenceGate, checkMinConfidence } from "./common.js";
 import type { MinConfidence } from "./common.js";
 
 export const MAX_PROPERTIES = 32;
@@ -477,7 +477,7 @@ export async function decide(
   }
   const result = await runner.predict(state, qs as Record<string, QuestionDef>, predictOpts);
   if (mc !== null && result && typeof result === "object") {
-    flagLowConfidence(result as Record<string, unknown>, mc);
+    applyConfidenceGate(result as Record<string, unknown>, mc);
   }
   const answers = result.answers ?? {};
   const values = fields ? project(answers, fields) : { ...answers };
@@ -570,7 +570,7 @@ export async function decideBatch(
   }
 
   if (mc !== null && Array.isArray(results)) {
-    flagLowConfidence(results as Record<string, unknown>[], mc);
+    applyConfidenceGate(results as Record<string, unknown>[], mc);
   }
 
   const one = (res: any) => {

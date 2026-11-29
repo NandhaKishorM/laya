@@ -306,8 +306,8 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 ## What's new in 0.5.7
 
-* `laya.Learner`, `laya.Escalator` and `laya.vllm_teacher` are removed, and laya now needs vegaml 0.20 or
-  later. Nothing else changes.
+* Three helpers that loaded a separate package are removed, and laya now needs vegaml 0.20 or later.
+  Nothing else changes.
 
 ## What's new in 0.5.6
 

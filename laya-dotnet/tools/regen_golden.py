@@ -25,6 +25,10 @@ Usage:
     # Everything: three checkpoints, split layouts and the routing goldens
     python laya-dotnet/tools/regen_golden.py
 
+    # The model-free batch goldens (golden-stub/): downloads only rl_agent_config.json and tokenizer/,
+    # no export, no weights, no torch graph
+    python laya-dotnet/tools/regen_golden.py --stub
+
     # One checkpoint, artifacts somewhere with room (each checkpoint is ~1-3 GB, fused + split)
     python laya-dotnet/tools/regen_golden.py --checkpoint english --artifacts-root D:/laya-artifacts
 
@@ -66,6 +70,7 @@ GOLDEN_ROOT = os.path.join(REPO, "laya-dotnet", "tests", "Laya.Tests", "golden")
 EXPORT_FUSED = os.path.join(TOOLS, "export_onnx.py")
 EXPORT_SPLIT = os.path.join(REPO, "laya-ts", "scripts", "export_onnx.py")
 DUMP_GOLDEN = os.path.join(TOOLS, "dump_golden.py")
+STUB_DIR = "onnx-stub"
 DUMP_ROUTING = os.path.join(TOOLS, "dump_routing_golden.py")
 DUMP_DIFFERENTIAL = os.path.join(TOOLS, "dump_differential_golden.py")
 DUMP_ROUND4 = os.path.join(TOOLS, "dump_round4_golden.py")
@@ -195,8 +200,11 @@ def verify_snapshot(directory, label, required=()):
             % (os.path.basename(__file__), label, "\n  ".join(problems)))
 
 
-def snapshot(name: str, revision: str) -> str:
-    """The pinned checkpoint directory in the Hugging Face cache (downloaded on first use)."""
+def snapshot(name: str, revision: str, stub: bool = False) -> str:
+    """The pinned checkpoint directory in the Hugging Face cache (downloaded on first use).
+
+    `stub` fetches only what the model-free stub needs: the config and the tokenizer.
+    """
     from huggingface_hub import snapshot_download
 
     from laya.router import DEFAULT_MODELS
@@ -209,13 +217,15 @@ def snapshot(name: str, revision: str) -> str:
         )
     prefix = (subfolder + "/") if subfolder else ""
     # A superset of what the two exporters ask for, so each of them hits the cache.
-    allow = [prefix + n for n in (
+    names = ("rl_agent_config.json", "tokenizer/*") if stub else (
         "rl_agent_config.json", "model.safetensors", "config.json",
         "tokenizer.json", "tokenizer/*", "encoder/*",
-    )]
+    )
+    allow = [prefix + n for n in names]
     root = snapshot_download(repo, revision=revision, allow_patterns=allow)
     directory = os.path.join(root, subfolder) if subfolder else root
-    verify_snapshot(directory, name, required=("rl_agent_config.json",))
+    required = ("rl_agent_config.json", os.path.join("tokenizer", "tokenizer.json")) if stub else ("rl_agent_config.json",)
+    verify_snapshot(directory, name, required=required)
     return directory
 
 
@@ -243,6 +253,22 @@ def export_split(name: str, root: str, model_dir: str, stamp: str, env: dict):
     shutil.rmtree(staging, ignore_errors=True)
     run([sys.executable, EXPORT_SPLIT, "--model-dir", model_dir, "--out-dir", staging], env=env)
     publish(staging, final, stamp)
+
+
+def stub_checkpoint(name: str, root: str, revision: str):
+    """Record the model-free batch goldens of one checkpoint from its config and tokenizer alone.
+
+    Nothing is exported and no weights are fetched. The config and tokenizer are copied to
+    `<root>/onnx-stub/<name>`, where the stub tests look for them (LAYA_ONNX_ROOT=<root>/onnx-stub).
+    """
+    print("\n=== %s (stub) ===" % name)
+    source = snapshot(name, revision, stub=True)
+    target = os.path.join(root, STUB_DIR, name)
+    shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
+    shutil.copy2(os.path.join(source, "rl_agent_config.json"), target)
+    shutil.copytree(os.path.join(source, "tokenizer"), os.path.join(target, "tokenizer"))
+    run([sys.executable, DUMP_GOLDEN, "--stub", "--checkpoint", name, "--onnx", target])
 
 
 def regen_checkpoint(name: str, root: str, revision: str, force: bool):
@@ -299,6 +325,12 @@ def main() -> int:
         action="store_true",
         help="Re-export even when a valid artifact directory already exists.",
     )
+    ap.add_argument(
+        "--stub",
+        action="store_true",
+        help="Record the model-free batch goldens (golden-stub/) instead: only the config and tokenizer "
+             "are fetched, nothing is exported. Combine with --checkpoint to pick checkpoints.",
+    )
     args = ap.parse_args()
 
     # The exporters print check marks; a Windows console code page cannot encode them.
@@ -308,12 +340,17 @@ def main() -> int:
         selected = CHECKPOINTS + ["routing"]
     checkpoints = [c for c in CHECKPOINTS if c in selected]
     root = os.path.abspath(args.artifacts_root)
+    if args.stub and "routing" in selected and "all" not in (args.checkpoint or ["all"]):
+        ap.error("--stub records checkpoints only; routing has no stub goldens")
 
     t0 = time.perf_counter()
     try:
         for name in checkpoints:
-            regen_checkpoint(name, root, args.revision, args.force_export)
-        if "routing" in selected:
+            if args.stub:
+                stub_checkpoint(name, root, args.revision)
+            else:
+                regen_checkpoint(name, root, args.revision, args.force_export)
+        if "routing" in selected and not args.stub:
             print("\n=== routing ===")
             run([sys.executable, DUMP_ROUTING, "--force"])
             run([sys.executable, DUMP_DIFFERENTIAL])
@@ -324,7 +361,8 @@ def main() -> int:
     finally:
         shutil.rmtree(os.path.join(root, ".partial"), ignore_errors=True)
 
-    print("\nregenerated %s in %.0f s" % (", ".join(checkpoints + (["routing"] if "routing" in selected else [])), time.perf_counter() - t0))
+    print("\nregenerated %s%s in %.0f s" % (", ".join(checkpoints + (["routing"] if "routing" in selected and not args.stub else [])),
+                                          " (stub)" if args.stub else "", time.perf_counter() - t0))
     return 0
 
 

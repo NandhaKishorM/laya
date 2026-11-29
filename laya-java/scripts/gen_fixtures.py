@@ -4046,9 +4046,16 @@ STRUCTURED_PROJECTIONS = [
      {"type": "object", "properties": {"tier": _sd_enum(["gold", None])}},
      {"tier": _sd_answer("choice", choice="null",
                          probabilities={"gold": 0.2, "null": 0.8})}),
-    # A label no option carries comes back as the label itself rather than raising -- the model
-    # is constrained to the options, so this is a contract for a hand-built answer.
-    ("choice-unknown-label-falls-back-to-the-label",
+    # A JSON null choice is the null option's label, not an answer naming no option: Python's
+    # `_choice_label(None)` is "null", so a port reading the label as a raw string drops it.
+    ("choice-json-null-selects-the-null-option",
+     {"type": "object", "properties": {"tier": _sd_enum(["gold", None])}},
+     {"tier": _sd_answer("choice", choice=None,
+                         probabilities={"gold": 0.2, "null": 0.8})}),
+    # A label no option carries is omitted from the values rather than raising or passing the
+    # raw label through -- the model is constrained to the options, so this is a contract for a
+    # hand-built answer, and the label is a value the schema forbids.
+    ("choice-unknown-label-is-omitted",
      {"type": "object", "properties": {"code": _sd_enum([10, 20])}},
      {"code": _sd_answer("choice", choice="99", probabilities={"10": 0.5, "20": 0.5})}),
     # argmax over the probabilities, plus `minimum`. `score` itself is ignored when they exist,

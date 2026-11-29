@@ -177,8 +177,9 @@ public final class Decisions {
          *     verdict is {@link ConfidenceGate.Gated#lowConfidence()} projects to <b>null</b>.
          *     The flag is read from the report rather than recomputed here, so the value a caller
          *     acts on and the state the gate reports cannot disagree
-         * @return the values, in the schema's property order. A field with no answer is absent
-         *     rather than null; nulls are legitimate values here, which is why the map is an
+         * @return the values, in the schema's property order. A field with no answer, or a choice
+         *     naming none of its options that the gate did not flag, is absent rather than null; nulls are legitimate values
+         *     here, which is why the map is an
          *     unmodifiable {@link LinkedHashMap} and not {@code Map.copyOf}
          */
         public Map<String, Object> project(Map<String, Answer> answers,
@@ -197,10 +198,16 @@ public final class Decisions {
                     values.put(field.name(), null);
                     continue;
                 }
-                values.put(field.name(), value(field, answer));
+                Object value = value(field, answer);
+                if (value != OMITTED) {
+                    values.put(field.name(), value);
+                }
             }
             return Collections.unmodifiableMap(values);
         }
+
+        /** What {@link #value} returns for an answer with no usable value; never null, a legal value. */
+        private static final Object OMITTED = new Object();
 
         private static Object value(Field field, Answer answer) {
             switch (field.kind()) {
@@ -237,15 +244,22 @@ public final class Decisions {
                 }
                 default: {
                     String label = expect(field, answer, Answer.Choice.class).choice();
+                    if (label == null) {
+                        // A JSON null choice is the null option's label: Python's _choice_label(None).
+                        label = "null";
+                    }
                     for (Option option : field.options()) {
                         if (option.label().equals(label)) {
                             return option.value();
                         }
                     }
-                    // A label no option carries comes back as the label. The model is constrained
-                    // to the options, so this only reaches a hand-built answer -- and raising
-                    // would turn a caller's own test double into a crash.
-                    return label;
+                    // A label no option carries is omitted, as an absent answer is. Passing it
+                    // through handed back a value the schema forbids (the string "99" for an
+                    // enum of 10 and 20); raising would turn a caller's own test double into a
+                    // crash. The decoder is constrained to the options it is given, so only an
+                    // answer not decoded against this field's options reaches this: hand-built,
+                    // rewritten by a hook, or decoded for another schema.
+                    return OMITTED;
                 }
             }
         }

@@ -1,0 +1,15 @@
+{
+  "description": "The golden cases replayed through the real ONNX graph, fused and split. The tests (tests/Laya.Tests/SplitLayoutSubset.cs) and tools/dump_golden.py both read this file; every other batch case is replayed on the model-free stub (tests/Laya.Tests/golden-stub). Each case names the reason it is kept.",
+  "cases": {
+    "quickstart": "4 rows, all three question types, different option counts: marker axis padding and masks",
+    "dict_state": "single row, score question",
+    "list_state": "single row, noul question",
+    "single_option": "single row, choice question, marker axis padded to the graph's minimum of 2",
+    "many_options": "single row, 40 markers: the widest marker axis through the head",
+    "batch_one_state": "one state, three question types: the smallest batch shape",
+    "batch_sort_partial_window": "sort + chunking: a padded run of states of different widths, then a partial run",
+    "batch_sorted": "a state far over max_len truncated to the cap (a max_len-wide run) next to short ones",
+    "long_punctuation": "non-overlapping windows chunked across runs, with a partial last run",
+    "long_list": "overlapping windows (stride < window) aggregated across one run"
+  }
+}

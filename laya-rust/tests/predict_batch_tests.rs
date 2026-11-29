@@ -10,9 +10,9 @@
 
 mod common;
 
+use common::batch_replay::{check_batch_case, check_batch_error_case};
 use common::engines;
 use common::golden_data::{self, CheckpointGoldenData};
-use common::result_compare::{assert_result_matches, assert_state_usage_matches};
 use laya::answers::{LayaResult, Usage};
 use laya::batch_prediction::BatchOptions;
 use laya::error::{LayaError, Result};
@@ -428,79 +428,6 @@ fn a_failing_group_fails_the_call() {
 
 // ---------------------------------------------------------------------- model-backed
 
-fn batch_options(options: &Value) -> BatchOptions {
-    let mut built = BatchOptions::new();
-    // Python treats a batch_size that is zero or negative as unset.
-    built.batch_size = options
-        .get("batch_size")
-        .and_then(Value::as_i64)
-        .and_then(|size| usize::try_from(size).ok())
-        .filter(|&size| size > 0);
-    built.sort_by_length = options
-        .get("sort_by_length")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    built.min_confidence = golden_data::recorded_min_confidence(options);
-    built.lang = golden_data::recorded_lang(options);
-    built.max_len = golden_data::recorded_budget(options, "max_len");
-    built.head_max_len = golden_data::recorded_budget(options, "head_max_len");
-    built
-}
-
-fn check_batch_case(engine: &LayaEngine, where_case: &str, root: &Value) {
-    let states = root["states"].as_array().expect("states");
-    let questions = golden_data::build_questions(&root["questions"])
-        .unwrap_or_else(|e| panic!("{where_case}: {e}"));
-    let options = batch_options(&root["options"]);
-    let got = engine
-        .predict_batch(states, &questions, &options)
-        .unwrap_or_else(|e| panic!("{where_case}: predict_batch failed: {e}"));
-    let expected = root["results"].as_array().expect("results");
-    assert_eq!(expected.len(), got.len(), "{where_case}: result count");
-
-    for (index, (want, result)) in expected.iter().zip(&got).enumerate() {
-        let where_state = format!("{where_case}[{index}]");
-        // The SDK keeps its own model identifier instead of the ONNX agent's suffix.
-        assert_eq!("laya-rl-agent-onnx", want["model"].as_str().unwrap());
-        if questions.is_empty() {
-            assert_eq!("laya-rl-agent", result.model(), "{where_state}: model");
-            assert!(result.ids().is_empty(), "{where_state}: no answers");
-            assert!(
-                result.state_usage().is_none(),
-                "{where_state}: no state usage"
-            );
-            assert_eq!(
-                0,
-                result.usage().input_tokens,
-                "{where_state}: input_tokens"
-            );
-            assert_eq!(
-                0,
-                result.usage().output_tokens,
-                "{where_state}: output_tokens"
-            );
-            assert_eq!(
-                want["usage"].as_object().unwrap().len(),
-                2,
-                "{where_state}: usage keys"
-            );
-        } else {
-            // The batch goldens come from Python's ONNXAgent, whose family tag is
-            // "laya-rl-agent-onnx"; this crate keeps the tag of Python's Agent (and of the
-            // plain goldens), "laya-rl-agent", for predict and predict_batch alike.
-            assert_eq!(
-                "laya-rl-agent-onnx", want["model"],
-                "{where_state}: golden model"
-            );
-            assert_eq!("laya-rl-agent", result.model(), "{where_state}: model");
-            let mut want = want.clone();
-            want["model"] = json!("laya-rl-agent");
-            assert_result_matches(&where_state, &want, result);
-            assert_state_usage_matches(&where_state, &want, result);
-        }
-    }
-}
-
 fn run_success_cases(
     load: fn(LayaCheckpoint) -> Option<LayaEngine>,
     only: fn(&common::golden_data::GoldenCaseInfo) -> bool,
@@ -536,7 +463,7 @@ fn run_success_cases(
 fn reproduces_the_recorded_batch_predictions() {
     run_success_cases(
         engines::load,
-        common::split_subset::all,
+        common::split_subset::contains,
         "",
         "no batch golden data + artifacts found for any checkpoint",
     );
@@ -544,7 +471,7 @@ fn reproduces_the_recorded_batch_predictions() {
 
 #[test]
 fn reproduces_the_recorded_batch_predictions_for_the_split_layout() {
-    // Only the subset (see `common::split_subset`); the fused test above replays every case.
+    // The same subset as the fused test above (see `common::split_subset`).
     run_success_cases(
         engines::load_split,
         common::split_subset::contains,
@@ -567,54 +494,7 @@ fn rejects_the_same_batch_requests_python_rejects() {
         for case in golden.batch_error_cases() {
             checked_any = true;
             let root = golden.load_case(&case);
-            let questions = golden_data::build_questions(&root["questions"])
-                .unwrap_or_else(|e| panic!("{}/{case}: {e}", checkpoint.subdir()));
-            let states = root["states"].as_array().expect("states");
-            let error = engine
-                .predict_batch(states, &questions, &batch_options(&root["options"]))
-                .expect_err(&format!(
-                    "{}/{case}: expected predict_batch to fail",
-                    checkpoint.subdir()
-                ));
-            // Python's TypeError is the refused null state; its ValueError is a question whose
-            // options do not fit, which Rust reports as NoMarkers with the same leading text.
-            let message = root["error_message"].as_str().unwrap();
-            match root["error_type"].as_str().unwrap() {
-                "TypeError" => {
-                    assert!(
-                        matches!(error, LayaError::InvalidState(_)),
-                        "{}/{case}: wrong error variant: {error:?}",
-                        checkpoint.subdir()
-                    );
-                    assert_eq!(message, error.to_string(), "{}/{case}", checkpoint.subdir());
-                }
-                "ValueError" if root["options"].get("min_confidence").is_some() => {
-                    // A rejected threshold: Python's text, whole, checked before any state.
-                    assert!(
-                        matches!(error, LayaError::InvalidMinConfidence(_)),
-                        "{}/{case}: wrong error variant: {error:?}",
-                        checkpoint.subdir()
-                    );
-                    assert_eq!(message, error.to_string(), "{}/{case}", checkpoint.subdir());
-                }
-                "ValueError" => {
-                    assert!(
-                        matches!(error, LayaError::NoMarkers { .. }),
-                        "{}/{case}: wrong error variant: {error:?}",
-                        checkpoint.subdir()
-                    );
-                    assert!(
-                        error.to_string().starts_with(message),
-                        "{}/{case}: python: {message}
-  rust:   {error}",
-                        checkpoint.subdir()
-                    );
-                }
-                other => panic!(
-                    "{}/{case}: unexpected error type {other}",
-                    checkpoint.subdir()
-                ),
-            }
+            check_batch_error_case(&engine, &format!("{}/{case}", checkpoint.subdir()), &root);
         }
     }
     if !checked_any {

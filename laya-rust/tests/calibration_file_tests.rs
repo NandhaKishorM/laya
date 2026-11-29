@@ -513,17 +513,25 @@ fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
             );
             continue;
         }
+        // The batch cases run on the model-free stub (`tests/golden-stub`), not with real weights.
+        let stub =
+            common::golden_data::CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir());
+        let stub_index = stub.index();
         for (family, name) in NAMES {
-            if !golden.has_family(family) {
+            let (source, index) = if family == "batch" {
+                (&stub, &stub_index)
+            } else if golden.has_family(family) {
+                (&golden, &index)
+            } else {
                 continue;
-            }
+            };
             let case = index
                 .iter()
                 .find(|case| case.name == name)
                 .unwrap_or_else(|| {
                     panic!("{}: golden case {name} is missing", checkpoint.subdir())
                 });
-            let root = golden.load_case(case);
+            let root = source.load_case(case);
             assert!(
                 common::engines::recorded_with_calibration(&root),
                 "{}/{name}: not recorded with the calibration file",

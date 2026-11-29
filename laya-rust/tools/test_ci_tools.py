@@ -1,9 +1,13 @@
 """Model-free regressions: python laya-rust/tools/test_ci_tools.py."""
 
 import contextlib
+import inspect
 import io
+import json
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import mock_open, patch
 
 from google.protobuf.message import DecodeError
@@ -20,9 +24,9 @@ def summary(passed=10, failed=0, ignored=0, filtered=0):
 
 
 class SkipGuardTests(unittest.TestCase):
-    def check(self, text, minimum=1):
+    def check(self, text, minimum=1, allow_filtered=False):
         with contextlib.redirect_stdout(io.StringIO()):
-            return guard.check(text, minimum)
+            return guard.check(text, minimum, allow_filtered)
 
     def test_passed_run_including_empty_sample_and_doc_binaries(self):
         self.assertEqual(0, self.check(summary() + summary(0)))
@@ -66,6 +70,23 @@ class SkipGuardTests(unittest.TestCase):
         self.assertEqual(1, self.check(
             "skip: no ONNX artifacts for 'english'; set LAYA_ONNX_ROOT\n" + summary(passed=500),
             minimum=61))
+
+    def test_name_filtered_shard_is_accepted_only_when_it_says_so(self):
+        # A shard selects its tests by name, so every binary reports the rest as filtered out. That
+        # is accepted with --allow-filtered, and nothing else about the run is relaxed.
+        shard = summary(passed=40, filtered=300) + summary(0, filtered=12)
+        self.assertEqual(1, self.check(shard, minimum=40))
+        self.assertEqual(0, self.check(shard, minimum=40, allow_filtered=True))
+        self.assertEqual(1, self.check(shard, minimum=41, allow_filtered=True))
+        self.assertEqual(1, self.check(summary(0, filtered=300), allow_filtered=True))
+        for text in [
+            "skip: no ONNX artifacts for 'english'\n" + shard,
+            summary(passed=40, failed=1, filtered=300),
+            summary(passed=40, ignored=1, filtered=300),
+            shard + "error: compiler failed\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(1, self.check(text, minimum=40, allow_filtered=True))
 
     def test_missing_output_fails(self):
         with patch("sys.argv", ["guard", "missing.log"]), patch.object(
@@ -219,6 +240,124 @@ class SelfCheckTests(unittest.TestCase):
         ]:
             with self.subTest(actual=actual, reference=reference), self.assertRaises(SystemExit):
                 self.check(actual, reference)
+
+
+class FamilyFilterTests(unittest.TestCase):
+    """--family: the CI shards each regenerate only the case families they replay."""
+
+    def setUp(self):
+        import dump_golden
+
+        self.dump = dump_golden
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_dir = Path(self.tmp.name)
+
+    def record(self, families=None, out=None):
+        """Run dump_golden.run_checkpoint with every model-backed step replaced by a stub."""
+        dump = self.dump
+        out = out or self.tmp_dir / "out"
+        (self.tmp_dir / "onnx").mkdir(exist_ok=True)
+        class Tok(types.SimpleNamespace):
+            def __call__(self, *args, **kwargs):
+                return {"input_ids": []}
+
+        tok = Tok(pad_token_id=0, cls_token_id=1, sep_token_id=2, mask_token_id=3, unk_token_id=4,
+                  mask_token="m", cls_token="c", sep_token="s", pad_token="p")
+        agent = types.SimpleNamespace(tok=tok, cfg={}, temperature=[1.0], temperature_by_options={})
+        stub = lambda *a, **k: {}  # noqa: E731
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(dump, "build_agent", return_value=agent))
+            stack.enter_context(patch.object(dump, "self_check", return_value={}))
+            # Every recorder, so a case family added later (tournament, calibration, ...) is stubbed too.
+            recorders = sorted(n for n in vars(dump) if n.startswith("record_") and callable(getattr(dump, n)))
+            for name in recorders + ["build_repr_probe"]:
+                stack.enter_context(patch.object(dump, name, side_effect=stub))
+            dump.run_checkpoint(str(self.tmp_dir / "onnx"), str(out), families)
+        with open(out / "index.json", encoding="utf-8") as f:
+            index = json.load(f)
+        with open(out / "meta.json", encoding="utf-8") as f:
+            meta = json.load(f)
+        return out, index, meta
+
+    def test_selection_parsing(self):
+        parse = self.dump.parse_families
+        self.assertEqual(self.dump.FAMILIES, parse(None))
+        self.assertEqual(self.dump.FAMILIES, parse([]))
+        self.assertEqual(("batch",), parse(["batch"]))
+        # Canonical order, and a repeated flag is harmless.
+        self.assertEqual(("standard", "long"), parse(["long", "standard", "long"]))
+        with self.assertRaisesRegex(SystemExit, "unknown --family"):
+            parse(["fast"])
+        self.assertEqual(self.dump.FAMILIES, tuple(regen.FAMILIES))
+
+    def test_regen_passes_the_selection_through(self):
+        self.assertEqual([], regen.family_args(None))
+        self.assertEqual(["--family", "batch"], regen.family_args(["batch"]))
+        self.assertEqual(["--family", "standard", "--family", "long"],
+                         regen.family_args(["long", "standard"]))
+        with patch.object(regen, "is_valid", return_value=True), patch.object(
+            regen, "inputs_hash", return_value="stamp"
+        ), patch.object(regen, "run") as run:
+            regen.regen_checkpoint("english", "artifacts", "revision", False)
+            self.assertNotIn("--family", run.call_args.args[0])
+            regen.regen_checkpoint("english", "artifacts", "revision", False, ["batch"])
+            self.assertEqual(["--family", "batch"], run.call_args.args[0][-2:])
+        with patch("sys.argv", ["regen", "--checkpoint", "english", "--family", "long"]), patch.object(
+            regen, "regen_checkpoint"
+        ) as one, patch.object(regen.shutil, "rmtree"):
+            self.assertEqual(0, regen.main())
+        self.assertEqual(["long"], one.call_args.args[4])
+
+    def test_export_stamp_ignores_the_selection_so_shards_share_one_cache(self):
+        self.assertEqual(regen.inputs_hash("revision"), regen.inputs_hash("revision"))
+        self.assertNotIn("family", inspect.getsource(regen.inputs_hash))
+
+    def test_default_records_everything_and_adds_nothing_to_meta(self):
+        _, index, meta = self.record()
+        self.assertNotIn("families", meta)
+        self.assertEqual(index, self.record(self.dump.FAMILIES, self.tmp_dir / "all")[1])
+        self.assertTrue(any(e.get("kind") == "batch" and not e["expects_error"] for e in index))
+        self.assertTrue(any(e.get("kind") == "long" and not e["expects_error"] for e in index))
+
+    def test_families_partition_the_cases(self):
+        _, full, _ = self.record()
+        parts = {f: self.record([f], self.tmp_dir / f)[1] for f in self.dump.FAMILIES}
+        names = [e["name"] for f in self.dump.FAMILIES for e in parts[f]]
+        self.assertEqual(sorted(e["name"] for e in full), sorted(names))
+        self.assertEqual(len(names), len(set(names)))
+        for family in ("batch", "long"):
+            self.assertTrue(parts[family])
+            for entry in parts[family]:
+                self.assertEqual(family, entry["kind"])
+                self.assertFalse(entry["expects_error"])
+        # Every error case, of any kind, and everything without a kind is `standard`.
+        standard = {e["name"] for e in parts["standard"]}
+        self.assertTrue({e["name"] for e in full if e["expects_error"]} <= standard)
+        self.assertTrue({e["name"] for e in full if "kind" not in e} <= standard)
+        self.assertTrue(any(e.get("kind") in ("batch", "long") for e in parts["standard"]))
+        # Entries keep the order of the full recording.
+        order = [e["name"] for e in full]
+        for entries in parts.values():
+            positions = [order.index(e["name"]) for e in entries]
+            self.assertEqual(sorted(positions), positions)
+
+    def test_filtered_run_leaves_no_committed_case_file_and_names_its_families(self):
+        out = self.tmp_dir / "golden"
+        self.record(None, out)
+        everything = sorted(p.name for p in out.glob("case_*.json"))
+        self.assertTrue(everything)
+        (out / "case_stale_extra.json").write_text("{}", encoding="utf-8")
+        _, index, meta = self.record(["batch", "long"], out)
+        self.assertEqual(["batch", "long"], meta["families"])
+        on_disk = sorted(p.name for p in out.glob("case_*.json"))
+        self.assertEqual(sorted(e["file"] for e in index), on_disk)
+        self.assertNotIn("case_stale_extra.json", on_disk)
+        self.assertLess(len(on_disk), len(everything))
+        # A later full run restores everything, and a meta.json that names no families.
+        _, _, meta = self.record(None, out)
+        self.assertNotIn("families", meta)
+        self.assertEqual(everything, sorted(p.name for p in out.glob("case_*.json")))
 
 
 if __name__ == "__main__":

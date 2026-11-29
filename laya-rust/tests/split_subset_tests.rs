@@ -8,23 +8,24 @@ use common::golden_data::CheckpointGoldenData;
 use common::split_subset::NAMES;
 
 /// The list both SDKs must carry. `laya-dotnet/tests/Laya.Tests/SplitLayoutSubsetTests.cs` asserts
-/// the same literal set, so the two lists cannot drift apart without a test failing.
-const EXPECTED: [&str; 10] = [
-    "quickstart",
-    "dict_state",
-    "list_state",
-    "single_option",
-    "many_options",
-    "batch_one_state",
-    "batch_sort_partial_window",
-    "batch_sorted",
-    "long_punctuation",
-    "long_list",
+/// the same literal set, so the two lists cannot drift apart without a test failing. Each name is
+/// paired with the golden family it is recorded in (`--family` of tools/dump_golden.py).
+const EXPECTED: [(&str, &str); 10] = [
+    ("standard", "quickstart"),
+    ("standard", "dict_state"),
+    ("standard", "list_state"),
+    ("standard", "single_option"),
+    ("standard", "many_options"),
+    ("batch", "batch_one_state"),
+    ("batch", "batch_sort_partial_window"),
+    ("batch", "batch_sorted"),
+    ("long", "long_punctuation"),
+    ("long", "long_list"),
 ];
 
 #[test]
 fn subset_is_the_shared_list() {
-    let mut want = EXPECTED.to_vec();
+    let mut want: Vec<&str> = EXPECTED.iter().map(|(_, name)| *name).collect();
     let mut got = NAMES.to_vec();
     want.sort_unstable();
     got.sort_unstable();
@@ -46,9 +47,12 @@ fn every_subset_name_is_a_success_case_in_the_committed_goldens() {
             .filter(|c| !c.expects_error)
             .map(|c| c.name)
             .collect();
-        let missing: Vec<&&str> = NAMES
+        // A CI shard records only some families; a name of a family it left out is not expected.
+        let missing: Vec<&str> = EXPECTED
             .iter()
-            .filter(|n| !cases.iter().any(|c| c == **n))
+            .filter(|(family, _)| golden.has_family(family))
+            .map(|(_, name)| *name)
+            .filter(|name| !cases.iter().any(|c| c == name))
             .collect();
         assert!(
             missing.is_empty(),

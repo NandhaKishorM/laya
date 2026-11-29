@@ -799,10 +799,16 @@ return, rather than failing — a machine with no exported checkpoints still get
 
 The advisory [Rust parity lane](../.github/workflows/rust.yml) runs on **every push and PR**,
 with no path filter. It is sharded per checkpoint (english, multilingual, typed-decisions, plus
-a router cell for the tests that load english and multilingual together). Each cell regenerates
+a router cell for the tests that load english and multilingual together), and each checkpoint
+again into `batch`, `long` and `rest` cells: the two slow replays (`predict_batch`,
+`predict_long`) get a cell each, and `rest` runs everything else. Each cell regenerates
 its own checkpoint's goldens, and the routing goldens, from the Python `laya/` at that commit
 using [`tools/regen_golden.py`](tools/regen_golden.py), then runs the Cargo tests with
-`LAYA_TEST_CHECKPOINTS` set to its checkpoints and its own `--min-passed` floor.
+`LAYA_TEST_CHECKPOINTS` set to its checkpoints and its own `--min-passed` floor. A cell records
+only the golden families it replays (`--family standard|batch|long`, repeatable, default all):
+`batch` and `long` are the success cases of those two replays, `standard` is everything else,
+every error case included. The case files of the other families are removed, and `meta.json`
+names the families that were recorded.
 Goldens are never cached; the exports are, per checkpoint. A `skip:` diagnostic or ignored test makes the lane red, even when
 Cargo counts a missing-model early return as a pass. Job-level `continue-on-error` keeps Python
 improvements unblocked; Rust drift needs a follow-up port. This workflow never publishes crates.

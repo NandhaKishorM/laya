@@ -473,6 +473,21 @@ await router.predict(state, questions);                    // Router forwards th
 (never `"en"` — matching Python, where detection only names non-English languages), so an
 override applies exactly to the requests it was fitted on.
 
+## Calibration files (`calibration`)
+
+A calibration file written by Python's `Agent.save_calibration` loads as a parsed value, the way
+`load_calibration` loads it in Python:
+
+```ts
+const calibration = JSON.parse(readFileSync("calibration.json", "utf8"));
+const agent = await Agent.load("convaiinnovations/laya", { calibration }); // or new Agent({ ..., calibration })
+```
+
+Its `temperature`, `temperature_by_options` and `binning_map` replace the checkpoint's, and a file
+with no `binning_map` clears the map. Language overrides keep the checkpoint's temperatures. A bad
+shape or binning value throws with Python's message, and an unusable temperature is clamped with
+Python's warning. The version-2 check that the file was fitted for this checkpoint is not made.
+
 
 ## Example (repo root)
 

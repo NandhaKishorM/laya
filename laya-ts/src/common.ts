@@ -619,6 +619,105 @@ export function checkBinningMap(m: unknown): BinningMap {
   return out;
 }
 
+/** A calibration file `laya.Agent.save_calibration` writes, read by `readCalibrationPayload`. */
+export interface CalibrationPayload {
+  temperature: unknown[];
+  temperatureByOptions: Record<string, unknown>;
+  binningMap: BinningMap | null;
+}
+
+/**
+ * What Python's `int()` reads from a str: an optional sign, decimal digits of any script with
+ * single underscores between, padded with what `str.isspace` calls whitespace (which takes U+0085
+ * and leaves out the BOM, unlike JS `\s`).
+ */
+const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const PY_INT_STRING = new RegExp(`^${PY_SPACE}*[+-]?\\p{Nd}+(?:_\\p{Nd}+)*${PY_SPACE}*$`, "u");
+
+/** Python's `isinstance(x, dict)` for a value `JSON.parse` returns. */
+const isJsonObject = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** Python's `type(x).__name__` for a value `JSON.parse` returns. */
+function pyTypeName(v: unknown): string {
+  if (v === null || v === undefined) return "NoneType";
+  if (typeof v === "boolean") return "bool";
+  if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
+  if (typeof v === "string") return "str";
+  return Array.isArray(v) ? "list" : "dict";
+}
+
+/**
+ * Validate a parsed calibration file the way `laya.calibrate.apply_calibration_payload` does,
+ * refusing a bad shape with the same message. The values are returned raw: temperatures are
+ * clamped by whoever installs them, while a binning value is refused here, since nothing could
+ * stand in for it. A payload with no `binning_map` reads as null, which clears an installed map.
+ */
+export function readCalibrationPayload(payload: unknown): CalibrationPayload {
+  if (!isJsonObject(payload)) {
+    throw new Error(`calibration JSON must be an object, got ${pyTypeName(payload)}`);
+  }
+  const version = payload.version;
+  const versionError = () => new Error(`calibration JSON version must be an integer, got ${pyRepr(version)}`);
+  if (version !== undefined && version !== null) {
+    if (typeof version === "number") {
+      if (!Number.isInteger(version)) throw versionError();
+    } else if (typeof version !== "string" || !PY_INT_STRING.test(version)) {
+      throw versionError();
+    }
+  }
+  const temps = payload.temperature;
+  if (!Array.isArray(temps) || temps.length !== 3) {
+    throw new Error("calibration JSON must contain temperature: [3 floats]");
+  }
+  const byOptions = payload.temperature_by_options ?? {};
+  if (!isJsonObject(byOptions)) {
+    throw new Error(
+      `calibration JSON temperature_by_options must be an object of bucket -> float, got ${pyTypeName(byOptions)}`,
+    );
+  }
+  const binning = payload.binning_map ?? null;
+  if (binning !== null) {
+    if (!isJsonObject(binning)) {
+      throw new Error(
+        `calibration JSON binning_map must be an object of bucket -> {bins, values}, got ${pyTypeName(binning)}`,
+      );
+    }
+    for (const [name, entry] of Object.entries(binning)) {
+      const at = `calibration JSON binning_map[${pyRepr(name)}]`;
+      if (!isJsonObject(entry)) {
+        throw new Error(`${at} must be an object with "bins" and "values", got ${pyTypeName(entry)}`);
+      }
+      const nBins = entry.bins;
+      const values = entry.values;
+      if (typeof nBins !== "number" || !Number.isInteger(nBins) || nBins < 1) {
+        throw new Error(`${at} must have an integer "bins" >= 1, got ${pyRepr(nBins)}`);
+      }
+      if (!Array.isArray(values) || values.length !== nBins) {
+        throw new Error(`${at} must have "values" of length "bins" (${nBins})`);
+      }
+      if (values.some((v) => typeof v !== "number")) {
+        throw new Error(`${at} values must be numbers, got ${pyRepr(values)}`);
+      }
+      for (const v of values as number[]) {
+        if (!Number.isFinite(v)) throw new Error(`${at} values must be finite, got ${pyRepr(values)}`);
+        if (v < 0 || v > 1) throw new Error(`${at} values must be in [0, 1], got ${pyRepr(values)}`);
+      }
+    }
+  }
+  return { temperature: [...temps], temperatureByOptions: { ...byOptions }, binningMap: binning as BinningMap | null };
+}
+
+/**
+ * Whether `raw` is not the number `clampTemperature` turned into `applied` (Python
+ * `common.temperature_rejected`): a bool, or anything that does not read as a number, always is.
+ */
+export function temperatureRejected(raw: unknown, applied: number): boolean {
+  if (typeof raw === "number" || typeof raw === "bigint") return Number(raw) !== applied;
+  if (typeof raw === "string" && raw.trim() !== "") return Number(raw) !== applied;
+  return true;
+}
+
 /**
  * Recalibrate one `answer_confidence` for its option-count `bucket` (tempBucket).
  *

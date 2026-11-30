@@ -1,10 +1,9 @@
 //! The Python recordings for per-language temperatures and the per-call `lang`, `max_len` and
 //! `head_max_len`: the model-free probes `routing/lang_temperatures_probe.json` (Python's own
 //! `resolve_lang_temperatures` over 84 inputs) and `routing/router_forwarding_probe.json` (what
-//! Python's `Router` hands the agent it routed to), and a guard that the model-backed cases are
-//! recorded. The model-backed cases themselves run in the ordinary parity suites
-//! (`predict_parity_tests`, `predict_batch_tests`, `predict_long_tests`), on engines built with the
-//! table the goldens were recorded with (`common::engines`).
+//! Python's `Router` hands the agent it routed to), and a guard that the stub cases are recorded.
+//! The cases themselves run on the stub (`parity_stub_tests`), on engines built with the table the
+//! goldens were recorded with (`common::engines::load_stub`).
 
 mod common;
 
@@ -395,58 +394,42 @@ fn router_predict_batch_groups_and_forwards_what_pythons_router_does() {
     }
 }
 
-// ---------------------------------------------------------------------- model-backed cases
+// ---------------------------------------------------------------------- stub cases
 
-/// The per-language and budget cases are in each checkpoint's golden index once it is regenerated
-/// (`tools/regen_golden.py`), and from then on the ordinary parity suites run them. Until then
-/// there is nothing to run for a checkpoint, which this says rather than passes silently.
+/// The per-language and budget cases are in each checkpoint's stub golden index once it is
+/// regenerated (`tools/regen_golden.py --stub`), and from then on `parity_stub_tests` runs them.
+/// Until then there is nothing to run for a checkpoint, which this says rather than passes silently.
 #[test]
-fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
-    // Each name with the golden family it is recorded in (`--family` of tools/dump_golden.py).
-    // `batch_lang_region_tag` is a stub-only case now (`tests/golden-stub`, `parity_stub_tests.rs`).
-    const NAMES: [(&str, &str); 7] = [
-        ("standard", "lang_replace_de"),
-        ("standard", "lang_region_tag"),
-        ("standard", "lang_clamped"),
-        ("standard", "budget_max_len"),
-        ("standard", "budget_head_negative"),
-        ("standard", "budget_max_len_negative"),
-        ("long", "long_lang_scan"),
+fn the_stub_cases_are_recorded_for_every_checkpoint() {
+    const NAMES: [&str; 8] = [
+        "lang_replace_de",
+        "lang_region_tag",
+        "lang_clamped",
+        "budget_max_len",
+        "budget_head_negative",
+        "budget_max_len_negative",
+        "batch_lang_region_tag",
+        "long_lang_scan",
     ];
     for checkpoint in CHECKPOINTS {
-        let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
+        let golden = CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir());
         if !golden.available() {
-            eprintln!("skip: no golden data for '{}'", checkpoint.subdir());
+            eprintln!("skip: no stub golden data for '{}'", checkpoint.subdir());
             continue;
         }
         let recorded: Vec<String> = golden.index().into_iter().map(|c| c.name).collect();
-        if golden.has_family("standard") && !recorded.iter().any(|name| name == "lang_replace_de") {
-            eprintln!(
-                "skip: '{}' goldens predate the per-language cases; regenerate with \
-                 tools/regen_golden.py --checkpoint {}",
-                checkpoint.subdir(),
-                checkpoint.subdir()
-            );
-            continue;
-        }
-        for (family, name) in NAMES {
-            if !golden.has_family(family) {
-                continue;
-            }
+        for name in NAMES {
             assert!(
                 recorded.iter().any(|recorded| recorded == name),
-                "{}: golden case {name} is missing",
+                "{}: stub golden case {name} is missing",
                 checkpoint.subdir()
             );
         }
-        // The table is carried by a standard and a long case; a batch-only shard holds neither.
-        if golden.has_family("standard") || golden.has_family("long") {
-            assert!(
-                !golden.lang_table().is_empty(),
-                "{}: the recorded table",
-                checkpoint.subdir()
-            );
-        }
+        assert!(
+            !golden.lang_table().is_empty(),
+            "{}: the recorded table",
+            checkpoint.subdir()
+        );
         let _ = LayaCheckpoint::default();
     }
 }

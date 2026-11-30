@@ -1,0 +1,401 @@
+{
+  "name": "option_order_choice_labels_list",
+  "state": "I would like to upgrade to the enterprise plan.",
+  "serialized_state": "I would like to upgrade to the enterprise plan.",
+  "questions": {
+    "intent": {
+      "type": "choice",
+      "instructions": "What does the customer want?",
+      "criteria": [
+        "upgrade",
+        "downgrade",
+        "cancel",
+        "other"
+      ],
+      "option_order": [
+        3,
+        1,
+        0,
+        2
+      ]
+    },
+    "only": {
+      "type": "choice",
+      "instructions": "Only one label.",
+      "criteria": {
+        "single": "the only option"
+      },
+      "option_order": [
+        0
+      ]
+    }
+  },
+  "per_question": [
+    {
+      "id": "intent",
+      "type": "choice",
+      "qtype": 0,
+      "instructions": "What does the customer want?",
+      "head_text": "choice question: What does the customer want?",
+      "options": [
+        "upgrade",
+        "downgrade",
+        "cancel",
+        "other"
+      ],
+      "input_ids": [
+        50281,
+        22122,
+        1953,
+        27,
+        1737,
+        1057,
+        253,
+        7731,
+        971,
+        32,
+        50282,
+        50284,
+        643,
+        50284,
+        1066,
+        7698,
+        50284,
+        15047,
+        50284,
+        14002,
+        50282,
+        42,
+        651,
+        751,
+        281,
+        15047,
+        281,
+        253,
+        16100,
+        2098,
+        15,
+        50282
+      ],
+      "markers": [
+        11,
+        13,
+        16,
+        18
+      ],
+      "option_order": [
+        3,
+        1,
+        0,
+        2
+      ]
+    },
+    {
+      "id": "only",
+      "type": "choice",
+      "qtype": 0,
+      "instructions": "Only one label.",
+      "head_text": "choice question: Only one label.",
+      "options": [
+        "single: the only option"
+      ],
+      "input_ids": [
+        50281,
+        22122,
+        1953,
+        27,
+        7214,
+        581,
+        5203,
+        15,
+        50282,
+        50284,
+        2014,
+        27,
+        253,
+        760,
+        4500,
+        50282,
+        42,
+        651,
+        751,
+        281,
+        15047,
+        281,
+        253,
+        16100,
+        2098,
+        15,
+        50282
+      ],
+      "markers": [
+        9
+      ],
+      "option_order": [
+        0
+      ]
+    }
+  ],
+  "batch": {
+    "input_ids": [
+      [
+        50281,
+        22122,
+        1953,
+        27,
+        1737,
+        1057,
+        253,
+        7731,
+        971,
+        32,
+        50282,
+        50284,
+        643,
+        50284,
+        1066,
+        7698,
+        50284,
+        15047,
+        50284,
+        14002,
+        50282,
+        42,
+        651,
+        751,
+        281,
+        15047,
+        281,
+        253,
+        16100,
+        2098,
+        15,
+        50282
+      ],
+      [
+        50281,
+        22122,
+        1953,
+        27,
+        7214,
+        581,
+        5203,
+        15,
+        50282,
+        50284,
+        2014,
+        27,
+        253,
+        760,
+        4500,
+        50282,
+        42,
+        651,
+        751,
+        281,
+        15047,
+        281,
+        253,
+        16100,
+        2098,
+        15,
+        50282,
+        50283,
+        50283,
+        50283,
+        50283,
+        50283
+      ]
+    ],
+    "attention_mask": [
+      [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "marker_pos": [
+      [
+        11,
+        13,
+        16,
+        18
+      ],
+      [
+        9,
+        0,
+        0,
+        0
+      ]
+    ],
+    "marker_mask": [
+      [
+        true,
+        true,
+        true,
+        true
+      ],
+      [
+        true,
+        false,
+        false,
+        false
+      ]
+    ],
+    "qtype": [
+      0,
+      0
+    ]
+  },
+  "marker_axis_padded": false,
+  "logits": [
+    [
+      1.25,
+      5.125,
+      -3.125,
+      0.75
+    ],
+    [
+      0.625,
+      4.5,
+      -3.75,
+      0.125
+    ]
+  ],
+  "act_logits": [
+    [
+      1.25,
+      3.375
+    ],
+    [
+      0.625,
+      2.75
+    ]
+  ],
+  "result": {
+    "model": "laya-rl-agent",
+    "answers": {
+      "intent": {
+        "type": "choice",
+        "choice": "downgrade",
+        "probabilities": {
+          "upgrade": 0.0077,
+          "downgrade": 0.8312,
+          "cancel": 0.0692,
+          "other": 0.092
+        },
+        "confidence": 0.5706,
+        "answer_confidence": 0.8312,
+        "action": {
+          "act_probability": 0.1067
+        }
+      },
+      "only": {
+        "type": "choice",
+        "choice": "single",
+        "probabilities": {
+          "single": 1.0
+        },
+        "confidence": 1.0,
+        "answer_confidence": 1.0,
+        "action": {
+          "act_probability": 0.1067
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 59,
+      "output_tokens": 0,
+      "state_tokens": 10,
+      "state_tokens_dropped": 0,
+      "truncated": false,
+      "truncated_questions": []
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 2,
+      "length": 32,
+      "markers": 4,
+      "id_sums": [
+        512121,
+        331599
+      ],
+      "tokens": [
+        32,
+        27
+      ],
+      "marker_sums": [
+        58,
+        9
+      ],
+      "qtypes": [
+        0,
+        0
+      ]
+    }
+  ]
+}

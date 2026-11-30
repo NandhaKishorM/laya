@@ -13,16 +13,15 @@ use laya::LayaEngine;
 use laya::laya_options::{LayaCheckpoint, LayaOptions};
 use serde_json::Value;
 
+#[cfg(feature = "parity-stub")]
 use super::golden_data::CheckpointGoldenData;
 use super::test_artifacts;
 
-/// The engine options for an artifact directory: the directory, plus the `lang_temperatures`
-/// table the checkpoint's goldens were recorded with, so the per-language cases run on an engine
-/// built as Python's agent was.
-fn options_for(checkpoint: LayaCheckpoint, dir: &std::path::Path) -> LayaOptions {
+/// The engine options for an artifact directory. The per-language cases, which need a
+/// `lang_temperatures` table, run on the stub (`load_stub`), not with real weights.
+fn options_for(dir: &std::path::Path) -> LayaOptions {
     LayaOptions {
         model_directory: Some(dir.to_path_buf()),
-        lang_temperatures: CheckpointGoldenData::for_checkpoint(checkpoint.subdir()).lang_table(),
         ..Default::default()
     }
 }
@@ -161,7 +160,7 @@ fn load_with(checkpoint: LayaCheckpoint, calibrated: bool) -> Option<LayaEngine>
             checkpoint.subdir()
         )
     });
-    let mut options = options_for(checkpoint, &dir);
+    let mut options = options_for(&dir);
     if calibrated {
         options.calibration = Some(calibration_fixture());
     }
@@ -204,7 +203,7 @@ fn load_split_with(checkpoint: LayaCheckpoint, calibrated: bool) -> Option<LayaE
             checkpoint.subdir()
         )
     });
-    let mut options = options_for(checkpoint, &dir);
+    let mut options = options_for(&dir);
     if calibrated {
         options.calibration = Some(calibration_fixture());
     }
@@ -248,7 +247,7 @@ pub fn load_with_hooks_result(
     });
     Some(LayaEngine::create(LayaOptions {
         hooks,
-        ..options_for(checkpoint, &dir)
+        ..options_for(&dir)
     }))
 }
 

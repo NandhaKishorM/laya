@@ -42,5 +42,13 @@
     "choice": 0,
     "score": 1,
     "noul": 2
+  },
+  "special_tokens": {
+    "pad_id": 0,
+    "cls_id": 2,
+    "sep_id": 1,
+    "mask_id": 4,
+    "unk_id": 3,
+    "mask_token": "<mask>"
   }
 }

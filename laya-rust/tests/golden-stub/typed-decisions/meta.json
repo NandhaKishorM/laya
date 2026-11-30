@@ -59,5 +59,13 @@
     "choice": 0,
     "score": 1,
     "noul": 2
+  },
+  "special_tokens": {
+    "pad_id": 50283,
+    "cls_id": 50281,
+    "sep_id": 50282,
+    "mask_id": 50284,
+    "unk_id": 50280,
+    "mask_token": "[MASK]"
   }
 }

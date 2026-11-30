@@ -1,10 +1,9 @@
-//! The named subset of golden cases replayed with real weights. The split ONNX layout
-//! (`encoder.onnx` + `head.onnx`) replays only the subset; the fused layout replays every case,
-//! except the batch family, which replays only the subset on both layouts (the rest of the batch
-//! cases run on the model-free stub, see `parity_stub_tests.rs`).
+//! The named subset of golden cases replayed with real weights, on the fused and the split ONNX
+//! layout (`encoder.onnx` + `head.onnx`) alike. Every other case, and every error case, runs on the
+//! model-free stub (see `parity_stub_tests.rs`).
 //!
 //! The names live in `real_weights_subset.json`, the one source this module and
-//! `tools/dump_golden.py` (which records only the subset's batch cases with real weights) both read.
+//! `tools/dump_golden.py` (which records only the subset with real weights) both read.
 //!
 //! Rationale: the split replay re-ran every golden a second time for a property that is about
 //! artifact loading rather than batch semantics (maintainer's remark on PR #1359,
@@ -44,6 +43,30 @@ pub fn expected() -> Vec<(String, String)> {
         .collect()
 }
 
+/// The extra standard cases each checkpoint records for the router end-to-end tests, as (checkpoint,
+/// case name). They are not part of the subset the parity replays run.
+pub fn router() -> Vec<(String, String)> {
+    let doc: Value = serde_json::from_str(include_str!("../real_weights_subset.json"))
+        .expect("real_weights_subset.json is valid JSON");
+    doc["router"]
+        .as_object()
+        .expect("real_weights_subset.json holds a `router` object")
+        .iter()
+        .flat_map(|(checkpoint, names)| {
+            names
+                .as_array()
+                .expect("a list of case names")
+                .iter()
+                .map(|name| {
+                    (
+                        checkpoint.clone(),
+                        name.as_str().expect("a name").to_string(),
+                    )
+                })
+        })
+        .collect()
+}
+
 /// The subset's case names.
 pub fn names() -> Vec<String> {
     expected().into_iter().map(|(_, name)| name).collect()
@@ -52,9 +75,4 @@ pub fn names() -> Vec<String> {
 /// Whether `case` is in the subset.
 pub fn contains(case: &GoldenCaseInfo) -> bool {
     names().contains(&case.name)
-}
-
-/// Every case: the fused layout's replay of the families that are not cut to the subset.
-pub fn all(_case: &GoldenCaseInfo) -> bool {
-    true
 }

@@ -44,10 +44,9 @@ FUSED_FILES = [
     os.path.join("tokenizer", "tokenizer.json"), "fixtures.npz",
 ]
 SPLIT_FILES = ["encoder.onnx", "head.onnx", "rl_agent_config.json", "tokenizer.json"]
-# Golden case families (dump_golden.FAMILIES). The CI shards each record only what they replay. The
-# selection is not part of the export stamp: the exports do not depend on it, and the shards of one
-# checkpoint share an export cache. It is recorded in the goldens themselves (meta.json "families"),
-# which are always rewritten, so a filtered directory cannot be mistaken for a full one.
+# Golden case families (dump_golden.FAMILIES), for recording only some of them. The selection is not part
+# of the export stamp: the exports do not depend on it. It is recorded in the goldens themselves (meta.json
+# "families"), which are always rewritten, so a filtered directory cannot be mistaken for a full one.
 FAMILIES = ["standard", "batch", "long"]
 
 
@@ -175,7 +174,7 @@ def main():
     args = ap.parse_args()
     if args.stub:
         if args.family or args.force_export:
-            ap.error("--stub records the batch family and exports nothing: no --family or --force-export")
+            ap.error("--stub records every family and exports nothing: no --family or --force-export")
         chosen = [c for c in (args.checkpoint or ["all"]) if c in CHECKPOINTS + ["all"]]
         if len(chosen) != len(args.checkpoint or ["all"]):
             ap.error("--stub takes only the checkpoints english, multilingual and typed-decisions")

@@ -118,9 +118,10 @@ fn reproduces_the_recorded_batch_tensors() {
     if !common::test_artifacts::is_selected_subdir("multilingual") {
         return;
     }
-    let data = CheckpointGoldenData::for_checkpoint("multilingual");
+    // The stub goldens hold every plain case; the tensors the collator builds do not depend on the model.
+    let data = CheckpointGoldenData::for_stub_checkpoint("multilingual");
     if !data.available() {
-        eprintln!("skip: no golden data for 'multilingual'");
+        eprintln!("skip: no stub golden data for 'multilingual'");
         return;
     }
 

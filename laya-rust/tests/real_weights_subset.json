@@ -1,5 +1,5 @@
 {
-  "_comment": "The golden cases replayed with real weights, each with its family (tools/dump_golden.py --family) and why it stays. Read by tests/common/split_subset.rs and tools/dump_golden.py. The batch cases are the only family dump_golden.py restricts to this list so far.",
+  "_comment": "The golden cases replayed with real weights, each with its family (tools/dump_golden.py --family) and why it stays. Read by tests/common/split_subset.rs and tools/dump_golden.py, which records only these with real weights and no error case: every other case, and every error case, is recorded and replayed on the stub (tests/golden-stub). `router` names the standard cases the router end-to-end tests compare a real engine with; they are recorded for that checkpoint only and are not replayed by the parity tests.",
   "cases": [
     {
       "family": "standard",
@@ -51,5 +51,9 @@
       "name": "long_list",
       "why": "overlapping windows (stride < window) aggregated across one run"
     }
-  ]
+  ],
+  "router": {
+    "english": ["sample_app_english"],
+    "multilingual": ["sample_app_hindi"]
+  }
 }

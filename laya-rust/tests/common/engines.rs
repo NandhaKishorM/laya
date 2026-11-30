@@ -12,16 +12,15 @@
 use laya::LayaEngine;
 use laya::laya_options::{LayaCheckpoint, LayaOptions};
 
+#[cfg(feature = "parity-stub")]
 use super::golden_data::CheckpointGoldenData;
 use super::test_artifacts;
 
-/// The engine options for an artifact directory: the directory, plus the `lang_temperatures`
-/// table the checkpoint's goldens were recorded with, so the per-language cases run on an engine
-/// built as Python's agent was.
-fn options_for(checkpoint: LayaCheckpoint, dir: &std::path::Path) -> LayaOptions {
+/// The engine options for an artifact directory. The per-language cases, which need a
+/// `lang_temperatures` table, run on the stub (`load_stub`), not with real weights.
+fn options_for(dir: &std::path::Path) -> LayaOptions {
     LayaOptions {
         model_directory: Some(dir.to_path_buf()),
-        lang_temperatures: CheckpointGoldenData::for_checkpoint(checkpoint.subdir()).lang_table(),
         ..Default::default()
     }
 }
@@ -70,15 +69,13 @@ pub fn load(checkpoint: LayaCheckpoint) -> Option<LayaEngine> {
             checkpoint.subdir()
         )
     });
-    Some(
-        LayaEngine::create(options_for(checkpoint, &dir)).unwrap_or_else(|e| {
-            panic!(
-                "failed to load engine for '{}' at {}: {e}",
-                checkpoint.subdir(),
-                dir.display()
-            )
-        }),
-    )
+    Some(LayaEngine::create(options_for(&dir)).unwrap_or_else(|e| {
+        panic!(
+            "failed to load engine for '{}' at {}: {e}",
+            checkpoint.subdir(),
+            dir.display()
+        )
+    }))
 }
 
 /// Loads the engine for `checkpoint` from its split-layout export (`<repo>/onnx-split/<ckpt>`,
@@ -106,15 +103,13 @@ pub fn load_split(checkpoint: LayaCheckpoint) -> Option<LayaEngine> {
             checkpoint.subdir()
         )
     });
-    Some(
-        LayaEngine::create(options_for(checkpoint, &dir)).unwrap_or_else(|e| {
-            panic!(
-                "failed to load split-layout engine for '{}' at {}: {e}",
-                checkpoint.subdir(),
-                dir.display()
-            )
-        }),
-    )
+    Some(LayaEngine::create(options_for(&dir)).unwrap_or_else(|e| {
+        panic!(
+            "failed to load split-layout engine for '{}' at {}: {e}",
+            checkpoint.subdir(),
+            dir.display()
+        )
+    }))
 }
 
 /// Loads the model-free stub engine for `checkpoint`: its `rl_agent_config.json` and tokenizer

@@ -1,6 +1,7 @@
 //! `predict_batch`: the model-free pieces (router grouping, order restoration, `route_batch`
-//! loading nothing, option forwarding) with fake predictors, and the model-backed parity of every
-//! recorded `"kind": "batch"` golden case.
+//! loading nothing, option forwarding) with fake predictors, and the model-backed parity of the
+//! recorded `"kind": "batch"` golden cases of the real-weights subset (`common::split_subset`); the
+//! other batch cases, and the refusals, run on the stub (`parity_stub_tests`).
 //!
 //! The goldens come from the genuine `ONNXAgent.predict_batch` over the same ONNX graph, so they pin
 //! the chunking, the `sort_by_length` windows and the order restoration along with the numbers.
@@ -10,7 +11,7 @@
 
 mod common;
 
-use common::batch_replay::{check_batch_case, check_batch_error_case};
+use common::batch_replay::check_batch_case;
 use common::engines;
 use common::golden_data::{self, CheckpointGoldenData};
 use laya::answers::{LayaResult, Usage};
@@ -478,28 +479,6 @@ fn reproduces_the_recorded_batch_predictions_for_the_split_layout() {
         " (split layout)",
         "no split-layout ONNX artifacts + batch golden data found for any checkpoint",
     );
-}
-
-#[test]
-fn rejects_the_same_batch_requests_python_rejects() {
-    let mut checked_any = false;
-    for checkpoint in engines::checkpoints() {
-        let Some(engine) = engines::load(checkpoint) else {
-            continue;
-        };
-        let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
-        if !golden.available() {
-            continue;
-        }
-        for case in golden.batch_error_cases() {
-            checked_any = true;
-            let root = golden.load_case(&case);
-            check_batch_error_case(&engine, &format!("{}/{case}", checkpoint.subdir()), &root);
-        }
-    }
-    if !checked_any {
-        eprintln!("skip: no batch error-case golden data + artifacts found for any checkpoint");
-    }
 }
 
 /// `predict` is a one-state batch in Python (`system_one` is `predict_batch([state], ...)`).

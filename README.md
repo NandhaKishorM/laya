@@ -59,6 +59,8 @@ out = agent.predict("We were billed twice for March. Refund it today or we cance
 out["answers"]["department"]["choice"]     # 'billing', with probabilities, a prediction set and abstain
 ```
 
+**Continuous learning: [embedding.in](https://embedding.in).** vega, our decision engine that keeps learning from your LLM's answers and your people's corrections, and asks the LLM less over time. Use it as a hosted API, or license it to run on your own CPUs.
+
 Python 3.10 or newer. Optional extras (HTTP server, MCP, LangChain, ONNX, images, audio), `uv`, GPU builds and per-platform steps are in [Installation details](#installation-details).
 
 ## What it does

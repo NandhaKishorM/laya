@@ -1017,8 +1017,8 @@ run is not a fixed number** — most of Tier 2 is parameterized per checkpoint, 
 per layout, so the count grows every time golden-answer coverage or shape-sweep coverage grows.
 As a concrete snapshot from this repository: the 646 tests that need no ONNX artifact at all
 (Tier 1 plus the tokenizer-lookup fixtures) always run with `0` failed and `0` skipped; a filtered
-run excluding the five model-backed classes (`PredictParityTests`, `ShapeSweepTests`,
-`TokenizerParityTests`, `RouterEndToEndTests`, `ShortlistEndToEndTests`) confirms this:
+run excluding the model-backed classes (`PredictParityTests`, `ShapeSweepTests`,
+`TokenizerParityTests`, `RouterEndToEndTests`) and `ParityStubTests` (which needs a tokenizer but no graph) confirms this:
 
 ```bash
 dotnet bin/Release/net10.0/Laya.Tests.dll \
@@ -1026,10 +1026,10 @@ dotnet bin/Release/net10.0/Laya.Tests.dll \
     -class- "Laya.Tests.ShapeSweepTests" \
     -class- "Laya.Tests.TokenizerParityTests" \
     -class- "Laya.Tests.RouterEndToEndTests" \
-    -class- "Laya.Tests.ShortlistEndToEndTests"
+    -class- "Laya.Tests.ParityStubTests"
 ```
 
-With every checkpoint present in **both** layouts, the full suite (including the five
+With every checkpoint present in **both** layouts, the full suite (including the
 model-backed classes above) is 1358 tests — up from a pre-split-layout snapshot of 1088;
 the "621" this replaced was measured before several rounds of per-checkpoint parameterization and
 had already gone stale independent of the split layout. Re-run the count yourself with
@@ -1041,6 +1041,13 @@ The parity vectors in `tests/Laya.Tests/golden/<checkpoint>/` are recorded by
 same ONNX graph. The vectors come from the shipping Python code, not from a second implementation.
 The same golden answers back both the fused and the split parity theories: the split graph is the
 fused graph cut into two ONNX files, not a different model, so one recording serves both.
+
+Only the cases named in `tools/parity_subset.json` (plus the two the router tests compare with) are
+recorded and replayed on real weights. Every case, refusals included, is also recorded in
+`tests/Laya.Tests/golden-stub/<checkpoint>/` by `dump_golden.py --stub` (the real `ONNXAgent` over the
+stub session of `laya-go/scripts/gen_go_fixtures.py`, with each call logged) and replayed by
+`ParityStubTests` on an engine that runs the same formula instead of a graph: it needs only the
+checkpoint's `rl_agent_config.json` and tokenizer.
 
 ### Regenerating golden fixtures / CI
 

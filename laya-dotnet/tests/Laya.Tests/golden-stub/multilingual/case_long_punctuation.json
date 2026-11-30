@@ -1,0 +1,226 @@
+{
+  "name": "long_punctuation",
+  "state": "I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I want a refund ! I 'll cancel today .",
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {
+    "window": 64,
+    "stride": 64,
+    "batch_size": 3
+  },
+  "state_tokens": 317,
+  "effective_window": 64,
+  "effective_stride": 64,
+  "effective_room": 990,
+  "windows": [
+    {
+      "token_start": 0,
+      "token_end": 64,
+      "text": " I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n"
+    },
+    {
+      "token_start": 64,
+      "token_end": 128,
+      "text": "'t we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen"
+    },
+    {
+      "token_start": 128,
+      "token_end": 192,
+      "text": " this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking ."
+    },
+    {
+      "token_start": 192,
+      "token_end": 256,
+      "text": " We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I"
+    },
+    {
+      "token_start": 256,
+      "token_end": 317,
+      "text": " 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I 'm checking . We 've seen this , have n't we ? I want a refund ! I 'll cancel today ."
+    }
+  ],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "topic": {
+        "type": "choice",
+        "choice": "refund",
+        "probabilities": {
+          "refund": 0.9873,
+          "technical": 0.0003,
+          "other": 0.0124
+        },
+        "confidence": 0.9369,
+        "answer_confidence": 0.9873,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 0,
+          "token_start": 0,
+          "token_end": 64,
+          "count": 5
+        }
+      },
+      "urgency": {
+        "type": "score",
+        "score": 0.0251,
+        "legend": {
+          "0": "not urgent",
+          "1": "this week",
+          "2": "today"
+        },
+        "probabilities": {
+          "0": 0.9873,
+          "1": 0.0003,
+          "2": 0.0124
+        },
+        "confidence": 0.9369,
+        "answer_confidence": 0.9873,
+        "action": {
+          "act_probability": 1.0
+        },
+        "window": {
+          "index": 3,
+          "token_start": 192,
+          "token_end": 256,
+          "count": 5
+        }
+      },
+      "cancel": {
+        "type": "noul",
+        "noul": 0.9797,
+        "confidence": 0.9797,
+        "answer_confidence": 0.9797,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 0,
+          "token_start": 0,
+          "token_end": 64,
+          "count": 5
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 1431,
+      "output_tokens": 0,
+      "state_tokens": 317,
+      "state_tokens_dropped": 0,
+      "truncated": 0,
+      "truncated_questions": [],
+      "windows": 5
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 9,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        3932453,
+        5175013,
+        4054246,
+        4167151,
+        5409711,
+        4288944,
+        4399071,
+        5641631,
+        4520864
+      ],
+      "tokens": [
+        93,
+        97,
+        98,
+        93,
+        97,
+        98,
+        93,
+        97,
+        98
+      ],
+      "marker_sums": [
+        55,
+        54,
+        38,
+        55,
+        54,
+        38,
+        55,
+        54,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        4149847,
+        5392407,
+        4271640,
+        3708481,
+        4951041,
+        3830274
+      ],
+      "tokens": [
+        93,
+        97,
+        98,
+        90,
+        94,
+        95
+      ],
+      "marker_sums": [
+        55,
+        54,
+        38,
+        55,
+        54,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

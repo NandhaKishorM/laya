@@ -5,19 +5,15 @@ namespace Laya.Tests;
 
 public sealed partial class PredictParityTests
 {
+    // Real weights replay only the named subset, on both layouts: every other long case, errors included, is
+    // replayed on the parity stub (ParityStubTests).
     public static IEnumerable<object[]> LongSuccessCases() =>
         from checkpoint in TestArtifacts.ParityCheckpoints
         where GoldenData.For(checkpoint).Available
         from info in GoldenData.For(checkpoint).Index.Where(i => i.Kind == "long" && !i.ExpectsError)
+        where SplitLayoutSubset.Contains(info)
         from split in TestArtifacts.ParitySplitFlags
-        where !split || SplitLayoutSubset.Contains(info) // the split layout replays only the subset
         select new object[] { checkpoint, info, split };
-
-    public static IEnumerable<object[]> LongErrorCases() =>
-        from checkpoint in TestArtifacts.ParityCheckpoints
-        where GoldenData.For(checkpoint).Available
-        from info in GoldenData.For(checkpoint).Index.Where(i => i.Kind == "long" && i.ExpectsError)
-        select new object[] { checkpoint, info };
 
     [Theory]
     [Trait(TestArtifacts.LayoutTrait, TestArtifacts.AnyLayout)]
@@ -27,6 +23,16 @@ public sealed partial class PredictParityTests
         using var doc = GoldenData.For(checkpoint).Load(info);
         var root = doc.RootElement;
         var engine = fixture.RequireFor(checkpoint, root, split);
+        AssertLongPrediction(engine, root, info, $"{checkpoint}/{split}/{info.Name}");
+    }
+
+    /// <summary>
+    /// A recorded long case against what <paramref name="engine"/> answers, with the tolerances of every parity replay.
+    /// <paramref name="afterLong"/> runs right after the <c>PredictLong</c> call, before the checks that predict again.
+    /// </summary>
+    internal static void AssertLongPrediction(LayaEngine engine, JsonElement root, GoldenCaseInfo info, string label,
+                                              Action? afterLong = null)
+    {
         var state = GoldenData.ToClr(root.GetProperty("state"))!;
         var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
         var options = root.GetProperty("options");
@@ -39,6 +45,7 @@ public sealed partial class PredictParityTests
             BatchSize = LongInt(options, "batch_size"),
             Lang = lang,
         });
+        afterLong?.Invoke();
         var expected = root.GetProperty("result");
         // The SDK keeps its existing model identifier instead of Python ONNXAgent's suffix.
         Assert.Equal("laya-rl-agent-onnx", expected.GetProperty("model").GetString());
@@ -50,7 +57,7 @@ public sealed partial class PredictParityTests
         {
             var want = entry.Value;
             var answer = got[entry.Name];
-            var where = $"{checkpoint}/{split}/{info.Name}/{entry.Name}";
+            var where = $"{label}/{entry.Name}";
             Assert.Equal(want.GetProperty("type").GetString(), SequenceBuilder.TypeName(answer.Type));
             AssertClose(want.GetProperty("confidence").GetDouble(), answer.Confidence, ProbTolerance, where + ".confidence");
             AssertClose(want.GetProperty("answer_confidence").GetDouble(), answer.AnswerConfidence,
@@ -111,23 +118,7 @@ public sealed partial class PredictParityTests
         }
     }
 
-    [Theory]
-    [MemberData(nameof(LongErrorCases))]
-    public void ReproducesLongErrors(LayaCheckpoint checkpoint, GoldenCaseInfo info)
-    {
-        var engine = fixture.Require(checkpoint);
-        using var doc = GoldenData.For(checkpoint).Load(info);
-        var root = doc.RootElement;
-        var options = root.GetProperty("options");
-        var error = Assert.Throws<ArgumentException>(() => engine.PredictLong(
-            GoldenData.ToClr(root.GetProperty("state"))!, GoldenData.BuildQuestions(root.GetProperty("questions")),
-            LongInt(options, "window"), LongInt(options, "stride"),
-            options.TryGetProperty("aggregate", out var aggregate) ? aggregate.GetString()! : "auto",
-            LongInt(options, "batch_size")));
-        Assert.StartsWith(root.GetProperty("error_message").GetString()!, error.Message, StringComparison.Ordinal);
-    }
-
-    private static int? LongInt(JsonElement options, string name) =>
+    internal static int? LongInt(JsonElement options, string name) =>
         options.TryGetProperty(name, out var value) ? value.GetInt32() : null;
 
     private static void AssertLongUsage(JsonElement want, Usage got)

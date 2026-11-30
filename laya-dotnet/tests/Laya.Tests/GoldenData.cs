@@ -84,20 +84,6 @@ public sealed class CheckpointGoldenData
     public IEnumerable<object[]> ShortlistCases() =>
         Index.Where(c => c.Kind == "shortlist").Select(c => new object[] { c });
 
-    /// <summary>
-    /// The <c>lang_temperatures</c> table the language cases were recorded with (one table serves them all), or
-    /// <see langword="null"/> when this directory predates them. An engine that answers those cases is created with it.
-    /// </summary>
-    internal IEnumerable<KeyValuePair<string, LayaLangTemperature?>>? LangTemperatures
-    {
-        get
-        {
-            if (DirectoryOrNull is null || !File.Exists(Path.Combine(Directory, "case_lang_replace_de.json"))) return null;
-            using var doc = Load("case_lang_replace_de.json");
-            return CallOptions.LangTemperatures(doc.RootElement);
-        }
-    }
-
     /// <summary>Parse one golden file. The caller owns the returned document.</summary>
     public JsonDocument Load(string fileName) =>
         JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Directory, fileName)));
@@ -170,9 +156,19 @@ public static class GoldenData
     /// <summary>The multilingual recording environment: versions, config, and special token ids.</summary>
     public static JsonElement Meta => For(LayaCheckpoint.Multilingual).Meta;
 
-    /// <summary>Multilingual cases that record a successful prediction.</summary>
-    public static IEnumerable<object[]> SuccessCases() =>
-        For(LayaCheckpoint.Multilingual).SuccessCases();
+    /// <summary>
+    /// The <see cref="SplitLayoutSubset"/> cases of the multilingual real-weights goldens that record a successful
+    /// prediction: the ones replayed through the graph.
+    /// </summary>
+    public static IEnumerable<object[]> SubsetSuccessCases() =>
+        For(LayaCheckpoint.Multilingual).SuccessCases().Where(values => SplitLayoutSubset.Contains((GoldenCaseInfo)values[0]));
+
+    /// <summary>
+    /// Every multilingual plain case that records a successful prediction, as recorded on the parity stub: the
+    /// tokenization, serialization and collation they hold do not depend on the weights.
+    /// </summary>
+    public static IEnumerable<object[]> StubSuccessCases() =>
+        StubFor(LayaCheckpoint.Multilingual).Available ? StubFor(LayaCheckpoint.Multilingual).SuccessCases() : [];
 
     /// <summary>Multilingual cases that record a Python exception.</summary>
     public static IEnumerable<object[]> ErrorCases() =>

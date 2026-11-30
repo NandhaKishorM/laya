@@ -155,13 +155,23 @@ class StubModeTests(unittest.TestCase):
                 self.assertEqual([((s + 31 * j) % 97 - 48) / 8 for j in range(len(logits))], logits)
                 self.assertEqual([((s + 17 * c) % 97 - 48) / 8 for c in range(2)], acts)
 
-    def test_every_batch_case_is_recorded_and_the_subset_names_real_cases(self):
-        recorded = [case["name"] for cases, _ in dump.batch_case_groups() for case in cases]
+    def test_every_case_of_every_family_is_recorded_once_and_the_subset_names_real_cases(self):
+        recorded = [case["name"] for cases, _, _, _ in dump.stub_case_groups() for case in cases]
         self.assertEqual(len(recorded), len(set(recorded)))
-        known = {case["name"] for cases in (dump.CASES, dump.LONG_CASES, dump.BATCH_CASES, dump.LANG_BATCH_CASES,
-                                            dump.CALIBRATION_BATCH_CASES) for case in cases}
-        self.assertLessEqual(dump.parity_subset(), known)
-        self.assertTrue(dump.parity_subset() & set(recorded))
+        every = {case["name"] for cases in (
+            dump.CASES, dump.ERROR_CASES, dump.SHORTLIST_E2E_CASES, dump.LONG_CASES, dump.LONG_ERROR_CASES,
+            dump.BATCH_CASES, dump.BATCH_ERROR_CASES, dump.MIN_CONFIDENCE_CASES, dump.MIN_CONFIDENCE_ERROR_CASES,
+            dump.LANG_CASES, dump.BUDGET_CASES, dump.BUDGET_ERROR_CASES, dump.LANG_BATCH_CASES,
+            dump.LANG_BATCH_ERROR_CASES, dump.LANG_LONG_CASES, dump.CALIBRATION_CASES, dump.CALIBRATION_BATCH_CASES,
+            dump.CALIBRATION_LONG_CASES) for case in cases}
+        self.assertEqual(every, set(recorded))
+        self.assertLessEqual(dump.real_weights_cases(), every)
+        self.assertLessEqual(dump.parity_subset(), dump.real_weights_cases())
+        self.assertTrue(dump.parity_subset())
+        # a refusal never reaches the graph, so none is kept for real weights
+        refusals = {case["name"] for cases, expects_error, _, _ in dump.stub_case_groups() if expects_error
+                    for case in cases}
+        self.assertFalse(refusals & dump.real_weights_cases())
 
     def test_snapshot_fetches_only_the_config_and_the_tokenizer(self):
         import huggingface_hub

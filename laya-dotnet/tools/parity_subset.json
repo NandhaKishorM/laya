@@ -1,5 +1,5 @@
 {
-  "description": "The golden cases replayed through the real ONNX graph, fused and split. The tests (tests/Laya.Tests/SplitLayoutSubset.cs) and tools/dump_golden.py both read this file; every other batch case is replayed on the model-free stub (tests/Laya.Tests/golden-stub). Each case names the reason it is kept.",
+  "description": "The golden cases replayed through the real ONNX graph, fused and split. The tests (tests/Laya.Tests/SplitLayoutSubset.cs) and tools/dump_golden.py both read this file; every other case, errors included, is replayed on the model-free stub (tests/Laya.Tests/golden-stub). Each case names the reason it is kept.",
   "cases": {
     "quickstart": "4 rows, all three question types, different option counts: marker axis padding and masks",
     "dict_state": "single row, score question",
@@ -11,5 +11,9 @@
     "batch_sorted": "a state far over max_len truncated to the cap (a max_len-wide run) next to short ones",
     "long_punctuation": "non-overlapping windows chunked across runs, with a partial last run",
     "long_list": "overlapping windows (stride < window) aggregated across one run"
+  },
+  "router_cases": {
+    "sample_app_english": "recorded on real weights for the router end-to-end tests, which compare a live engine with it; not replayed by the parity theories",
+    "sample_app_hindi": "same, a Hindi state that routes to the multilingual checkpoint"
   }
 }

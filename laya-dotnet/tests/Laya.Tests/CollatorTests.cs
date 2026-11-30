@@ -74,10 +74,10 @@ public sealed class CollatorTests
         Assert.Throws<ArgumentException>(() => Collator.Collate([], padId: 0));
 
     [Theory]
-    [MemberData(nameof(GoldenData.SuccessCases), MemberType = typeof(GoldenData))]
+    [MemberData(nameof(GoldenData.StubSuccessCases), MemberType = typeof(GoldenData))]
     public void ReproducesTheRecordedBatchTensors(GoldenCaseInfo info)
     {
-        using var doc = GoldenData.Load(info);
+        using var doc = GoldenData.StubFor(LayaCheckpoint.Multilingual).Load(info);
         var root = doc.RootElement;
         var expected = root.GetProperty("batch");
 

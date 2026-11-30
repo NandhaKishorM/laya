@@ -1,9 +1,9 @@
 namespace Laya.Tests;
 
 /// <summary>
-/// The golden cases replayed through the real ONNX graph: the plain and long cases on the split layout
-/// (<c>encoder.onnx</c> + <c>head.onnx</c>), the batch cases on both layouts. The fused layout still replays every
-/// plain and long case; every other batch case is replayed on the parity stub (<c>ParityStubTests</c>).
+/// The golden cases replayed through the real ONNX graph, on both layouts (fused, and split:
+/// <c>encoder.onnx</c> + <c>head.onnx</c>). Every other case of every family, the refusals included, is replayed
+/// on the parity stub (<c>ParityStubTests</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,7 +22,8 @@ namespace Laya.Tests;
 /// in <see cref="AllEnginesFixture.RequireSplit"/> and so still fails the guard. The names, each with the
 /// reason it is kept, are in <c>tools/parity_subset.json</c>, which <c>tools/dump_golden.py</c> reads too, so the
 /// real-weights regeneration records exactly the batch cases the replay uses. The Rust SDK keeps the identical
-/// list in <c>laya-rust/tests/common/split_subset.rs</c>.
+/// list in <c>laya-rust/tests/common/split_subset.rs</c>. The same file names <c>router_cases</c>, recorded on real
+/// weights too for the router end-to-end tests; they are not part of this subset.
 /// </para>
 /// </remarks>
 internal static class SplitLayoutSubset

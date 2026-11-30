@@ -1,4 +1,3 @@
-using Laya.Tokenization;
 using System.Text.Json;
 
 namespace Laya.Tests;
@@ -45,9 +44,12 @@ public sealed partial class PredictParityTests
     }
 
     /// <summary>The recorded <c>results</c> of a batch case against what the engine answered, with the tolerances of every parity replay.</summary>
-    internal static void AssertBatchResults(JsonElement root, IReadOnlyList<LayaResult> got, string label)
+    internal static void AssertBatchResults(JsonElement root, IReadOnlyList<LayaResult> got, string label) =>
+        AssertResults(root.GetProperty("results").EnumerateArray().ToArray(), got, label);
+
+    /// <summary>Recorded results (one per state) against what the engine answered.</summary>
+    internal static void AssertResults(JsonElement[] expected, IReadOnlyList<LayaResult> got, string label)
     {
-        var expected = root.GetProperty("results").EnumerateArray().ToArray();
         Assert.Equal(expected.Length, got.Count);
         for (var s = 0; s < expected.Length; s++)
         {
@@ -79,45 +81,6 @@ public sealed partial class PredictParityTests
                 }
             }
         }
-    }
-
-    // Python's own session-run shapes against this port's chunk planning, over this port's own
-    // token counts: each state's width (its longest question row) must equal Python's, and the
-    // planned runs must be the ones Python made.
-    [Theory]
-    [MemberData(nameof(BatchSuccessCases))]
-    public void PlansTheRecordedSessionRuns(LayaCheckpoint checkpoint, GoldenCaseInfo info, bool split)
-    {
-        if (split) return; // planning is layout-independent
-        var engine = fixture.Require(checkpoint);
-        using var doc = GoldenData.For(checkpoint).Load(info);
-        var root = doc.RootElement;
-        var states = BatchStates(root);
-        var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-        if (questions.Count == 0 || states.Count == 0) return;
-
-        var options = BatchOptions(root.GetProperty("options"));
-        using var tokenizer = new HfTokenizer(engine.Artifacts.TokenizerPath);
-        var maxLen = options.MaxLen ?? engine.Config.MaxLen;
-        var headMaxLen = options.HeadMaxLen ?? engine.Config.HeadMaxLen;
-        var widths = states.Select(state => questions.Max(q =>
-            SequenceBuilder.Build(tokenizer, state, q.Value, maxLen, headMaxLen,
-                                  PythonJson.IsListState(state)).Ids.Length)).ToArray();
-        Assert.Equal(root.GetProperty("state_widths").EnumerateArray().Select(w => w.GetInt32()), widths);
-
-        var runs = new List<int[]>();
-        BatchPlanning.Execute<int, int>(
-            [.. Enumerable.Range(0, states.Count).Cast<object?>()], options.BatchSize, options.SortByLength,
-            part => [.. part.Select(index => widths[(int)index!])],
-            width => width,
-            chunk =>
-            {
-                runs.Add([chunk.Count * questions.Count, chunk.Max()]);
-                return [.. chunk];
-            });
-        Assert.Equal(
-            root.GetProperty("runs").EnumerateArray().Select(r => r.EnumerateArray().Select(d => d.GetInt32()).ToArray()),
-            runs);
     }
 
     // system_one is predict_batch([state]): the single-state path agrees with the batch on the

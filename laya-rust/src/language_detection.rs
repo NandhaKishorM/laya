@@ -161,11 +161,11 @@ const NON_EN_DIACRITICS: &str = concat!(
     // so everyday sentences such as "Cảm ơn bạn nhiều nhé" carried a diacritic rate of 0.0 and
     // were routed to the English checkpoint. Mirrors `laya/lang.py`; text is lowercased before
     // matching, so lowercase forms are enough.
-    "ạảấầẩẫậắằẳẵặ",                    // a-family tone marks
-    "ẹẻẽếềểễệỉị",                      // e-/i-family tone marks
-    "ọỏốồổỗộớờởỡợụủứừửữự",             // o-/u-family tone marks
-    "ỳỵỷỹơư",                          // y-family tone marks, and the two letters no other
-                                       // listed language uses
+    "ạảấầẩẫậắằẳẵặ",        // a-family tone marks
+    "ẹẻẽếềểễệỉị",          // e-/i-family tone marks
+    "ọỏốồổỗộớờởỡợụủứừửữự", // o-/u-family tone marks
+    "ỳỵỷỹơư",              // y-family tone marks, and the two letters no other
+                           // listed language uses
 );
 
 // Function words. Latin-script languages overlap heavily (de/la/le/un/e/que), so each hit is
@@ -234,19 +234,20 @@ const PT_STOP: &[&str] = &[
     "minha", "minhas", "muito", "na", "nada", "nao", "nas", "nenhum", "nenhuma", "ninguem",
     "ninguém", "noite", "nos", "nossa", "nosso", "não", "nós", "o", "obrigada", "obrigado", "olá",
     "onde", "ontem", "os", "outra", "outras", "outros", "para", "pela", "pelo", "pode", "podem",
-    "por", "porque", "pra", "precisa", "preciso", "quais", "qual", "quando", "que", "quem", "quero",
-    "sao", "se", "ser", "seu", "sou", "sua", "são", "tambem", "também", "tarde", "tem", "tenho",
-    "três", "tudo", "tá", "um", "uma", "vc", "vcs", "voce", "voces", "você", "vocês", "é",
+    "por", "porque", "pra", "precisa", "preciso", "quais", "qual", "quando", "que", "quem",
+    "quero", "sao", "se", "ser", "seu", "sou", "sua", "são", "tambem", "também", "tarde", "tem",
+    "tenho", "três", "tudo", "tá", "um", "uma", "vc", "vcs", "voce", "voces", "você", "vocês", "é",
 ];
 
 const IT_STOP: &[&str] = &[
     "abbiamo", "adesso", "agli", "alla", "alle", "anche", "ancora", "avete", "che", "ci", "ciao",
     "col", "come", "con", "da", "dagli", "dal", "dalla", "dallo", "degli", "dei", "del", "della",
-    "delle", "dello", "deve", "devo", "devono", "di", "dove", "e", "ed", "era", "fra", "già", "gli",
-    "grazie", "ha", "hai", "hanno", "ho", "ieri", "il", "la", "le", "lo", "mai", "mi", "mia", "mio",
-    "molto", "ne", "negli", "nel", "nell", "nella", "non", "o", "oggi", "per", "perche", "più",
-    "poco", "qual", "quando", "questa", "questo", "scusa", "sempre", "si", "sono", "stata", "stato",
-    "su", "sua", "sul", "sulla", "sulle", "tra", "tuo", "un", "una", "uno", "voglio", "vorrei", "è",
+    "delle", "dello", "deve", "devo", "devono", "di", "dove", "e", "ed", "era", "fra", "già",
+    "gli", "grazie", "ha", "hai", "hanno", "ho", "ieri", "il", "la", "le", "lo", "mai", "mi",
+    "mia", "mio", "molto", "ne", "negli", "nel", "nell", "nella", "non", "o", "oggi", "per",
+    "perche", "più", "poco", "qual", "quando", "questa", "questo", "scusa", "sempre", "si", "sono",
+    "stata", "stato", "su", "sua", "sul", "sulla", "sulle", "tra", "tuo", "un", "una", "uno",
+    "voglio", "vorrei", "è",
 ];
 
 const NL_STOP: &[&str] = &[

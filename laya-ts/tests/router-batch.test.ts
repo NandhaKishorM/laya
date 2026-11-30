@@ -481,6 +481,49 @@ describe("Router.routeBatch / predictBatch", () => {
     expect([...ends].sort()).toEqual(["first", "raise", "unreached"]);
   });
 
+  it("reports a failed checkpoint to cache hits and already-completed requests", async () => {
+    const errors: [unknown, unknown][] = [];
+    const ends: [unknown, unknown][] = [];
+    const secondary = new Error("hook failure");
+    const { router, calls } = makeRouter({
+      maxLoaded: 2,
+      hooksRaise: true,
+      hooks: [{
+        onPredictStart(ctx: PredictContext) {
+          if (ctx.states[0] === "cached") {
+            ctx.skip([{ model: "cached", answers: {}, usage: { input_tokens: 7 } }]);
+          }
+        },
+        onError(ctx: PredictContext) {
+          errors.push([ctx.states[0], ctx.error]);
+          if (ctx.states[0] === "cached") throw secondary;
+        },
+        onPredictEnd(ctx: PredictContext) {
+          ends.push([ctx.states[0], ctx.error]);
+          if (ctx.states[0] === "cached") throw secondary;
+        },
+      }],
+    });
+    let failure: unknown;
+    try {
+      await router.predictBatch([
+        req("earlier", { model: "multilingual" }),
+        req("cached", { model: "english" }),
+        req("completed", { model: "english", maxLen: 64 }),
+        req("raise", { model: "english", maxLen: 128 }),
+      ]);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toEqual(new Error("inference failed"));
+    expect(calls.map(([, states]) => states)).toEqual([["earlier"], ["completed"], ["raise"]]);
+    expect(errors.map(([state]) => state)).toEqual(["cached", "completed", "raise"]);
+    for (const [, error] of errors) expect(error).toBe(failure);
+    expect(ends.map(([state]) => state)).toEqual(["earlier", "raise", "completed", "cached"]);
+    expect(ends[0][1]).toBeNull();
+    for (const [, error] of ends.slice(1)) expect(error).toBe(failure);
+  });
+
   it("splits groups when start hooks set different token-budget overrides", async () => {
     const { router, calls } = makeRouter({
       maxLoaded: 2,

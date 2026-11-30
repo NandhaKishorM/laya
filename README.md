@@ -93,7 +93,7 @@ The input is placed as a particle in a small decision space where every candidat
 
 <sub>Under the hood the new engine comes from [vegaml](https://github.com/NandhaKishorM/vegaml), installed with laya. For the classic encoder, name it (`laya.Agent("convaiinnovations/laya")`) or pass `vegaml=False`.</sub>
 
-> **[Studio, from Embedding Space](https://studio.embedding.in)** builds the starting set for your questions and runs it for you.
+> **For teams, from Embedding Space: [one coding style for your whole team](https://embedding.in).** An MCP server that makes every teammate's Claude Code, Codex or Cursor build the way your lead developer decided. [Get a key](https://platform.embedding.in) · [Docs](https://platform.embedding.in/docs)
 
 **Multilingual, non-autoregressive System 1 decision engine.** Typed decisions over 100+ languages in a single forward pass — 33 ms — trained with reinforcement learning against strictly proper scoring rules (RLCD), with a router that picks the right checkpoint per request.
 

@@ -30,6 +30,11 @@
     "expects_error": false
   },
   {
+    "name": "sample_app_hindi",
+    "file": "case_sample_app_hindi.json",
+    "expects_error": false
+  },
+  {
     "name": "long_punctuation",
     "file": "case_long_punctuation.json",
     "expects_error": false,

@@ -151,16 +151,16 @@ jobs:
       # One cell per checkpoint, running both layouts (fused, then split: LAYA_TEST_LAYOUTS unset), plus the
       # router. Each cell regenerates its checkpoint's goldens from Python at this commit (nothing is shared
       # between cells and goldens are never cached). Real weights replay only the named subset
-      # (parity_subset.json: 10 cases, plus the router's two to compare against); every other case, the
+      # (parity_subset.json: 12 cases, the sample app's two states among them); every other case, the
       # refusals included, runs on the model-free stub (`parity (stub)`, below).
       #
       # `min-passed` is each cell's executed count: a floor against a wrong filter or a dropped group. A cell
       # skips the other checkpoints' theory rows, so the count is what `check_test_skips.py` reports as passed
       # for that cell's own command, not a sum over checkpoints. A layout whose artifacts are missing is caught
       # by the skip guard. Executed counts, measured locally with each cell's exact test command and only that
-      # checkpoint's fused and split exports visible, as on CI: multilingual 205, english 118, typed-decisions 124
+      # checkpoint's fused and split exports visible, as on CI: multilingual 211, english 122, typed-decisions 128
       # (the other checkpoints' rows and the multilingual-only tests skip, as the guard expects). With every export
-      # visible the same commands pass 207 / 201 / 207.
+      # visible the same commands pass 213 / 207 / 213.
       #
       # `timeout`: install + regen (17 / 19 / 4.5 minutes on a slow host for english / typed-decisions /
       # multilingual, both exports on a cold cache about 3 more per checkpoint) + the replays of both layouts
@@ -172,13 +172,13 @@ jobs:
             cache: typed-decisions
             checkpoints: typed-decisions
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests
-            min-passed: 124
+            min-passed: 128
             timeout: 60
           - name: english
             cache: english
             checkpoints: english
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests
-            min-passed: 118
+            min-passed: 122
             timeout: 60
           # The router end-to-end tests load english and multilingual side by side.
           - name: router
@@ -191,7 +191,7 @@ jobs:
             cache: multilingual
             checkpoints: multilingual
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests
-            min-passed: 205
+            min-passed: 211
             timeout: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

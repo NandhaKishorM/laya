@@ -10,10 +10,8 @@
     "batch_sort_partial_window": "sort + chunking: a padded run of states of different widths, then a partial run",
     "batch_sorted": "a state far over max_len truncated to the cap (a max_len-wide run) next to short ones",
     "long_punctuation": "non-overlapping windows chunked across runs, with a partial last run",
-    "long_list": "overlapping windows (stride < window) aggregated across one run"
-  },
-  "router_cases": {
-    "sample_app_english": "recorded on real weights for the router end-to-end tests, which compare a live engine with it; not replayed by the parity theories",
-    "sample_app_hindi": "same, a Hindi state that routes to the multilingual checkpoint"
+    "long_list": "overlapping windows (stride < window) aggregated across one run",
+    "sample_app_english": "the sample app's English state: the sample README's table is enforced from it, and the router end-to-end tests compare a live engine with it",
+    "sample_app_hindi": "the sample app's Hindi state, which routes to the multilingual checkpoint: the sample README's table is enforced from it, and the router end-to-end tests compare a live engine with it"
   }
 }

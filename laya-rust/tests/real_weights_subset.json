@@ -1,5 +1,5 @@
 {
-  "_comment": "The golden cases replayed with real weights, each with its family (tools/dump_golden.py --family) and why it stays. Read by tests/common/split_subset.rs and tools/dump_golden.py, which records only these with real weights and no error case: every other case, and every error case, is recorded and replayed on the stub (tests/golden-stub). `router` names the standard cases the router end-to-end tests compare a real engine with; they are recorded for that checkpoint only and are not replayed by the parity tests.",
+  "_comment": "The golden cases replayed with real weights, each with its family (tools/dump_golden.py --family) and why it stays. Read by tests/common/split_subset.rs and tools/dump_golden.py, which records only these with real weights and no error case: every other case, and every error case, is recorded and replayed on the stub (tests/golden-stub).",
   "cases": [
     {
       "family": "standard",
@@ -50,10 +50,16 @@
       "family": "long",
       "name": "long_list",
       "why": "overlapping windows (stride < window) aggregated across one run"
+    },
+    {
+      "family": "standard",
+      "name": "sample_app_english",
+      "why": "the sample app's English state: the sample README's table is enforced from it, and the router end-to-end tests compare a live engine with it"
+    },
+    {
+      "family": "standard",
+      "name": "sample_app_hindi",
+      "why": "the sample app's Hindi state, which routes to the multilingual checkpoint: the sample README's table is enforced from it, and the router end-to-end tests compare a live engine with it"
     }
-  ],
-  "router": {
-    "english": ["sample_app_english"],
-    "multilingual": ["sample_app_hindi"]
-  }
+  ]
 }

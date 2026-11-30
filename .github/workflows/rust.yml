@@ -49,7 +49,7 @@ jobs:
       matrix:
         include:
           # --workspace: the model-free tests run in every checkpoint cell (seconds). min-passed is the
-          # executed test count of the cell's own command, as the guard counts it: 388 measured
+          # executed test count of the cell's own command, as the guard counts it: 387 measured
           # locally on each checkpoint (a test that loops over checkpoints passes having replayed
           # the selected one).
           - name: english
@@ -57,19 +57,19 @@ jobs:
             checkpoints: english
             test-args: --workspace
             timeout: 60
-            min-passed: 388
+            min-passed: 387
           - name: multilingual
             cache: multilingual
             checkpoints: multilingual
             test-args: --workspace
             timeout: 40
-            min-passed: 388
+            min-passed: 387
           - name: typed-decisions
             cache: typed-decisions
             checkpoints: typed-decisions
             test-args: --workspace
             timeout: 60
-            min-passed: 388
+            min-passed: 387
           # The router end-to-end tests load english and multilingual side by side, so they run
           # only in a cell that selects both. Only that test binary runs here: the checkpoint
           # cells above own everything else.

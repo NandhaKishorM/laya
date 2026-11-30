@@ -29,9 +29,9 @@ Usage:
     # rl_agent_config.json and tokenizer/, no graph (see "Stub mode" below)
     python laya-dotnet/tools/dump_golden.py --stub --checkpoint multilingual --onnx onnx/multilingual
 
-Real-weights goldens: only the cases named in tools/parity_subset.json are recorded: "cases" (the list the
-test project replays on both layouts, tests/Laya.Tests/SplitLayoutSubset.cs) and "router_cases" (answers the
-router end-to-end tests compare a live engine with). Every case, error cases included, is replayed on the stub.
+Real-weights goldens: only the cases named in tools/parity_subset.json are recorded (the list the test project
+replays on both layouts, tests/Laya.Tests/SplitLayoutSubset.cs). Every case, error cases included, is replayed on
+the stub.
 
 Stub mode: the genuine `ONNXAgent` is built with `onnxruntime.InferenceSession` patched to return the
 stub session of laya-go/scripts/gen_go_fixtures.py (`_plan_session`, imported, not copied), whose outputs
@@ -589,13 +589,6 @@ def parity_subset() -> set:
         return set(json.load(f)["cases"])
 
 
-def real_weights_cases() -> set:
-    """Every case recorded against the real graph: the replayed subset plus the router end-to-end cases."""
-    with open(PARITY_SUBSET, encoding="utf-8") as f:
-        data = json.load(f)
-    return set(data["cases"]) | set(data["router_cases"])
-
-
 def batch_case_groups() -> list:
     """Every batch case as (cases, expects_error) groups, in the order the real-weights index lists them."""
     return [
@@ -743,9 +736,9 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
         os.path.join(out_dir, "json_probe.json"),
     )
 
-    # Only the cases the real graph replays (and the router answers), in the order the index always had; every
-    # other case, error cases included, is recorded on the stub (--stub).
-    kept = real_weights_cases()
+    # Only the cases the real graph replays, in the order the index always had; every other case, error cases
+    # included, is recorded on the stub (--stub).
+    kept = parity_subset()
     index = []
 
     def record(cases, expects_error, kind, recorder):

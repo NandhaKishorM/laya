@@ -165,13 +165,12 @@ class StubModeTests(unittest.TestCase):
             dump.LANG_BATCH_ERROR_CASES, dump.LANG_LONG_CASES, dump.CALIBRATION_CASES, dump.CALIBRATION_BATCH_CASES,
             dump.CALIBRATION_LONG_CASES) for case in cases}
         self.assertEqual(every, set(recorded))
-        self.assertLessEqual(dump.real_weights_cases(), every)
-        self.assertLessEqual(dump.parity_subset(), dump.real_weights_cases())
+        self.assertLessEqual(dump.parity_subset(), every)
         self.assertTrue(dump.parity_subset())
         # a refusal never reaches the graph, so none is kept for real weights
         refusals = {case["name"] for cases, expects_error, _, _ in dump.stub_case_groups() if expects_error
                     for case in cases}
-        self.assertFalse(refusals & dump.real_weights_cases())
+        self.assertFalse(refusals & dump.parity_subset())
 
     def test_snapshot_fetches_only_the_config_and_the_tokenizer(self):
         import huggingface_hub

@@ -387,7 +387,8 @@ class RealWeightsSubsetTests(unittest.TestCase):
 
     def test_every_family_records_only_the_subset_and_no_error_case(self):
         dump = self.family.dump
-        subset = {"standard": {"quickstart", "dict_state", "list_state", "single_option", "many_options"},
+        subset = {"standard": {"quickstart", "dict_state", "list_state", "single_option", "many_options",
+                               "sample_app_english", "sample_app_hindi"},
                   "batch": {"batch_one_state", "batch_sort_partial_window", "batch_sorted"},
                   "long": {"long_punctuation", "long_list"}}
         for family, names in subset.items():
@@ -402,15 +403,6 @@ class RealWeightsSubsetTests(unittest.TestCase):
         self.assertTrue({"batch", "long"} <= {e.get("kind") for e in stub_like if e["expects_error"]})
         self.assertTrue(any(e["expects_error"] and "kind" not in e for e in stub_like))
 
-    def test_the_router_cases_are_recorded_for_their_checkpoint_only(self):
-        dump = self.family.dump
-        subset = set().union(*(dump.subset_names(f) for f in dump.FAMILIES))
-        for checkpoint, extra in (("english", {"sample_app_english"}), ("multilingual", {"sample_app_hindi"}),
-                                  ("typed-decisions", set())):
-            self.assertEqual(extra, dump.router_names(checkpoint))
-            _, index, _ = self.family.record(None, self.family.tmp_dir / checkpoint, checkpoint, True)
-            self.assertEqual(subset | extra, self.names(index))
-
     def test_the_subset_file_names_every_family_once(self):
         with open(Path(__file__).resolve().parents[1] / "tests" / "real_weights_subset.json", encoding="utf-8") as f:
             doc = json.load(f)
@@ -418,14 +410,13 @@ class RealWeightsSubsetTests(unittest.TestCase):
         names = [c["name"] for c in cases]
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual({"standard", "batch", "long"}, {c["family"] for c in cases})
-        # The router's cases are plain recordings of their own, not part of the subset.
+        self.assertNotIn("router", doc)
+        # The sample app's two states are plain standard cases, recorded for every checkpoint.
         dump = FamilyFilterTests("test_selection_parsing")
         dump.setUp()
         self.addCleanup(dump.tmp.cleanup)
         plain = {c["name"] for c in dump.dump.CASES}
-        for extra in doc["router"].values():
-            self.assertTrue(set(extra) <= plain)
-            self.assertFalse(set(extra) & set(names))
+        self.assertTrue({"sample_app_english", "sample_app_hindi"} <= plain & set(names))
 
 
 class StubTests(unittest.TestCase):

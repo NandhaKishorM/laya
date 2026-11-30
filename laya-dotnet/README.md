@@ -1042,7 +1042,7 @@ same ONNX graph. The vectors come from the shipping Python code, not from a seco
 The same golden answers back both the fused and the split parity theories: the split graph is the
 fused graph cut into two ONNX files, not a different model, so one recording serves both.
 
-Only the cases named in `tools/parity_subset.json` (plus the two the router tests compare with) are
+Only the cases named in `tools/parity_subset.json` are
 recorded and replayed on real weights. Every case, refusals included, is also recorded in
 `tests/Laya.Tests/golden-stub/<checkpoint>/` by `dump_golden.py --stub` (the real `ONNXAgent` over the
 stub session of `laya-go/scripts/gen_go_fixtures.py`, with each call logged) and replayed by

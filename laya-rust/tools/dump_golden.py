@@ -116,9 +116,8 @@ def parse_families(values):
 
 
 # The cases replayed with real weights, shared with the Rust tests (tests/common/split_subset.rs). With real
-# weights only these are recorded, and no error case (every error case is replayed on the stub); `router` lists
-# the extra cases the router end-to-end tests compare a real engine with, per checkpoint. The stub (--stub)
-# records every case.
+# weights only these are recorded, and no error case (every error case is replayed on the stub). The stub
+# (--stub) records every case.
 SUBSET_FILE = os.path.join(REPO, "laya-rust", "tests", "real_weights_subset.json")
 
 
@@ -129,15 +128,9 @@ def subset_names(family):
     return {c["name"] for c in cases if c["family"] == family}
 
 
-def router_names(checkpoint):
-    """The names of the standard cases the router end-to-end tests read for `checkpoint`."""
-    with open(SUBSET_FILE, encoding="utf-8") as f:
-        return set(json.load(f).get("router", {}).get(checkpoint, []))
-
-
-def real_weights_wanted(case, family, expects_error, subset, extra=()):
-    """Real weights record a success case of the subset (or of `extra`); every error case is stub-only."""
-    return not expects_error and (case["name"] in subset[family] or case["name"] in extra)
+def real_weights_wanted(case, family, expects_error, subset):
+    """Real weights record a success case of the subset; every error case is stub-only."""
+    return not expects_error and case["name"] in subset[family]
 
 
 # Strings the port's tokenizer must encode identically with add_special_tokens=False. Anything
@@ -793,12 +786,10 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
         os.path.join(out_dir, "json_probe.json"),
     )
 
-    checkpoint = os.path.basename(onnx_dir)
     subset = {family: subset_names(family) for family in FAMILIES}
-    extra = router_names(checkpoint)
 
     def keep(case, family, expects_error):
-        return real_weights_wanted(case, family, expects_error, subset, extra if family == "standard" else ())
+        return real_weights_wanted(case, family, expects_error, subset)
 
     recorders = Recorders(
         plain=lambda case: record_case(agent, case),

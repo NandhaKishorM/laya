@@ -83,7 +83,7 @@ fn reproduces_the_recorded_answers_for_the_split_layout() {
             continue;
         }
 
-        // Only the subset (see `common::split_subset`); the router's cases are recorded too.
+        // Only the subset (see `common::split_subset`).
         for case in golden
             .success_cases()
             .into_iter()

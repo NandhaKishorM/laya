@@ -207,6 +207,25 @@ describe("structured/projection", () => {
     expect(det.probabilities.flag).toEqual({ false: 0.1, true: 0.9 });
   });
 
+  // Python rounds both sides of the noul projection with `round(x, 4)`
+  // (`laya/structured.py:383`), which reads the double's own decimal expansion and breaks a real
+  // tie to even. The local `Math.round(v * 1e4) / 1e4` disagreed on both fields at once: at
+  // p = 0.24375 CPython 3.13 reports false 0.7562 / true 0.2437 and it reported 0.7563 / 0.2438.
+  it.each([
+    [0.24375, 0.7562, 0.2437],
+    [0.36545, 0.6345, 0.3654],
+    [0.63455, 0.3655, 0.6345],
+  ])("returnDetails rounds a noul probability pair as Python does (p=%f)", async (p, pFalse, pTrue) => {
+    const runner = {
+      async predict() {
+        return { answers: { flag: { type: "noul", noul: p, confidence: p, answer_confidence: p } } };
+      },
+    };
+    const det = await decide(runner as any, "s",
+      { type: "object", properties: { flag: { type: "boolean" } } }, { returnDetails: true });
+    expect(det.probabilities.flag).toEqual({ false: pFalse, true: pTrue });
+  });
+
   // The same entry reaches `decide` through a runner, not only through answersToJson, and
   // `returnDetails` walks it a second time to build the per-field maps. Python omits it from all
   // four (`values`, `confidence`, `answer_confidence`, `probabilities`); the unguarded loop added a

@@ -25,7 +25,7 @@ Supports both **local in-process inference** (`Agent` or `Router`) and **remote 
 pip install "laya[agno]"
 ```
 
-Requires **`agno>=1.1.14,<2`** (the release where Agno's dedicated `Team` class and `mode="route"` multi-agent routing were introduced).
+Requires **`agno>=1.1.14,<4`** (the release where Agno's dedicated `Team` class and `mode="route"` multi-agent routing were introduced).
 
 ---
 

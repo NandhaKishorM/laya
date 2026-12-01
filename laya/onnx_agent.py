@@ -28,6 +28,7 @@ from laya.common import (
     window_batch_cap,
     window_budget,
     temp_bucket,
+    uses_parallel_layout,
     temperature_rejected,
     unpermute_probs,
     TEMP_MIN,
@@ -191,7 +192,20 @@ class ONNXAgent(HookRegistry):
 
         with open(cfg_path) as f:
             self.cfg = json.load(f)
-        if self.cfg.get("option_layout", "sequential") != "sequential":
+        # Read the layout through the shared helper rather than comparing against "sequential"
+        # here: a *misspelled* value is a broken config, not a layout this backend lacks, and the
+        # inequality answered both with the message below -- which blames the runtime and sends the
+        # caller to `laya.Agent`, where the same helper refuses the checkpoint outright. Routing
+        # through it keeps one spelling table and gives a typo the error it has on the torch path.
+        try:
+            parallel_options = uses_parallel_layout(self.cfg)
+        except RuntimeError:
+            # The helper also gates the parallel layout on transformers>=5, whose per-layer-type
+            # mask argument the *torch* encoder needs. That version says nothing about this
+            # backend -- the exported graph refuses the layout on either transformers -- so report
+            # the unsupported layout instead of a version requirement this load never had.
+            parallel_options = True
+        if parallel_options:
             # The exported graph takes the five sequential-layout inputs only, so it would run this
             # checkpoint without the masks it was trained with.
             raise ValueError("option_layout=%r is not supported by the ONNX runtime; load this "

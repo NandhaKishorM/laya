@@ -237,6 +237,11 @@ class ONNXAgent(HookRegistry):
             self.session = ort.InferenceSession(onnx_path, sess_options=so, providers=["CPUExecutionProvider"])
 
         self.temperature_raw = self.cfg.get("temperature", [1.0, 1.0, 1.0])
+        # Decoding indexes by question type; reject an incompatible shape at load, as Agent does.
+        if not isinstance(self.temperature_raw, (list, tuple)) or len(self.temperature_raw) != 3:
+            raise ValueError(
+                "Incompatible model: %r temperature must be a list of 3 floats, got %r"
+                % (model_id_or_path, self.temperature_raw))
         self.temperature_by_options_raw = self.cfg.get("temperature_by_options", {})
         self.temperature = [clamp_temperature(t) for t in self.temperature_raw]
         self.temperature_by_options = {k: clamp_temperature(v)

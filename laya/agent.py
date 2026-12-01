@@ -2282,6 +2282,18 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
                                       ("backend", backend), ("onnx_path", onnx_path),
                                       ("expected_sha256", expected_sha256),
                                       ("lang_temperatures", lang_temperatures)) if v}
+    # The compile options are the three in `_CLASSIC_ONLY` whose default is not falsy, so for them
+    # "the caller passed it" is "it differs from the default" and not truthiness. Filtered by `v`
+    # alone, `compile_cache=True` and `compile_warmup=False` came back through the vega
+    # constructor while the same arguments to `Agent(...)` selected the classic encoder, and
+    # `compile_mode` -- whose default "default" is truthy -- would have dragged every `load()` off
+    # vega. Comparing against the default is as close as this can get without changing the
+    # signature's documented defaults into sentinels: spelling out the default value reads as
+    # "nothing asked for" here, where `Agent(...)` sees the keyword and goes classic.
+    classic_opts.update({k: v for k, v, unset in (("compile_warmup", compile_warmup, True),
+                                                  ("compile_cache", compile_cache, False),
+                                                  ("compile_mode", compile_mode, "default"))
+                         if v != unset})
     if wants_vega((model_id_or_path,), dict(classic_opts, vegaml=vegaml)):
         vegaml = vegaml or True
     if model_id_or_path is None:

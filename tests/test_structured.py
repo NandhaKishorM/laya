@@ -128,6 +128,28 @@ for score, want in ((0, 3), (2.4, 5), (4, 7)):
     got = answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA)["x"]
     check("project/score with no probabilities honours minimum (score=%r)" % score, got, want)
 
+# A level index past the field's own levels is no usable answer, the same way a choice naming none
+# of the field's options is no usable answer: the field is omitted. `minimum + idx` used to be
+# returned unchecked, so a score of 99 on this five-level field came back as 102 -- a value the
+# schema being projected onto forbids, handed to a caller whose next step is to validate against
+# that same schema.
+for score in (5, 99, -1, -0.6, 4.6):
+    check("project/score outside the field's levels is omitted (score=%r)" % score,
+          answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA), {})
+
+# The `probabilities` branch picks `idx` by argmax over however many entries it was handed, so it
+# can run past the levels too -- a six-entry table on a five-level field.
+check("project/score probabilities past the levels are omitted",
+      answers_to_json({"x": {"type": "score",
+                             "probabilities": {"0": 0.0, "1": 0.0, "2": 0.0,
+                                               "3": 0.0, "4": 0.1, "5": 0.9}}},
+                      SEVERITY_SCHEMA), {})
+check("project/score probabilities within the levels still project",
+      answers_to_json({"x": {"type": "score",
+                             "probabilities": {"0": 0.0, "1": 0.0, "2": 0.1,
+                                               "3": 0.0, "4": 0.9}}},
+                      SEVERITY_SCHEMA), {"x": 7})
+
 # A runner that reports a field as something other than an answer object -- a bare string, number
 # or list -- gives nothing to project. `apply_confidence_gate` already skips a non-dict answer
 # (confidence.py:298); the projection read `.get` off one and raised AttributeError, crashing the

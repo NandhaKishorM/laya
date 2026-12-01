@@ -121,13 +121,7 @@ def _enum_field(path: str, name: str, values: Sequence[Any], description: Option
         raise SchemaError("%s: %d options exceeds MAX_OPTIONS=%d" % (path, len(values), MAX_OPTIONS))
     if not values:
         raise SchemaError("%s: 'enum' must not be empty" % path)
-    # Duplicates are checked before the two-valued boolean enum is turned into a yes/no, not after.
-    # The boolean conversion used to run first, and `len(set(values)) == 2` is blind to how many
-    # times each of the two appears, so `[true, false, true]` passed as a noul while the equivalent
-    # `["a", "b", "a"]` was rejected -- the same malformed schema refused in one spelling and
-    # accepted in the other. The check is on the labels because that is what a duplicate costs: two
-    # options the model cannot tell apart, and one answer _project cannot map back to a single
-    # value. `[true, false]` itself has two distinct labels, so the noul path below is untouched.
+    # Check duplicate labels before collapsing a two-valued boolean enum to a noul.
     options = [(_choice_label(v), v) for v in values]
     if len({label for label, _ in options}) != len(options):
         raise SchemaError("%s: enum values produce duplicate choice labels" % path)

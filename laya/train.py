@@ -858,9 +858,8 @@ def evaluate_records(records: Sequence[Tuple[int, Any, Any, int]],
             # Report every value changed by the floor; it sharply alters the evaluated probabilities.
             if (qt, scale) not in floored:
                 floored.add((qt, scale))
-                warnings.warn("laya.train: %s evaluated at a floored temperature: the recorded %r is below "
-                              "1e-4, falling back to 1e-4; the confidence, ECE and Brier reported for "
-                              "this type are those of that floor, not of a fitted temperature"
+                warnings.warn("laya.train: %s evaluated at a floored temperature (%r < 1e-4); "
+                              "reported metrics use 1e-4"
                               % (QTYPE_NAMES.get(qt, qt), scale), RuntimeWarning, stacklevel=2)
         scale = max(scale, 1e-4)
         z_scaled = z / scale

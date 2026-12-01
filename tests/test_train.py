@@ -674,6 +674,34 @@ class EndToEndTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TrainConfig(eval_data=123).validate()
 
+    def test_evaluate_records_warns_when_it_floors_a_temperature(self):
+        recs = [(0, [2.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3),
+                (0, [0.0, 2.0, 0.0], [1.0, 0.0, 0.0], 3)]
+
+        baseline = evaluate_records(recs, [1.0, 1.0, 1.0])
+        self.assertAlmostEqual(baseline["mean_confidence"], 0.787, places=3)
+
+        for bad in (0.0, -2.0, 1e-5):
+            for label, args in (("temperature", ([bad, 1.0, 1.0], None)),
+                                ("temperature_by_options", ([1.0, 1.0, 1.0], {"choice:3-5": bad})),
+                                ("scalar temperature", (bad, None))):
+                with self.subTest(temperature=bad, via=label):
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        metrics = evaluate_records(recs, *args)
+                    floored = [str(w.message) for w in caught
+                               if w.category is RuntimeWarning and "floored temperature" in str(w.message)]
+                    self.assertEqual(len(floored), 1, caught)
+                    self.assertIn("choice", floored[0])
+                    self.assertIn(repr(bad), floored[0])
+                    self.assertEqual(metrics["mean_confidence"], 1.0)
+                    self.assertEqual(metrics["ece"], 0.5)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            evaluate_records(recs, [1.0, 1.0, 1.0])
+        self.assertEqual([str(w.message) for w in caught], [])
+
     def test_evaluate_records(self):
         # Empty records returns default dict
         empty = evaluate_records([])
@@ -713,38 +741,6 @@ class EndToEndTests(unittest.TestCase):
         # Temperature scaling softens confidences
         warm = evaluate_records(choice_recs, temperature=[5.0, 5.0, 5.0])
         self.assertLess(warm["mean_confidence"], metrics["by_type"]["choice"]["mean_confidence"])
-
-    def test_evaluate_records_warns_when_it_floors_a_temperature(self):
-        recs = [(0, [2.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3),
-                (0, [0.0, 2.0, 0.0], [1.0, 0.0, 0.0], 3)]
-
-        baseline = evaluate_records(recs, [1.0, 1.0, 1.0])
-        self.assertAlmostEqual(baseline["mean_confidence"], 0.787, places=3)
-
-        for bad in (0.0, -2.0, 1e-5):
-            for label, args in (("temperature", ([bad, 1.0, 1.0], None)),
-                                ("temperature_by_options", ([1.0, 1.0, 1.0], {"choice:3-5": bad})),
-                                ("scalar temperature", (bad, None))):
-                with self.subTest(temperature=bad, via=label):
-                    with warnings.catch_warnings(record=True) as caught:
-                        warnings.simplefilter("always")
-                        metrics = evaluate_records(recs, *args)
-                    floored = [str(w.message) for w in caught
-                               if w.category is RuntimeWarning and "floored temperature" in str(w.message)]
-                    # One warning for the pair of records, naming the type and the value.
-                    self.assertEqual(len(floored), 1, caught)
-                    self.assertIn("choice", floored[0])
-                    self.assertIn(repr(bad), floored[0])
-                    # The numeric fallback is unchanged: 1e-4 still sharpens to a degenerate
-                    # confidence of 1.0, which is exactly why the run has to be told.
-                    self.assertEqual(metrics["mean_confidence"], 1.0)
-                    self.assertEqual(metrics["ece"], 0.5)
-
-        # A usable temperature stays silent.
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            evaluate_records(recs, [1.0, 1.0, 1.0])
-        self.assertEqual([str(w.message) for w in caught], [])
 
     def test_laya_train_cli_runs_on_csv(self):
         csv_path = self.root / "tickets.csv"

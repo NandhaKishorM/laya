@@ -682,10 +682,11 @@ def _latin_profile(text: str, diagnostic=None) -> Dict[str, object]:
 def guess_latin_language(text: str) -> Optional[str]:
     """Best-effort language code for Latin-script text, or None when undecided.
 
-    Scores function-word hits per language and requires the winner to beat English by a margin and
-    to have matched at least one word of its own, so ordinary English is never misrouted and a
-    word of several languages at once names none of them. Short inputs usually return None on
-    purpose.
+    Scores function-word hits per language and requires the winner to beat English by two hits --
+    or only to tie it, when the text already looks non-English or carries the short Swedish phrase
+    that is named by rule -- and to have matched at least one word of its own, so ordinary English
+    is never misrouted and a word of several languages at once names none of them. Short inputs
+    usually return None on purpose.
     """
     return latin_profile(text)["language"]
 

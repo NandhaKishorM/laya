@@ -721,7 +721,7 @@ class EndToEndTests(unittest.TestCase):
         baseline = evaluate_records(recs, [1.0, 1.0, 1.0])
         self.assertAlmostEqual(baseline["mean_confidence"], 0.787, places=3)
 
-        for bad in (0.0, -2.0):
+        for bad in (0.0, -2.0, 1e-5):
             for label, args in (("temperature", ([bad, 1.0, 1.0], None)),
                                 ("temperature_by_options", ([1.0, 1.0, 1.0], {"choice:3-5": bad})),
                                 ("scalar temperature", (bad, None))):

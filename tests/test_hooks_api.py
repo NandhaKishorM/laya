@@ -85,7 +85,8 @@ check("ONNXAgent accepts a checkpoint alone", list(inspect.signature(ONNXAgent).
       ["model_id_or_path"])
 
 for label, fn in (("Agent.__init__", Agent.__init__), ("load", load),
-                  ("Router.__init__", Router.__init__), ("ONNXAgent.__init__", ONNXAgent.__init__)):
+                  ("Router.__init__", Router.__init__), ("ONNXAgent.__init__", ONNXAgent.__init__),
+                  ("VegaAgent.__init__", VegaAgent.__init__)):
     for param, default in HOOK_KEYS.items():
         check_param(label, fn, param, default)
 
@@ -441,7 +442,12 @@ for bad in (0, -1, float("nan"), float("inf"), float("-inf")):
         PASS.append("validate_timeout/%r rejected" % (bad,))
 
 # --------------------------------------------------------------- class defaults
-for label, cls in (("Agent", Agent), ("Router", Router), ("ONNXAgent", ONNXAgent)):
+# VegaAgent is listed with them because `load()` forwards the three policies to whichever engine
+# it builds, so vega has to install them like the others rather than leave the class defaults in
+# place: `hooks_concurrent` used to fall into its `**ignored`, which left `_hooks_lock` at the
+# `None` below and ran the dispatches in `VegaAgent.predict` unserialised whatever was asked for.
+for label, cls in (("Agent", Agent), ("Router", Router), ("ONNXAgent", ONNXAgent),
+                   ("VegaAgent", VegaAgent)):
     check("%s/hooks default" % label, cls.hooks, ())
     check("%s/hooks_raise default" % label, cls.hooks_raise, True)
     check("%s/hooks_concurrent default" % label, cls.hooks_concurrent, True)

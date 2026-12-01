@@ -372,7 +372,8 @@ class VegaAgent(Agent):
                  target_precision: float = 0.95, folds: int = 5,
                  mode: str = "auto", revision: Optional[str] = None,
                  hooks=None, on_predict_start=None, on_predict_end=None,
-                 hooks_raise: bool = True, hooks_timeout: Optional[float] = None, **ignored):
+                 hooks_raise: bool = True, hooks_concurrent: bool = True,
+                 hooks_timeout: Optional[float] = None, **ignored):
         """Load vega.
 
         ``vegaml`` is the argument that got us here: ``True`` loads the default 0.8B reader,
@@ -403,7 +404,13 @@ class VegaAgent(Agent):
         self.fit_report: Dict[str, Any] = {}
         self.hooks = normalise_hooks(hooks, on_predict_start, on_predict_end)
         self.hooks_raise = bool(hooks_raise)
+        self.hooks_concurrent = bool(hooks_concurrent)
         self.hooks_timeout = None if hooks_timeout is None else validate_timeout(hooks_timeout)
+        # `predict` below already passes `lock=self._hooks_lock` to every dispatch; without this
+        # the lock was the class default `None` inherited from `Agent`, so `hooks_concurrent=False`
+        # was accepted and silently ignored and hooks that are not thread-safe ran concurrently.
+        # Built the way `Agent.__init__` and `ONNXAgent.__init__` build it.
+        self._hooks_lock = threading.RLock() if not hooks_concurrent else None
         self._lock = threading.RLock()
         self.device = getattr(self.vega.engine, "device", device)
         cfg = getattr(self.vega.engine, "cfg", {}) or {}

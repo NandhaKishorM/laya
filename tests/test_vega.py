@@ -1111,3 +1111,36 @@ def test_without_vegaml_the_default_falls_back_to_the_classic_encoder(monkeypatc
     monkeypatch.setattr(la, "_warned_no_vegaml", [])
     with pytest.warns(UserWarning, match="vegaml is not installed"):
         assert la.wants_vega((), {}) is False
+
+
+def test_load_forwards_every_hook_policy_to_vega(monkeypatch):
+    # `load()`'s vega branch forwarded `hooks` and the two callbacks but not the three policies,
+    # where the classic and ONNX branches below it forward all three. Measured on main, for
+    # `load(vegaml=True, hooks_raise=False, hooks_concurrent=False, hooks_timeout=2.5)`:
+    # `hooks_raise=True`, `hooks_timeout=None`, `_hooks_lock=None` -- a telemetry hook asked not
+    # to fail the request failed it, and a hook asked to run serialised ran concurrently.
+    # `hooks_concurrent` also had to start reaching the lock: `VegaAgent.__init__` swallowed it
+    # into `**ignored` and `predict` read the class default `None` inherited from `Agent`.
+    seen = {}
+    monkeypatch.setattr(lv.VegaAgent, "__init__",
+                        lambda self, *a, **k: seen.update(k))
+    laya.load(vegaml=True, hooks_raise=False, hooks_concurrent=False, hooks_timeout=2.5)
+    assert seen["hooks_raise"] is False
+    assert seen["hooks_concurrent"] is False
+    assert seen["hooks_timeout"] == 2.5
+
+
+def test_vega_agent_installs_the_hook_policies_it_is_given(monkeypatch):
+    import threading
+
+    stub = type("_Vegaml", (), {})()
+    stub.load = lambda *a, **k: type("_V", (), {"engine": type("_E", (), {"device": "cpu", "cfg": {}})(),
+                                                "heads": {}})()
+    monkeypatch.setitem(sys.modules, "vegaml", stub)
+    serial = lv.VegaAgent(vegaml=True, hooks_raise=False, hooks_concurrent=False, hooks_timeout=2.5)
+    assert serial.hooks_raise is False and serial.hooks_timeout == 2.5
+    assert serial.hooks_concurrent is False
+    assert isinstance(serial._hooks_lock, type(threading.RLock()))
+    concurrent = lv.VegaAgent(vegaml=True)
+    assert concurrent.hooks_raise is True and concurrent.hooks_timeout is None
+    assert concurrent.hooks_concurrent is True and concurrent._hooks_lock is None

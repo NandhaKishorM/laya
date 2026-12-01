@@ -2292,7 +2292,9 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
         from .vega import VegaAgent
         return VegaAgent(model_id_or_path if model_id_or_path != "convaiinnovations/laya" else None,
                          device=device, token=token, vegaml=vegaml, revision=revision, hooks=hooks,
-                         on_predict_start=on_predict_start, on_predict_end=on_predict_end)
+                         on_predict_start=on_predict_start, on_predict_end=on_predict_end,
+                         hooks_raise=hooks_raise, hooks_concurrent=hooks_concurrent,
+                         hooks_timeout=hooks_timeout)
     # A registry name or alias resolves to the same (repo, subfolder) the Router would
     # pick, instead of being handed to the Hub as a repo id. A caller who spelled out a
     # subfolder is loading that subfolder of whatever repo they named, so the name is only

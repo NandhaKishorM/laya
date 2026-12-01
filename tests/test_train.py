@@ -674,30 +674,6 @@ class EndToEndTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TrainConfig(eval_data=123).validate()
 
-    def test_train_config_grad_clip_validation(self):
-        from decimal import Decimal
-
-        TrainConfig().validate()                     # the 1.0 default
-        TrainConfig(grad_clip=0.5).validate()
-        TrainConfig(grad_clip=10).validate()         # an int budget is a number too
-        TrainConfig(grad_clip=Decimal("1.0")).validate()  # compares, so it still fits
-
-        # 0.0 is the one that cost a run: `clip_grad_norm_` scales by
-        # `max_norm / (total_norm + eps)`, so the whole gradient becomes ~0 and the loop below
-        # steps a model that never moves -- losses, a checkpoint and exit 0, all of it useless.
-        p = torch.nn.Parameter(torch.zeros(3))
-        p.grad = torch.tensor([3.0, 4.0, 0.0])
-        torch.nn.utils.clip_grad_norm_([p], 0.0)
-        self.assertEqual(p.grad.tolist(), [0.0, 0.0, 0.0])
-        # A negative keeps the norm but flips every component's sign.
-        p.grad = torch.tensor([3.0, 4.0, 0.0])
-        torch.nn.utils.clip_grad_norm_([p], -1.0)
-        self.assertLess(float(p.grad[0]), 0.0)
-
-        for bad in (0.0, 0, -1.0, -0.5, "1.0", None, True, False, float("nan")):
-            with self.subTest(grad_clip=bad), self.assertRaises(ValueError):
-                TrainConfig(grad_clip=bad).validate()
-
     def test_evaluate_records(self):
         # Empty records returns default dict
         empty = evaluate_records([])
@@ -737,6 +713,26 @@ class EndToEndTests(unittest.TestCase):
         # Temperature scaling softens confidences
         warm = evaluate_records(choice_recs, temperature=[5.0, 5.0, 5.0])
         self.assertLess(warm["mean_confidence"], metrics["by_type"]["choice"]["mean_confidence"])
+
+    def test_train_config_grad_clip_validation(self):
+        from decimal import Decimal
+
+        TrainConfig().validate()
+        TrainConfig(grad_clip=0.5).validate()
+        TrainConfig(grad_clip=10).validate()
+        TrainConfig(grad_clip=Decimal("1.0")).validate()
+
+        p = torch.nn.Parameter(torch.zeros(3))
+        p.grad = torch.tensor([3.0, 4.0, 0.0])
+        torch.nn.utils.clip_grad_norm_([p], 0.0)
+        self.assertEqual(p.grad.tolist(), [0.0, 0.0, 0.0])
+        p.grad = torch.tensor([3.0, 4.0, 0.0])
+        torch.nn.utils.clip_grad_norm_([p], -1.0)
+        self.assertLess(float(p.grad[0]), 0.0)
+
+        for bad in (0.0, 0, -1.0, -0.5, "1.0", None, True, False, float("nan")):
+            with self.subTest(grad_clip=bad), self.assertRaises(ValueError):
+                TrainConfig(grad_clip=bad).validate()
 
     def test_laya_train_cli_runs_on_csv(self):
         csv_path = self.root / "tickets.csv"

@@ -79,7 +79,7 @@ The forward pass now goes through `_amp_context(device, dtype)`, which returns
   `ValueError` naming the item and both counts, and `tests/test_training.py` asserts that.
 * **`Router.load()` does not evict on a cache hit.** Asking for a checkpoint that is already
   resident returns early, so `max_loaded` is enforced when a checkpoint is *loaded* rather than
-  when one is touched. The behaviour is unchanged — it is now stated in the docstring, because
+  when one is touched. The behaviour is unchanged — it is stated here, not in the docstring, because
   lowering `max_loaded` after a `preload` does not free anything until the next miss.
 
 ## Verify it
@@ -211,7 +211,7 @@ the check now asserts.
 The same exercise threw up an API subtlety worth knowing: `Router.load()` returns early for a
 checkpoint that is already resident, so it does not run eviction. `max_loaded` is enforced when a
 checkpoint is *loaded*, not when one is touched — lower it and then load something new, or call
-`unload()`, if residency has to drop immediately. That is now stated in `Router.load`'s docstring.
+`unload()`, if residency has to drop immediately. That is stated here, not in `Router.load`'s docstring.
 
 ## Using it from your own code
 

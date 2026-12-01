@@ -840,6 +840,7 @@ def evaluate_records(records: Sequence[Tuple[int, Any, Any, int]],
     by_type: Dict[int, Dict[str, List[Any]]] = {
         qt: {"losses": [], "corrects": [], "confs": [], "briers_mc": [], "briers_top1": []} for qt in QTYPE_NAMES
     }
+    floored: set = set()    # (qtype, bad scale) already reported; one warning per pair, not per record
 
     for qt, logits, target, k in records:
         z = np.asarray(logits[:k], dtype=float)
@@ -853,6 +854,21 @@ def evaluate_records(records: Sequence[Tuple[int, Any, Any, int]],
             scale = float(temperature)
         else:
             scale = 1.0
+        if scale <= 0.0:
+            # The floor below keeps the division alive, but 1e-4 is not a neutral stand-in for a
+            # temperature nobody fitted: it is an extreme sharpener, and every number this
+            # function feeds the before/after table is then measured on it. On two 3-option
+            # records a temperature of 0.0 reports mean confidence 1.000000, ECE 0.5, Brier 1.0
+            # and loss 10000.0 where 1.0 reports 0.787, 0.287, 0.7485 and 1.2395 -- a column of
+            # near-degenerate numbers that reads as a finding rather than as a bad input. Said on
+            # the same channel the calibration notes use, so one `-W error::RuntimeWarning` run
+            # catches both.
+            if (qt, scale) not in floored:
+                floored.add((qt, scale))
+                warnings.warn("laya.train: %s evaluated at a floored temperature: the recorded %r is not "
+                              "positive, falling back to 1e-4; the confidence, ECE and Brier reported for "
+                              "this type are those of that floor, not of a fitted temperature"
+                              % (QTYPE_NAMES.get(qt, qt), scale), RuntimeWarning, stacklevel=2)
         scale = max(scale, 1e-4)
         z_scaled = z / scale
         z_max = np.max(z_scaled)

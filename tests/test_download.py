@@ -399,6 +399,37 @@ class DownloadTests(unittest.TestCase):
                         ONNXAgent("test/private-model", onnx_path=str(self.repo / "absent.onnx"))
                     self.assertEqual(download.call_args.kwargs["token"], "env-token")
 
+    def test_load_refuses_onnx_path_without_the_onnx_backend(self):
+        # `onnx_path` is read inside load()'s `backend == "onnx"` branch only, so without that
+        # backend it was dropped and a torch `Agent` built from the checkpoint's weights --
+        # which, for the caller who has a graph and no `model.safetensors`, surfaced as
+        # `FileNotFoundError: Incompatible model: 'model.safetensors' not found in ...`:
+        # an error about a file they deliberately do not have, naming nothing they passed.
+        graph = str(self.repo / "model.onnx")
+        for kwargs in ({}, {"backend": "eager"}, {"backend": "auto"}, {"backend": "compile"}):
+            with self.subTest(**kwargs):
+                with self.assertRaises(ValueError) as caught:
+                    load(str(self.repo), device="cpu", onnx_path=graph, **kwargs)
+                self.assertIn("onnx_path", str(caught.exception))
+                self.assertIn("backend='onnx'", str(caught.exception))
+                # The weights file the old error blamed is not what went wrong.
+                self.assertNotIn("model.safetensors", str(caught.exception))
+        # A checkpoint directory with no weights at all took the same wrong branch; the error
+        # now names the ignored argument instead of the absent file.
+        with tempfile.TemporaryDirectory() as bare:
+            (Path(bare) / "rl_agent_config.json").write_text(json.dumps({
+                "encoder": "unused/offline", "head_layers": 0, "act_costs": {"act": 0},
+                "max_len": 64, "head_max_len": 32,
+            }))
+            with self.assertRaises(ValueError) as caught:
+                load(bare, onnx_path="laya.onnx")
+            self.assertIn("onnx_path", str(caught.exception))
+        # Spelled out together it still routes to ONNX, and omitting it still loads torch.
+        with patch("laya.onnx_agent.ONNXAgent", return_value="onnx-object") as built:
+            self.assertEqual(load(str(self.repo), backend="onnx", onnx_path=graph), "onnx-object")
+            self.assertEqual(built.call_args.kwargs["onnx_path"], graph)
+        self.assertIsInstance(load(str(self.repo), device="cpu"), Agent)
+
     def test_load_routes_onnx_to_onnxagent_and_everything_else_to_agent(self):
         # The reference page called `laya.load` "a shortcut for `Agent(...)`" without
         # qualification. It is one for every backend except "onnx", which builds an

@@ -303,11 +303,23 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
             values[f.name] = None
             continue
         if f.kind == "noul":
-            values[f.name] = bool(float(answer.get("noul", 0.0)) >= 0.5)
+            # No `noul` field is no usable answer. The default read it as 0.0 and projected
+            # `False`, so an answer object carrying none of the keys this branch needs -- `{}`
+            # from a partial decode, a replayed row that lost its payload -- came back as a
+            # decided boolean rather than an omission, and a caller cannot tell the two apart.
+            # The `choice` branch below already omits exactly this case (`"choice" in answer`).
+            if "noul" not in answer:
+                continue
+            values[f.name] = bool(float(answer["noul"]) >= 0.5)
         elif f.kind == "score":
             probs = answer.get("probabilities") or {}
             if probs:
                 idx = max(range(len(probs)), key=lambda i: float(probs.get(str(i), probs.get(i, 0.0))))
+            elif "score" not in answer:
+                # Neither `probabilities` nor `score`: the same omission as above. The default
+                # read the missing level index as 0.0, so the field came back as its `minimum`
+                # -- a real level, indistinguishable from a decode that chose the lowest one.
+                continue
             else:
                 # `score` is always the probability-weighted 0-based level index (see
                 # `DecisionModel._decode_answers`), the same space `idx` is in above -- not an
@@ -315,7 +327,7 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
                 # subtracted first. Subtracting it here and adding it back below used to cancel
                 # out, silently dropping `minimum` from every field whose schema does not start
                 # at 0.
-                idx = int(round(float(answer.get("score", 0.0))))
+                idx = int(round(float(answer["score"])))
             # An index past the field's own levels is no usable answer, exactly as a choice
             # naming none of the field's options is no usable answer (see the branch below):
             # omit the field rather than let the value through. `minimum + idx` was returned

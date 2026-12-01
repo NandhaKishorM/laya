@@ -175,14 +175,7 @@ _LOCAL_REFS = (("#/$defs/", "$defs"), ("#/definitions/", "definitions"))
 
 
 def _unescape_pointer_token(token: str) -> str:
-    # A `$ref` fragment is a JSON Pointer (RFC 6901), which reserves the two characters it builds
-    # paths out of and escapes them inside a reference token: '/' as '~1' and '~' as '~0'. So a
-    # definition legitimately named `a/b` is spelled `#/$defs/a~1b`, and the suffix after the
-    # prefix has to be decoded before it is looked up in '$defs' -- taken verbatim it names no
-    # entry at all. RFC 6901 section 4 fixes the order: transform '~1' to '/' first, then '~0' to
-    # '~'. The other order is wrong, not merely different -- it turns the token '~01' into '~1' and
-    # then into '/', when '~01' names '~1'. Decoding '~1' first leaves the '~0' of '~01' intact
-    # until its own pass, so '~01' becomes '~1' and stops there.
+    # RFC 6901 requires this order: decoding `~0` first would turn `~01` into `/`.
     return token.replace("~1", "/").replace("~0", "~")
 
 
@@ -196,8 +189,7 @@ def _inline_ref(path: str, prop: Dict[str, Any], root: Dict[str, Any],
     "An enumeration." when there is none), which describes the type rather than asking about this
     field, so the wording stays the field's and an `Enum` asks what the same `Literal` would. Only
     this schema's own definitions are looked up; anything else is rejected rather than fetched, and
-    a ref met twice on one path is a cycle. The name after the prefix is a JSON Pointer reference
-    token, so it is unescaped (`~1` -> `/`, `~0` -> `~`) before the lookup.
+    a ref met twice on one path is a cycle.
     """
     ref = prop["$ref"]
     if ref in seen:

@@ -894,6 +894,26 @@ LayaDecision(DECISION_SCHEMA, agent=_dmixed, model="laya-multilingual", max_len=
 check("decision/controls alongside model", _dmixed.calls[0]["kwargs"],
       {"model": "laya-multilingual", "max_len": 1024})
 
+# `_controls.DECISION_CONTROLS` is the last family to reach this bypass. Its four siblings have
+# declared both since they landed, and `decide` reads `min_confidence` itself while forwarding
+# `lang` to `predict`, so a schema decision gates and routes the way the other nodes do.
+_dlang = RecordingAgent()
+LayaDecision(DECISION_SCHEMA, agent=_dlang, lang="de", min_confidence=0.8).invoke("x")
+check("decision/controls forwards lang and min_confidence", _dlang.calls[0]["kwargs"],
+      {"lang": "de", "min_confidence": 0.8})
+
+_dmc = RecordingAgent()
+LayaDecision(DECISION_SCHEMA, agent=_dmc, min_confidence=0.8).invoke("x")
+check("decision/controls forwards min_confidence alone", _dmc.calls[0]["kwargs"],
+      {"min_confidence": 0.8})
+
+# Both are `is not None` decisions, not truthiness: an empty `lang` is core's documented "fall
+# through to detection", and a 0.0 gate is "abstain over nothing", which a truthiness test drops.
+_dzero = RecordingAgent()
+LayaDecision(DECISION_SCHEMA, agent=_dzero, lang="", min_confidence=0.0).invoke("x")
+check("decision/controls keeps an empty lang and a zero gate", _dzero.calls[0]["kwargs"],
+      {"lang": "", "min_confidence": 0.0})
+
 # The two routing hints join that family: the node reads them and `decide` forwards them to
 # `predict`, so a schema decision picks its own checkpoint the way its siblings do.
 # `RecordingAgent.predict` is a `**kwargs` sink, so what it records is exactly the set the node

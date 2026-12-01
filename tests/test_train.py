@@ -657,6 +657,24 @@ class EndToEndTests(unittest.TestCase):
         self.assertIsNone(dry_args.output_dir)
         self.assertTrue(dry_args.dry_run)
 
+    def test_train_config_calib_max_validation(self):
+        TrainConfig().validate()                  # the 400 default
+        TrainConfig(calib_max=1).validate()
+        # Zero is valid and means no calibration holdout.
+        TrainConfig(calib_max=0).validate()
+        self.assertEqual([len(part) for part in split_calibration(list(range(100)), 0, 0.1, 1)],
+                         [100, 0])
+        self.assertEqual([len(part) for part in split_calibration(list(range(100)), 400, 0.0, 1)],
+                         [100, 0])
+
+        # A negative slice bound holds out 99 of 100 items instead of one.
+        self.assertEqual([len(part) for part in split_calibration(list(range(100)), -1, 0.1, 1)],
+                         [1, 99])
+
+        for bad in (-1, -5, -400, 400.0, "400", None, True, False):
+            with self.subTest(calib_max=bad), self.assertRaises(ValueError):
+                TrainConfig(calib_max=bad).validate()
+
     def test_train_config_eval_validation(self):
         cfg = TrainConfig(eval_data="val.csv", target_error=0.15, min_abstain_n=20)
         cfg.validate()
@@ -673,26 +691,6 @@ class EndToEndTests(unittest.TestCase):
             TrainConfig(min_abstain_n=-5).validate()
         with self.assertRaises(ValueError):
             TrainConfig(eval_data=123).validate()
-
-    def test_train_config_calib_max_validation(self):
-        TrainConfig().validate()                  # the 400 default
-        TrainConfig(calib_max=1).validate()
-        # 0 is legal and means "hold nothing out", the same empty slice `calib_frac=0.0` asks
-        # for; both must keep working or the two knobs disagree about a supported state.
-        TrainConfig(calib_max=0).validate()
-        self.assertEqual([len(part) for part in split_calibration(list(range(100)), 0, 0.1, 1)],
-                         [100, 0])
-        self.assertEqual([len(part) for part in split_calibration(list(range(100)), 400, 0.0, 1)],
-                         [100, 0])
-
-        # A negative is spent as `order[:n_calib]`, so it holds out everything but |n| items --
-        # 99 calibration / 1 train on 100 items, the inverse of the cap it was handed.
-        self.assertEqual([len(part) for part in split_calibration(list(range(100)), -1, 0.1, 1)],
-                         [1, 99])
-
-        for bad in (-1, -5, -400, 400.0, "400", None, True, False):
-            with self.subTest(calib_max=bad), self.assertRaises(ValueError):
-                TrainConfig(calib_max=bad).validate()
 
     def test_evaluate_records(self):
         # Empty records returns default dict

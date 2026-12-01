@@ -11,8 +11,11 @@ already read, and chooses between them by what the clip contains:
   audited.
 * **Frames.** A silent clip (or one whose sound track is music, noise, or nothing) has a few
   evenly spaced frames sampled and tiled into one contact sheet, which goes through the image
-  path. That is the vision tower's zero-shot readout: heads and calibration do not apply to
-  pixels, and the answer says so with ``calibrated: False``.
+  path. That is the vision tower's zero-shot readout, and nothing in the answer says so: a loaded
+  calibration is applied whatever the modality, and ``calibrated`` reports the *question* rather
+  than the input -- ``True`` for a frames answer on a question the policy covers, ``False`` only
+  when the question's options changed since that policy was trained, and absent altogether when
+  no calibration was loaded.
 
 Decoding goes through the ``ffmpeg`` binary when it is on the path. laya takes on no Python
 dependency for video, and a machine without ffmpeg is told exactly that in one sentence rather

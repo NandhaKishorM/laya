@@ -914,6 +914,26 @@ for argv, label in ((["--predict", "hello"], "--predict"),
           code == 0 and stub.kwargs.get("min_confidence") == 0.5,
           "code %r, kwargs %r, err %r" % (code, stub.kwargs, err))
 
+# The three media flags are answering modes too -- each says "implies --predict" in its own help,
+# and `run`'s media branch calls `router.predict` with `abstention_override(args)` like every other
+# answering path. The guard used to name only the three above, so the flag was refused here even
+# though the call it would have reached forwards it.
+for flag in ("--image", "--audio", "--video"):
+    code, out, err, stub = run_cli([flag, "sample.bin", "--min-confidence", "0.5"],
+                                   router=GatedRouter(mark=False))
+    check("threshold: %s mode takes it" % flag,
+          code == 0 and stub.kwargs.get("min_confidence") == 0.5,
+          "code %r, kwargs %r, err %r" % (code, stub.kwargs, err))
+
+# And the same flags are not routing, so `--explain` has nothing to explain beside them. It used to
+# be accepted and then dropped: the media branch never reads it, so the run answered and said
+# nothing about the reasons the flag asked for.
+for flag in ("--image", "--audio", "--video"):
+    code, out, err, stub = run_cli([flag, "sample.bin", "--explain"], router=GatedRouter(mark=False))
+    check("explain: %s mode refuses it" % flag, code == 2, "got %r, err %r" % (code, err))
+    check("explain: %s refusal names the flag" % flag, "--explain" in err, err)
+    check("explain: %s nothing was answered" % flag, stub.kwargs == {}, str(stub.kwargs))
+
 code, out, err, stub = run_batch_cli(["--batch", path, "--min-confidence", "0.5"])
 check("threshold: batch routing refuses it too", code == 2 and stub.predict_batch_calls == [],
       "code %r, calls %r" % (code, stub.predict_batch_calls))

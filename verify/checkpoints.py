@@ -3,19 +3,27 @@
     .venv/bin/python verify/checkpoints.py [--models ./models] [--quiet]
     .venv/bin/python verify/checkpoints.py --fetch        # download, then verify
 
-Checks that every checkpoint in `verify/checkpoints.json` is present and that its weights hash
-to the recorded sha256, so a truncated download or an upstream change is caught rather than
-turning into quietly wrong answers. Exits non-zero on a missing file or a hash mismatch.
+Checks that every checkpoint in `verify/checkpoints.json` is present and that each of the files
+it needs to load -- weights, `rl_agent_config.json`, tokenizer, encoder -- hashes to the
+recorded sha256, so a truncated download or an upstream change is caught rather than turning
+into quietly wrong answers. Exits non-zero on a missing file or a hash mismatch.
+
+The weights' digest is an entry's `bytes`/`sha256`; the files beside them live in its optional
+`files` map, which `--record` writes. An entry without that map still verifies its weights and
+the presence of the files no checkpoint loads without, and the digests it has no record of are
+reported, so they get recorded on a machine that actually holds the weights.
 
 `--fetch` downloads each checkpoint at the manifest's pinned `revision`, so the hashes keep
 matching when the Hub repo moves on; without it, nothing is downloaded. A file whose size does
 not match the manifest is re-downloaded by `--fetch` (a truncated transfer is repaired, not
-trusted), while a file that is present at the right size is left alone.
+trusted), as is a checkpoint missing any of the other files it needs, while a directory that
+already holds all of them at the right size is left alone.
 
 A mismatch is reported, not hidden: if the weights really did change, the manifest needs
 re-recording (`--record`).
 """
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -28,6 +36,12 @@ MANIFEST = os.path.join(ROOT, "verify", "checkpoints.json")
 # The files a checkpoint needs to load: config, weights, tokenizer and encoder config.
 RUNTIME_FILES = ("rl_agent_config.json", "model.safetensors", "tokenizer/*", "encoder/*")
 
+# RUNTIME_FILES split by what a manifest can state ahead of the download. The literal names are
+# required of every checkpoint, so their absence is a failure on its own; the globs expand to
+# whatever the checkpoint ships, which only a machine holding the weights can enumerate, so
+# those are expected exactly as far as an entry's `files` map records them.
+REQUIRED_FILES = tuple(name for name in RUNTIME_FILES if "*" not in name)
+
 
 def sha256(path, chunk=1 << 20):
     h = hashlib.sha256()
@@ -35,6 +49,68 @@ def sha256(path, chunk=1 << 20):
         for block in iter(lambda: f.read(chunk), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def runtime_files(dirpath, skip=()):
+    """Every file under `dirpath` that RUNTIME_FILES names, as forward-slashed relative paths.
+
+    `--record` records exactly this set, so the manifest covers what `--fetch` downloads and
+    nothing more: the `.cache/huggingface` bookkeeping `snapshot_download` leaves behind is not
+    part of the checkpoint and must not become part of its recorded identity.
+    """
+    found = []
+    for base, _dirs, names in os.walk(dirpath):
+        for name in names:
+            rel = os.path.relpath(os.path.join(base, name), dirpath).replace(os.sep, "/")
+            if rel not in skip and any(fnmatch.fnmatch(rel, pat) for pat in RUNTIME_FILES):
+                found.append(rel)
+    return sorted(found)
+
+
+def missing_files(entry, dirpath, skip=()):
+    """Runtime files the manifest expects beside the weights but that are not on disk."""
+    want = set(name for name in REQUIRED_FILES if name not in skip)
+    want.update(name for name in (entry.get("files") or ()) if name not in skip)
+    return sorted(name for name in want if not os.path.exists(os.path.join(dirpath, name)))
+
+
+def check_extra_files(entry, dirpath):
+    """Presence and digest of every runtime file beside the weights.
+
+    A checkpoint is more than its weights, but only the weights used to be hashed, so the
+    promise at the top of this file stopped exactly where it mattered most:
+    `rl_agent_config.json` carries `temperature`, `temperature_by_options`, `max_len` and
+    `head_max_len`, so editing it moves every confidence number and every truncation boundary
+    while `model.safetensors` still hashes to the recorded value and the run is reported as
+    matching the manifest. A config that is simply absent passed too, and only failed much
+    later inside `laya.load` ("does not contain 'rl_agent_config.json'").
+
+    Returns (problems, unrecorded, mismatched). A missing file is a problem, reported with the
+    same inline `--fetch` remedy the weights get. An unrecorded digest is not a problem -- an
+    older manifest has nothing to compare against until `--record` runs where the weights are.
+    """
+    problems = ["%s: missing %s (%s) -- fetch it with "
+                ".venv/bin/python verify/checkpoints.py --fetch"
+                % (entry["name"], name, os.path.join(dirpath, name))
+                for name in missing_files(entry, dirpath, skip=(entry["file"],))]
+    recorded = entry.get("files") or {}
+    if not recorded:
+        return problems, runtime_files(dirpath, skip=(entry["file"],)), []
+    unrecorded, mismatched = [], []
+    for name in sorted(recorded):
+        path = os.path.join(dirpath, name)
+        if not os.path.exists(path):
+            continue                        # already reported above
+        want = recorded[name]
+        if not want.get("sha256"):
+            unrecorded.append(name)         # a name recorded for presence, digest still to come
+            continue
+        size, digest = os.path.getsize(path), sha256(path)
+        if size != want.get("bytes") or digest != want["sha256"]:
+            problems.append("%s: %s\n       expected %s (%s bytes)\n       found    %s (%d bytes)"
+                            % (entry["name"], path, want["sha256"], want.get("bytes"), digest, size))
+            mismatched.append(name)
+    return problems, unrecorded, mismatched
 
 
 def fetch_entry(entry, revision, models_dir):
@@ -47,15 +123,23 @@ def fetch_entry(entry, revision, models_dir):
     with --fetch") could never repair it. A wrong-sized file is removed first, because
     `snapshot_download(local_dir=...)` resumes from its own bookkeeping and would otherwise
     keep the file it believes it already wrote.
+
+    The same check covers the other runtime files, because a right-sized `model.safetensors`
+    used to vouch for the whole directory: a checkpoint whose `rl_agent_config.json` had been
+    deleted was skipped by `--fetch` without a single network call, so the remedy the failure
+    banner names could not repair the failure it names it for. Only a wrong-sized weights file
+    is deleted -- a missing config does not justify re-downloading 800 MB, and
+    `snapshot_download` fills the gap on its own.
     """
     from huggingface_hub import snapshot_download
 
     dest = os.path.join(models_dir, os.path.dirname(entry["path"]))
     present = os.path.join(dest, entry["file"])
     if os.path.exists(present):
-        if os.path.getsize(present) == entry["bytes"]:
+        if os.path.getsize(present) != entry["bytes"]:
+            os.remove(present)
+        elif not missing_files(entry, dest, skip=(entry["file"],)):
             return dest
-        os.remove(present)
     prefix = entry["subfolder"] + "/" if entry["subfolder"] else ""
     snapshot_download(entry["repo"], revision=revision, local_dir=dest,
                       allow_patterns=[prefix + name for name in RUNTIME_FILES])
@@ -88,7 +172,7 @@ def main():
                 print("   fetched %-16s -> %s" % (entry["name"], dest))
 
     problems, recorded = [], []
-    truncated, rewritten = [], []
+    truncated, rewritten, unrecorded = [], [], []
     for entry in manifest["checkpoints"]:
         path = os.path.join(args.models, entry["path"])
         if not os.path.exists(path):
@@ -97,10 +181,24 @@ def main():
             continue
         size = os.path.getsize(path)
         digest = sha256(path)
+        dirpath = os.path.dirname(path)
         if args.record:
             entry["bytes"], entry["sha256"] = size, digest
-            recorded.append(entry["name"])
+            entry["files"] = {name: {"bytes": os.path.getsize(os.path.join(dirpath, name)),
+                                     "sha256": sha256(os.path.join(dirpath, name))}
+                              for name in runtime_files(dirpath, skip=(entry["file"],))}
+            recorded.append("%s (%d files)" % (entry["name"], 1 + len(entry["files"])))
+            # Recording an incomplete checkpoint writes the damage into the manifest as the new
+            # truth, the same trap the failure banner below steers truncated weights away from.
+            absent = missing_files(entry, dirpath, skip=(entry["file"],))
+            if absent:
+                print("   WARN %s is missing %s -- recorded without it"
+                      % (entry["name"], ", ".join(absent)))
             continue
+        extra, entry_unrecorded, mismatched = check_extra_files(entry, dirpath)
+        problems.extend(extra)
+        if entry_unrecorded:
+            unrecorded.append("%s (%d)" % (entry["name"], len(entry_unrecorded)))
         ok = size == entry["bytes"] and digest == entry["sha256"]
         if not ok:
             problems.append("%s: %s\n       expected %s (%d bytes)\n       found    %s (%d bytes)"
@@ -111,7 +209,10 @@ def main():
             # `--record`, which for a truncated file means writing the truncation into the
             # manifest as the new truth.
             (truncated if size != entry["bytes"] else rewritten).append(entry["name"])
-        elif not args.quiet:
+        if mismatched and entry["name"] not in rewritten:
+            # Same remedy as an equal-sized weights change: review, then re-record.
+            rewritten.append(entry["name"])
+        if ok and not extra and not args.quiet:
             print("   OK   %-16s %-34s %8.1f MB  %s"
                   % (entry["name"], entry["encoder"] + " ctx=" + str(entry["context"]),
                      size / 1e6, digest[:16]))
@@ -121,6 +222,14 @@ def main():
         open(MANIFEST, "a").write("\n")
         print("re-recorded: %s" % ", ".join(recorded))
         return 0
+
+    if unrecorded and not args.quiet:
+        # Not a failure: an entry written before `files` existed has no digest to compare
+        # against, and inventing one here would be worse than saying so. Presence is still
+        # enforced, and `--record` closes the gap where the weights actually live.
+        print("\nNo recorded digest for the files beside the weights (%s)."
+              "\nThey are checked for presence only. Record them with:"
+              "\n   .venv/bin/python verify/checkpoints.py --record" % ", ".join(unrecorded))
 
     if problems:
         print("\n%d checkpoint problem(s):" % len(problems))

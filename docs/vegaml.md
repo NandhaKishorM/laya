@@ -163,9 +163,11 @@ out = router.predict(state, questions)
 out["routing"]                     # {"model": "fast" | "vega", "reason": "..."}
 ```
 
-The rule, in order: an image or audio goes to vega; a state longer than the fast model's context
+The rule, in order: an image, audio or video goes to vega; a `Router` with no fast model attached
+sends everything to vega; a state longer than the fast model's context
 goes to vega; non-English or non-Latin text goes to vega; a question with a fitted head on vega
-goes to vega; everything else goes to the fast encoder. `model=` forces one. The result carries
+goes to vega; everything else goes to the fast encoder. `model=` forces one, except that
+`model="fast"` with an image, audio or video raises `ValueError`. The result carries
 `routing` in the shape `laya.Router` already returns.
 
 ## Your own reader

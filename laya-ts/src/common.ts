@@ -56,7 +56,15 @@ function pyJson(v: unknown): string | undefined {
 // digits are taken from the double's own decimal expansion, where "tie" means what it means to
 // Python, and only a real tie consults the parity of the digit before it.
 export function round4(x: number): number {
-  const [whole, fraction = ""] = x.toFixed(20).split(".");
+  // 20 fraction digits is not the whole expansion, and `toFixed` ROUNDS at the digit it stops on,
+  // so a double whose deciding digits sit past position 20 arrives here already rounded into a
+  // clean tie. 0.00005 is 0.000050000000000000002396..., above the halfway point, but
+  // `toFixed(20)` renders it "0.00005000000000000000": the tail reads as empty, the tie test takes
+  // the parity branch, and the answer is 0 where Python says 0.0001. The 0.00025 case in the
+  // comment above only survives because its deciding digits land ON position 20 and `toFixed`
+  // rounds them up into view. 100 is `toFixed`'s maximum and covers the full expansion of any
+  // double this is asked about, so "tie" is decided by the number rather than by a prefix of it.
+  const [whole, fraction = ""] = x.toFixed(100).split(".");
   const kept = Number(whole + fraction.slice(0, 4).padEnd(4, "0"));
   const rest = fraction.slice(4);
   const first = rest.charAt(0);

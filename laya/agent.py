@@ -2275,6 +2275,12 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
     `hooks` / `on_predict_start` / `on_predict_end` observe or shape every prediction; see
     `laya.hooks`. `calibration` is the same optional JSON path accepted by `Agent`.
     """
+    if vegaml is not None and vegaml is not False:
+        # vega asked for by name: the vega branch below would drop a classic-only option, so refuse it.
+        _refuse_classic_only({"subfolder": subfolder, "fast": fast, "compile": compile, "backend": backend,
+                              "expected_sha256": expected_sha256, "lang_temperatures": lang_temperatures,
+                              "compile_warmup": compile_warmup, "compile_cache": compile_cache,
+                              "compile_mode": compile_mode, "onnx_path": onnx_path})
     # vega is the default since 0.5.0: no checkpoint named and no classic-only option. Name one
     # ("laya", "multilingual", "typed-decisions", a repo or a directory), or vegaml=False, for the
     # classic encoder.
@@ -2325,3 +2331,18 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
                  hooks=hooks, on_predict_start=on_predict_start, on_predict_end=on_predict_end,
                  hooks_raise=hooks_raise, hooks_concurrent=hooks_concurrent,
                  hooks_timeout=hooks_timeout, calibration=calibration, **options)
+
+
+def _refuse_classic_only(options) -> None:
+    """Refuse a classic-only option on the vega path rather than drop it: vega uses none of them, and
+    a caller whose `expected_sha256` vanished would believe a download was verified that never was.
+    A value equal to the classic default does not count as passed."""
+    import inspect
+
+    signature = inspect.signature(Agent.__init__).parameters
+    # onnx_path belongs to load(backend="onnx") rather than Agent; its default there is None.
+    passed = [k for k in _CLASSIC_ONLY
+              if k in options and options[k] != (signature[k].default if k in signature else None)]
+    if passed:
+        raise ValueError("vega does not use classic-encoder options (got %s); pass vegaml=False to load "
+                         "the classic encoder, or leave them out" % ", ".join(passed))

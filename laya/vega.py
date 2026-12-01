@@ -84,7 +84,7 @@ import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .agent import Agent
+from .agent import Agent, _refuse_classic_only
 from .hooks import PredictContext, compose_hooks, dispatch, validate_timeout
 
 __all__ = ["VegaAgent", "Router", "is_available", "HEAD_ARRAYS"]
@@ -383,6 +383,7 @@ class VegaAgent(Agent):
         ``risk`` the abstention risk level the checkpoint was calibrated at, and
         ``target_precision`` what :meth:`fit` holds the band to.
         """
+        _refuse_classic_only(ignored)
         try:
             import vegaml as _vegaml_pkg
         except ImportError as exc:

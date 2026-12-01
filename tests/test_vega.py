@@ -382,6 +382,51 @@ def test_vega_agent_is_exported_and_is_an_agent_subclass():
     assert "VegaAgent" in laya.__all__
 
 
+def _vegaml_that_must_not_load(monkeypatch):
+    # A refusal has to come before any reader is loaded, so the stand-in's loader fails loud.
+    import types
+
+    def load(*args, **kwargs):
+        raise AssertionError("vegaml was loaded")
+
+    pkg = types.ModuleType("vegaml")
+    pkg.load = load
+    monkeypatch.setitem(sys.modules, "vegaml", pkg)
+
+
+@pytest.mark.parametrize("option", [{"expected_sha256": {"model.safetensors": "0" * 64}}, {"fast": True}])
+def test_vega_refuses_a_classic_only_option_instead_of_dropping_it(monkeypatch, option):
+    # expected_sha256 dropped in silence would leave the caller believing a download was verified.
+    _vegaml_that_must_not_load(monkeypatch)
+    (name,) = option
+    with pytest.raises(ValueError, match=name):
+        laya.Agent(vegaml=True, **option)
+    with pytest.raises(ValueError, match=name):
+        laya.load(vegaml=True, **option)
+
+
+def test_vega_names_every_classic_only_option_it_refuses(monkeypatch):
+    _vegaml_that_must_not_load(monkeypatch)
+    for build in (laya.Agent, laya.load):
+        with pytest.raises(ValueError) as err:
+            build(vegaml=True, fast=True, expected_sha256={"model.safetensors": "0" * 64})
+        assert "fast" in str(err.value) and "expected_sha256" in str(err.value)
+
+
+def test_vega_takes_a_classic_option_left_at_its_default(monkeypatch):
+    _vegaml_that_must_not_load(monkeypatch)
+    defaults = {"fast": False, "expected_sha256": None, "compile_warmup": True, "compile_mode": "default"}
+    for build in (laya.Agent, laya.load):
+        with pytest.raises(AssertionError, match="vegaml was loaded"):
+            build(vegaml=True, **defaults)
+
+
+def test_without_the_argument_a_classic_only_option_still_picks_the_classic_encoder():
+    from laya.agent import wants_vega
+
+    assert not wants_vega((), {"expected_sha256": {"model.safetensors": "0" * 64}})
+
+
 # ----------------------------------------------------------------- the hook lifecycle
 def _hook_agent(monkeypatch, answer, calls):
     a = object.__new__(lv.VegaAgent)

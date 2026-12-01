@@ -1,0 +1,101 @@
+# The ONNX Runtime used by laya_onnx: LAYA_ONNXRUNTIME_ROOT (an unpacked release) or the pinned
+# NuGet package, verified by SHA-512 at download. The upstream GitHub release assets are currently
+# unavailable; the official Microsoft NuGet package contains the same headers and native libraries.
+# Defines the imported target laya_ort.
+set(LAYA_ORT_VERSION "1.30.0")
+
+if(LAYA_ONNXRUNTIME_ROOT)
+  set(_ort_root "${LAYA_ONNXRUNTIME_ROOT}")
+else()
+  string(TOLOWER "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}" _ort_platform)
+  if(_ort_platform STREQUAL "linux-x86_64")
+    set(_ort_runtime_subdir "linux-x64")
+  elseif(_ort_platform STREQUAL "darwin-arm64")
+    set(_ort_runtime_subdir "osx-arm64")
+  else()
+    message(FATAL_ERROR "No pinned ONNX Runtime for ${_ort_platform}; unpack a ${LAYA_ORT_VERSION} release and pass -DLAYA_ONNXRUNTIME_ROOT=<dir>")
+  endif()
+  set(_ort_package_url "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${LAYA_ORT_VERSION}/microsoft.ml.onnxruntime.${LAYA_ORT_VERSION}.nupkg")
+  # SHA-512 published by NuGet's catalog for Microsoft.ML.OnnxRuntime 1.30.0.
+  set(_ort_package_sha512 "c53828f8fd96588d41aca41bf75f86f18475b3f4851f4ef166e738da47604b623a18b18e00a9cc56116a0a4ee799c7ba2fa6a3868f3001caa2c58022c1f13bf6")
+  set(_ort_deps_dir "${CMAKE_BINARY_DIR}/_deps/onnxruntime")
+  set(_ort_package "${CMAKE_BINARY_DIR}/_deps/microsoft.ml.onnxruntime.${LAYA_ORT_VERSION}.nupkg")
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+  file(DOWNLOAD "${_ort_package_url}" "${_ort_package}"
+    EXPECTED_HASH "SHA512=${_ort_package_sha512}"
+    TLS_VERIFY ON
+    STATUS _ort_download_status)
+  list(GET _ort_download_status 0 _ort_download_code)
+  if(NOT _ort_download_code EQUAL 0)
+    list(GET _ort_download_status 1 _ort_download_message)
+    message(FATAL_ERROR "Could not download the pinned ONNX Runtime NuGet package: ${_ort_download_message}")
+  endif()
+  file(REMOVE_RECURSE "${_ort_deps_dir}")
+  file(MAKE_DIRECTORY "${_ort_deps_dir}/package" "${_ort_deps_dir}/runtime")
+  file(ARCHIVE_EXTRACT INPUT "${_ort_package}" DESTINATION "${_ort_deps_dir}/package")
+  set(_ort_runtime_dir "${_ort_deps_dir}/package/runtimes/${_ort_runtime_subdir}/native")
+  if(NOT EXISTS "${_ort_runtime_dir}")
+    message(FATAL_ERROR "The pinned ONNX Runtime NuGet package has no native runtime for ${_ort_platform}")
+  endif()
+  file(COPY "${_ort_deps_dir}/package/build/native/include" DESTINATION "${_ort_deps_dir}/runtime")
+  file(COPY "${_ort_runtime_dir}/" DESTINATION "${_ort_deps_dir}/runtime/lib")
+  if(_ort_platform STREQUAL "linux-x86_64")
+    # NuGet ships this ELF with SONAME libonnxruntime.so.1 but no matching link.
+    file(CREATE_LINK "libonnxruntime.so"
+      "${_ort_deps_dir}/runtime/lib/libonnxruntime.so.1" SYMBOLIC)
+  else()
+    # NuGet ships this dylib with install name @rpath/libonnxruntime.1.dylib but no file by that
+    # name, so anything linked against it fails to load at run time without this link.
+    file(CREATE_LINK "libonnxruntime.dylib"
+      "${_ort_deps_dir}/runtime/lib/libonnxruntime.1.dylib" SYMBOLIC)
+  endif()
+  file(REMOVE_RECURSE "${_ort_deps_dir}/package")
+  file(WRITE "${_ort_deps_dir}/runtime/VERSION_NUMBER" "${LAYA_ORT_VERSION}\n")
+  set(_ort_root "${_ort_deps_dir}/runtime")
+endif()
+
+if(NOT EXISTS "${_ort_root}/include/onnxruntime_cxx_api.h")
+  message(FATAL_ERROR "${_ort_root}/include/onnxruntime_cxx_api.h not found: not an ONNX Runtime release directory")
+endif()
+# The pinned release is what the tests and goldens were measured against, so an override must be it.
+string(REGEX MATCH "^[0-9]+\\.([0-9]+)\\." _ort_unused "${LAYA_ORT_VERSION}")
+set(_ort_want_api "${CMAKE_MATCH_1}")
+file(STRINGS "${_ort_root}/include/onnxruntime_c_api.h" _ort_api_line REGEX "^#define ORT_API_VERSION [0-9]+")
+string(REGEX REPLACE "^#define ORT_API_VERSION ([0-9]+).*" "\\1" _ort_api "${_ort_api_line}")
+if(NOT _ort_api STREQUAL _ort_want_api)
+  message(FATAL_ERROR "${_ort_root} is ONNX Runtime API version '${_ort_api}', but laya_onnx is pinned to ${LAYA_ORT_VERSION} (API version ${_ort_want_api})")
+endif()
+if(EXISTS "${_ort_root}/VERSION_NUMBER")
+  file(STRINGS "${_ort_root}/VERSION_NUMBER" _ort_vn LIMIT_COUNT 1)
+  if(NOT _ort_vn STREQUAL LAYA_ORT_VERSION)
+    message(FATAL_ERROR "${_ort_root}/VERSION_NUMBER says '${_ort_vn}', but laya_onnx is pinned to ${LAYA_ORT_VERSION}")
+  endif()
+endif()
+if(APPLE)
+  set(_ort_lib "${_ort_root}/lib/libonnxruntime.${LAYA_ORT_VERSION}.dylib")
+  if(NOT EXISTS "${_ort_lib}")
+    file(GLOB _ort_lib "${_ort_root}/lib/libonnxruntime*.dylib")
+    if(NOT _ort_lib)
+      message(FATAL_ERROR "no libonnxruntime*.dylib under ${_ort_root}/lib")
+    endif()
+    list(GET _ort_lib 0 _ort_lib)
+  endif()
+elseif(WIN32)
+  set(_ort_lib "${_ort_root}/lib/onnxruntime.lib")
+else()
+  set(_ort_lib "${_ort_root}/lib/libonnxruntime.so")
+endif()
+if(NOT EXISTS "${_ort_lib}")
+  message(FATAL_ERROR "ONNX Runtime library not found: ${_ort_lib}")
+endif()
+message(STATUS "ONNX Runtime ${LAYA_ORT_VERSION}: ${_ort_lib}")
+
+add_library(laya_ort SHARED IMPORTED)
+set_target_properties(laya_ort PROPERTIES IMPORTED_LOCATION "${_ort_lib}" INTERFACE_INCLUDE_DIRECTORIES "${_ort_root}/include")
+set(LAYA_ORT_LIBDIR "${_ort_root}/lib")
+set(LAYA_ORT_ROOT "${_ort_root}")
+
+# Build-tree executables find the shared library through an rpath to its directory.
+function(laya_ort_runtime_path target)
+  set_property(TARGET ${target} APPEND PROPERTY BUILD_RPATH "${LAYA_ORT_LIBDIR}")
+endfunction()

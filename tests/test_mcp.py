@@ -41,6 +41,7 @@ from laya.mcp.tools import (  # noqa: E402
     laya_decide,
     laya_predict,
     laya_predict_batch,
+    laya_predict_long,
     laya_preset,
     laya_route,
     laya_route_batch,
@@ -1358,13 +1359,24 @@ def test_batch_predict():
        "min_confidence" not in kwargs and "sort_by_length" not in kwargs, repr(kwargs))
     
     # Call-level controls are validated up front like every sibling tool: a bad value is a clean
-    # ToolError, not an internal_error that escaped the TypeError-only handler, and not a silent
-    # 1-second hook deadline from core's float(True) == 1.0.
+    # ToolError, not an internal_error that escaped the TypeError-only handler. A bool is refused
+    # here before core sees it, so the caller hears `invalid_hooks_timeout` rather than the core
+    # refusal `laya/hooks.py::validate_timeout` raises for the same mistake.
     expect_tool_error("batch/min_confidence_out_of_range",
                       lambda: laya_predict_batch(BATCH_REQUESTS, min_confidence=1.5, router=BatchRouter()),
                       "invalid_min_confidence")
     expect_tool_error("batch/hooks_timeout_bool_rejected",
                       lambda: laya_predict_batch(BATCH_REQUESTS, hooks_timeout=True, router=BatchRouter()),
+                      "invalid_hooks_timeout")
+    # A list and a JSON integer too large for a float are also bad deadlines. `_validate_hooks_timeout`
+    # catches only (TypeError, ValueError), so before core refused them as a ValueError the giant int
+    # escaped as an `OverflowError` and surfaced as `internal_error` -- the failure this handler exists
+    # to prevent. Both must now come back as `invalid_hooks_timeout`.
+    expect_tool_error("batch/hooks_timeout_list_rejected",
+                      lambda: laya_predict_batch(BATCH_REQUESTS, hooks_timeout=[10], router=BatchRouter()),
+                      "invalid_hooks_timeout")
+    expect_tool_error("batch/hooks_timeout_oversized_int_rejected",
+                      lambda: laya_predict_batch(BATCH_REQUESTS, hooks_timeout=10 ** 1000, router=BatchRouter()),
                       "invalid_hooks_timeout")
     # min_confidence=0.0 is a real gate (abstain over nothing) and must still be forwarded.
     router = BatchRouter()
@@ -1602,6 +1614,51 @@ def test_route_batch_tool_hooks_timeout_forwarding():
                       lambda: laya_route_batch(BATCH_REQUESTS, hooks_timeout=False,
                                                router=BatchRouter()),
                       "invalid_hooks_timeout")
+
+
+def test_batch_unknown_task_is_invalid_task():
+    """An unpinned batch `task` that names no checkpoint is `invalid_task`, as on `laya_route`.
+
+    The batch validator only checked that `task` was a non-empty string, so the name reached
+    `Router.route_batch` / `predict_batch`, whose `normalise_name` raised ValueError, and the
+    client got `internal_error`. A pinned model is never routed, so its task is left as it was
+    (`batch/validation_keeps_overrides`); "auto" pins nothing, so its task is checked.
+    """
+    import json
+
+    from laya.mcp import server as server_mod
+    from mcp.server.mcpserver.exceptions import ToolError as McpToolError
+
+    requests = [{"state": STATE, "questions": QUESTIONS},
+                {"state": STATE, "questions": QUESTIONS, "task": "not-a-checkpoint"}]
+    saved = server_mod._ROUTER
+    try:
+        for tool in ("laya_route_batch", "laya_predict_batch"):
+            router = BatchRouter()
+            server_mod._ROUTER = router
+            try:
+                result = asyncio.run(mcp_server.call_tool(tool, {"requests": requests}))
+            except McpToolError as exc:
+                # "Error executing tool <name>: <the wrapper's JSON payload>"
+                payload = json.loads(str(exc).split(": ", 1)[1])
+            else:
+                payload = {"answered": result.content[0].text}
+            ok("batch_task/%s_invalid_task" % tool, payload.get("error") == "invalid_task",
+               repr(payload)[:200])
+            ok("batch_task/%s_names_item" % tool,
+               "requests[1]['task']" in str(payload.get("message")), repr(payload)[:200])
+            ok("batch_task/%s_router_not_called" % tool,
+               router.route_batch_calls == [] and router.predict_batch_calls == [])
+    finally:
+        server_mod._ROUTER = saved
+
+    expect_tool_error("batch_task/auto_model_still_checks_task",
+                      lambda: validate_batch_requests(
+                          [{"state": STATE, "questions": QUESTIONS, "model": "auto",
+                            "task": "not-a-checkpoint"}]),
+                      "invalid_task")
+    out = validate_batch_requests([{"state": STATE, "questions": QUESTIONS, "task": "typed_decisions"}])
+    ok("batch_task/known_task_kept_as_spelled", out[0].get("task") == "typed_decisions", repr(out[0]))
 
 
 # --- decide tool (mocked router, no weights) ----------------------------------
@@ -1856,6 +1913,151 @@ def test_shortlist_embed_cache():
                    embed_fn=counting_embed)
     ok("shortlist_cache/injected_embed_not_wrapped", len(calls) == 2,
        "calls=%d" % len(calls))
+
+
+# --- long-document scan ----------------------------------------------------
+
+LONG_QUESTIONS = {"refund": {"type": "noul", "instructions": "Does the user ask for a refund?"}}
+
+
+class LongAgent:
+    device = "cpu"
+
+    def __init__(self):
+        self.seen = None
+
+    def predict_long(self, state, questions, window=None, stride=None, aggregate=None,
+                     batch_size=None, lang=None, hooks=None, on_predict_start=None,
+                     on_predict_end=None, hooks_raise=None, hooks_timeout=None):
+        # The exact real `Agent.predict_long` signature, with no `**kwargs` and no `task`:
+        # an Agent answers but never routes, so a forwarded `task` must raise rather than be
+        # silently absorbed. Recording only the non-None controls keeps the "unset stays absent"
+        # assertion while letting a wrongly-forwarded keyword reach the tool as a TypeError.
+        self.seen = {k: v for k, v in (
+            ("window", window), ("stride", stride), ("aggregate", aggregate),
+            ("batch_size", batch_size), ("lang", lang),
+        ) if v is not None}
+        return {"answers": {"refund": {"noul": 0.8, "confidence": 0.7,
+                                       "window": {"index": 0, "token_start": 0,
+                                                  "token_end": 10, "count": 3}}},
+                "usage": {"windows": 3}}
+
+
+class LongRouter:
+    """Fake router with predict_long: records the scan kwargs, answers from window 0."""
+
+    def __init__(self, routed="english"):
+        self.routed = routed
+        self.seen = None
+        self._agents = {"english": LongAgent()}
+
+    def predict_long(self, state, questions, **kwargs):
+        self.seen = kwargs
+        return {"answers": {"refund": {"noul": 0.8, "confidence": 0.7,
+                                       "window": {"index": 0, "token_start": 0,
+                                                  "token_end": 10, "count": 3}}},
+                "routing": {"model": kwargs.get("model", self.routed), "repo": "fake/repo",
+                            "reason": "unit-test scan"},
+                "usage": {"windows": 3}}
+
+
+class NoScanAgent:
+    device = "cpu"
+
+    def predict(self, state, questions, **kwargs):
+        raise AssertionError("predict must not answer a long-document call")
+
+
+def test_predict_long():
+    expect_tool_error("long/state_bad",
+                      lambda: laya_predict_long([], LONG_QUESTIONS, router=LongRouter()),
+                      "invalid_state")
+    expect_tool_error("long/questions_bad",
+                      lambda: laya_predict_long(STATE, {}, router=LongRouter()),
+                      "invalid_questions")
+    expect_tool_error("long/model_bad",
+                      lambda: laya_predict_long(STATE, LONG_QUESTIONS, model="gpt4",
+                                               router=LongRouter()),
+                      "invalid_model")
+    for bad in (0, -3, True, 2.5, "256"):
+        expect_tool_error("long/window_bad_%r" % (bad,),
+                          lambda b=bad: laya_predict_long(STATE, LONG_QUESTIONS, window=b,
+                                                          router=LongRouter()),
+                          "invalid_window")
+        expect_tool_error("long/stride_bad_%r" % (bad,),
+                          lambda b=bad: laya_predict_long(STATE, LONG_QUESTIONS, stride=b,
+                                                          router=LongRouter()),
+                          "invalid_stride")
+    expect_tool_error("long/task_with_pinned_model",
+                      lambda: laya_predict_long(STATE, LONG_QUESTIONS, model="english",
+                                               task="triage", router=LongRouter()),
+                      "invalid_task")
+    expect_tool_error("long/auto_needs_router",
+                      lambda: laya_predict_long(STATE, LONG_QUESTIONS), "models_not_ready")
+    expect_tool_error("long/explicit_not_loaded",
+                      lambda: laya_predict_long(STATE, LONG_QUESTIONS, model="english"),
+                      "models_not_ready")
+    expect_tool_error("long/no_scan_method",
+                      lambda: laya_predict_long(STATE, LONG_QUESTIONS, model="english",
+                                               agent=NoScanAgent()),
+                      "internal_error")
+
+    # Auto mode scans through the router: unset scan controls are not forwarded, so a
+    # checkpoint that predates those keywords keeps working.
+    router = LongRouter()
+    out = laya_predict_long(STATE, LONG_QUESTIONS, router=router)
+    ok("long/scan_kwargs_unset_absent", router.seen == {}, repr(router.seen))
+    ok("long/answers", out["answers"]["refund"]["noul"] == 0.8, repr(out["answers"]))
+    ok("long/window_attribution",
+       out["answers"]["refund"]["window"] == {"index": 0, "token_start": 0,
+                                              "token_end": 10, "count": 3},
+       repr(out["answers"]))
+    ok("long/windows", out["windows"] == 3, repr(out))
+    ok("long/routing", out["routing"]["model"] == "english", repr(out["routing"]))
+    ok("long/device", out.get("device") == "cpu", repr(out.get("device")))
+    ok("long/latency", isinstance(out["latency_ms"], float))
+
+    # Set values travel: window/stride size the scan, lang rides for calibration.
+    router = LongRouter()
+    laya_predict_long(STATE, LONG_QUESTIONS, window=256, stride=128, lang="de", router=router)
+    ok("long/scan_kwargs_forwarded", router.seen == {"window": 256, "stride": 128, "lang": "de"},
+       repr(router.seen))
+
+    # Explicit model pins the scan: task would have nothing to route, the model rides along.
+    router = LongRouter()
+    out = laya_predict_long(STATE, LONG_QUESTIONS, model="english", task=None, router=router)
+    ok("long/explicit_model_forwarded", router.seen == {"model": "english"}, repr(router.seen))
+    ok("long/explicit_routing",
+       out["routing"] == {"model": "english", "repo": None, "reason": "explicit model"},
+       repr(out["routing"]))
+
+    # Explicit model with an injected agent answers directly, device read off it.
+    agent = LongAgent()
+    out = laya_predict_long(STATE, LONG_QUESTIONS, model="english", agent=agent)
+    ok("long/agent_answers", out["answers"]["refund"]["noul"] == 0.8, repr(out["answers"]))
+    ok("long/agent_scan_kwargs", agent.seen == {}, repr(agent.seen))
+    ok("long/agent_routing",
+       out["routing"] == {"model": "english", "repo": None, "reason": "explicit model"},
+       repr(out["routing"]))
+    ok("long/agent_device", out.get("device") == "cpu", repr(out.get("device")))
+    ok("long/agent_windows", out["windows"] == 3, repr(out))
+
+    # Auto mode with a bare agent: no routing happened, so no model is named.
+    agent = LongAgent()
+    out = laya_predict_long(STATE, LONG_QUESTIONS, agent=agent)
+    ok("long/bare_agent_routing",
+       out["routing"] == {"model": None, "repo": None, "reason": "auto routing without router"},
+       repr(out["routing"]))
+    ok("long/bare_agent_no_device", "device" not in out, repr(out))
+
+    # Auto + a bare agent + a task: the Agent cannot route between checkpoints, so `task` must be
+    # dropped before the scan. `Agent.predict_long` has no such parameter -- forwarding it surfaces
+    # as a raw TypeError (an opaque internal_error over the tool boundary) instead of an answer.
+    # This is the branch the pinned-model guard at the top of the tool never reaches.
+    agent = LongAgent()
+    out = laya_predict_long(STATE, LONG_QUESTIONS, task="typed_decisions", agent=agent)
+    ok("long/bare_agent_task_dropped", "task" not in agent.seen, repr(agent.seen))
+    ok("long/bare_agent_task_answers", out["answers"]["refund"]["noul"] == 0.8, repr(out))
 
 
 # --- per-call controls: task / lang / max_len / head_max_len -------------------
@@ -2207,7 +2409,10 @@ def test_controls_signature_and_schema():
 
     controls = ["task", "lang", "lang_guess", "max_len", "head_max_len"]
     for fn, want in ((laya_predict, controls), (laya_shortlist, controls), (laya_tournament, controls),
-                     (laya_preset, controls), (laya_route, ["model", "task", "lang", "lang_guess"])):
+                     (laya_preset, controls), (laya_route, ["model", "task", "lang", "lang_guess"]),
+                     # predict_long sizes the scan by window/stride, not the single-window
+                     # budgets, so only the routing overrides are shared controls here.
+                     (laya_predict_long, ["task", "lang"])):
         params = inspect.signature(fn).parameters
         for name in want:
             ok("signature/%s_has_%s" % (fn.__name__, name), name in params, repr(sorted(params)))
@@ -2221,7 +2426,8 @@ def test_controls_signature_and_schema():
 
     by_name = {t.name: t for t in asyncio.run(mcp_server.list_tools())}
     for name, want in (("laya_predict", controls), ("laya_shortlist", controls), ("laya_tournament", controls),
-                       ("laya_preset", controls), ("laya_route", ["model", "task", "lang"])):
+                       ("laya_preset", controls), ("laya_route", ["model", "task", "lang"]),
+                       ("laya_predict_long", ["task", "lang"])):
         tool = by_name[name]
         schema = tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
         props = schema.get("properties", {})
@@ -2402,7 +2608,13 @@ def test_min_confidence_control():
     for value in (0, 0.0, 0.5, 1, 1.0, 0.94):
         ok("minconf/ok_%r" % (value,), validate_min_confidence(value) == float(value),
            repr(validate_min_confidence(value)))
-    for bad in (-0.1, 1.1, 2, True, False, [], {}, "0.5", float("nan"), float("inf")):
+    for bad in (-0.1, 1.1, 2, True, False, [], {}, "0.5", float("nan"), float("inf"),
+                # "only re-labels the refusal" holds only while core's refusal reaches this layer as
+                # the exception it catches. A 400-digit JSON integer -- which this server's clients
+                # can send, since JSON has no double limit -- raised `OverflowError` out of
+                # `math.isfinite`, past `except (TypeError, ValueError)`, so `min_confidence` was the
+                # one field a client could crash the tool with instead of being refused.
+                10 ** 400, -(10 ** 400)):
         expect_tool_error("minconf/rejected_%r" % (bad,),
                           lambda b=bad: validate_min_confidence(b), "invalid_min_confidence")
 
@@ -2611,6 +2823,10 @@ def test_question_validation_matches_the_agent():
          {"type": "noul", "instructions": "is true?", "option_order": "10"}),
         ("option_order_null",
          {"type": "noul", "instructions": "is true?", "option_order": None}),
+        # A JSON array or object as the type is unhashable, so testing it against the set of
+        # types raised TypeError instead of naming the question.
+        ("type_list", {"type": [], "instructions": "is true?"}),
+        ("type_object", {"type": {}, "instructions": "is true?"}),
     ]
     for label, qdef in parity:
         ok("question_parity/core_rejects_%s" % label, core_rejects("q", qdef))
@@ -2685,6 +2901,8 @@ def test_a_bad_question_is_a_caller_error_not_a_server_fault():
                               "criteria": ["fine", None]}),
         ("option_order_repeat", {"type": "noul", "instructions": "is true?",
                                  "option_order": [0, 0]}),
+        ("type_list", {"type": [], "instructions": "is true?"}),
+        ("type_object", {"type": {}, "instructions": "is true?"}),
     ):
         try:
             server_mod._wrap(server_mod.laya_predict, state=STATE, questions={"q": qdef},
@@ -2708,7 +2926,7 @@ def test_timeout_removed():
     import laya.mcp.tools as tools_mod
 
     for fn in (laya_predict, laya_route, laya_preset, laya_shortlist,
-               laya_predict_batch, laya_route_batch, laya_decide):
+               laya_predict_batch, laya_route_batch, laya_decide, laya_predict_long):
         ok("timeout/param_absent_%s" % fn.__name__, "timeout" not in inspect.signature(fn).parameters)
     ok("timeout/executor_absent", "ThreadPoolExecutor" not in inspect.getsource(tools_mod))
 
@@ -3002,10 +3220,12 @@ def test_server_registration():
     tools = asyncio.run(mcp_server.list_tools())
     names = sorted(t.name for t in tools)
     ok("server/tool_names", names == ["laya_decide", "laya_predict", "laya_predict_batch",
-                                      "laya_preset", "laya_route", "laya_route_batch",
-                                      "laya_shortlist", "laya_status", "laya_tournament"], repr(names))
+                                      "laya_predict_long", "laya_preset", "laya_route",
+                                      "laya_route_batch", "laya_shortlist", "laya_status",
+                                      "laya_tournament"], repr(names))
     decision = {"laya_predict", "laya_route", "laya_preset", "laya_shortlist",
-                "laya_predict_batch", "laya_route_batch", "laya_decide", "laya_tournament"}
+                "laya_predict_batch", "laya_route_batch", "laya_decide", "laya_tournament",
+                "laya_predict_long"}
     for t in tools:
         desc = (t.description or "").lower()
         ok("server/desc_%s_nonempty" % t.name, bool(desc.strip()), repr(desc))
@@ -3066,6 +3286,46 @@ def test_server_tournament():
             ok("server/tournament_error_payload", False, "invalid group_size accepted")
     finally:
         server_mod._ROUTER = saved
+
+
+def test_server_router_construction_error_is_the_same_on_every_tool():
+    """A router that cannot be built reaches the client as the same JSON on every tool.
+
+    `_router_or_error` turns `_ensure_router`'s ToolError into the payload the wrapper sends; the
+    tournament tool called `_ensure_router` bare, so a bad LAYA_BASE_URL escaped as a raw ToolError
+    and MCP redacted it to "Error executing tool laya_tournament", with no code and no reason.
+    """
+    import json
+
+    from laya.mcp import server as server_mod
+    from mcp.server.mcpserver.exceptions import ToolError as McpToolError
+
+    saved_router, saved_url = server_mod._ROUTER, os.environ.get("LAYA_BASE_URL")
+    os.environ["LAYA_BASE_URL"] = "http://"
+    server_mod._ROUTER = None
+    try:
+        for tool in ("laya_predict", "laya_tournament"):
+            try:
+                asyncio.run(mcp_server.call_tool(tool, {"state": STATE, "questions": tournament_questions(4)}))
+            except McpToolError as exc:
+                # "Error executing tool <name>: <the wrapper's JSON payload>"
+                _, _, raw = str(exc).partition(": ")
+            else:
+                raw = ""
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                payload = {"raw": raw}
+            ok("server/construction_error_%s_code" % tool, payload.get("error") == "internal_error",
+               repr(payload))
+            ok("server/construction_error_%s_reason" % tool,
+               "remote router construction failed" in str(payload.get("message")), repr(payload))
+    finally:
+        server_mod._ROUTER = saved_router
+        if saved_url is None:
+            os.environ.pop("LAYA_BASE_URL", None)
+        else:
+            os.environ["LAYA_BASE_URL"] = saved_url
 
 
 def test_server_shortlist_k_default():
@@ -3208,7 +3468,7 @@ def test_cli_mcp_page_tool_argument_rows():
                     return cells[2]
         return None
 
-    for tool in ("laya_status", "laya_route", "laya_predict",
+    for tool in ("laya_status", "laya_route", "laya_predict", "laya_predict_long",
                  "laya_shortlist", "laya_tournament", "laya_preset", "laya_decide"):
         cell = row_cell(tool)
         ok("docs-mcp/args_row_%s_present" % tool, cell is not None, "row not found")
@@ -3248,9 +3508,11 @@ test_batch_predict()
 test_batch_tool_control_forwarding()
 test_batch_route()
 test_route_batch_tool_hooks_timeout_forwarding()
+test_batch_unknown_task_is_invalid_task()
 test_decide()
 test_shortlist_lang_parity()
 test_shortlist_embed_cache()
+test_predict_long()
 test_controls_validation()
 test_controls_predict()
 test_controls_route()
@@ -3269,6 +3531,7 @@ test_auto_task_env()
 test_default_model_env()
 test_server_registration()
 test_server_tournament()
+test_server_router_construction_error_is_the_same_on_every_tool()
 test_server_shortlist_k_default()
 test_cli_mcp_page_tool_argument_rows()
 

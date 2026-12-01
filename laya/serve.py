@@ -6,7 +6,7 @@ output_tokens}`` usage block -- so a client written against Jev (for example the
 `hs-jev` Haskell client) can point its ``baseUrl`` at this server and keep
 working unchanged. All this module adds is the HTTP surface Laya itself does not
 ship: a ``POST /v1/systemone`` route and its ``POST /v1/systemone/batch`` sibling,
-an optional bearer check, and a health probe.
+``POST /v1/route`` for routing without inference, an optional bearer check, and a health probe.
 
 Each ``choice`` and ``score`` answer also carries ``x_jev_confidence``: the
 ``confidence`` Jev's own formula gives for the same probabilities. Laya's
@@ -37,6 +37,8 @@ env var                    meaning                                        defaul
 ``LAYA_IDLE_UNLOAD_SECONDS`` unload checkpoints after this many idle     0 (off)
                            seconds; the next request loads them again.
 ``LAYA_API_KEY``           if set, require ``Authorization: Bearer <it>``  (none)
+                           on every route, and do not serve the
+                           interactive docs or the OpenAPI schema
 ``LAYA_ROOT_PATH``         public URL prefix behind a reverse proxy        (none)
 ``LAYA_LOG_LEVEL``         uvicorn log level                              info
 ``LAYA_MAX_CONCURRENT``    cap on requests past auth at once; excess      16
@@ -48,6 +50,9 @@ env var                    meaning                                        defaul
                            explicit ``model=`` like a built-in.
 ``LAYA_MAX_TOKEN_BUDGET``  cap on per-request max_len / head_max_len       8192
 ``LAYA_MAX_BATCH_TOKENS``  cap on batch forward tokens (states x q x len)  131072
+``LAYA_BODY_READ_TIMEOUT`` seconds a request may spend delivering its body   10
+                           before the server answers 408 and releases its
+                           admission slot (see below)
 ``LAYA_JEV_STRICT``        if set, serve the strict Jev wire contract: no   0
                            root `routing`, no per-answer `action` /
                            `answer_confidence`, no `confidence` on noul
@@ -69,6 +74,7 @@ deferred into the functions that need them, so ``import laya.serve`` stays cheap
 and touches no GPU -- which is what keeps the Nix ``pythonImportsCheck`` honest.
 """
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -91,6 +97,17 @@ MAX_QUESTIONS = 64
 MAX_STATE_CHARS = 50000
 MAX_BATCH_STATES = 64
 MAX_BODY_BYTES = 2 * 1024 * 1024
+# How long a request may take to deliver its body. Admission is taken BEFORE the body is read --
+# that ordering is deliberate, it is what bounds how many bodies are buffered at once -- but it also
+# means a client that sends a request head and one partial body chunk and then goes quiet holds one
+# of the `LAYA_MAX_CONCURRENT` slots for as long as the socket stays open. There is no deadline at
+# any other layer: uvicorn has no request-body timeout, and `async for chunk in request.stream()`
+# waits as long as the peer does. So without the bound below, `LAYA_MAX_CONCURRENT` stalled uploads
+# (16 by default, a few bytes each) keep BOTH decision routes answering 503 for as long as the
+# attacker keeps the sockets open, while `/health` -- which takes no admission slot -- keeps telling
+# the orchestrator the process is healthy, so nothing ever restarts it. Bounding the read turns an
+# indefinitely held slot into a slot held for at most this long, and releases it either way.
+DEFAULT_BODY_READ_TIMEOUT = 10.0
 # `/v1/systemone/batch` collates `states x questions` rows into ONE tensor, and each of the caps
 # above bounds only one factor: 64 states of 64 questions is 4096 rows from a 4.1 KB body, with every
 # documented limit satisfied, and `batch_size` defaults to `None`, which `predict_batch` documents as
@@ -160,6 +177,11 @@ DEFAULT_MAX_TOKEN_BUDGET = 8192
 # language it reads, how many tokens it gets and where it abstains are all plain data.
 BODY_CONTROLS = ("model", "max_len", "head_max_len", "task", "lang", "lang_guess", "min_confidence")
 BODY_REFUSALS = ("hooks", "on_predict_start", "on_predict_end", "hooks_raise", "hooks_timeout")
+# `image`, `audio` and `video` are `Router.predict` arguments since 0.4.25 and route to the vega
+# lane; the HTTP body has no media encoding yet, so they are refused here rather than accepted as
+# strings and passed on, and the response says where media goes (laya.Agent(vegaml=True) locally).
+# A tuple of their own, because ``BODY_REFUSALS`` is pinned as the hook set LangChain refuses too.
+MEDIA_REFUSALS = ("image", "audio", "video")
 
 # ``Router.predict_batch`` reads two different kinds of control: call-level keyword arguments that
 # apply to the whole batch (chunking, padding, the abstention threshold) and per-request keys that
@@ -182,6 +204,17 @@ BATCH_BODY_ITEM_CONTROLS = ("max_len", "head_max_len", "task", "lang", "lang_gue
 # the endpoint cannot honour is told, not ignored. It is listed separately from ``BODY_REFUSALS``
 # because that tuple is pinned against ``Router.predict``, which has no ``diagnostics``.
 BATCH_BODY_OUT_PARAMETERS = ("diagnostics",)
+
+# Route-only requests cannot apply prediction budgets, abstention or batch controls.
+# Hook policy belongs to the operator, including the on_route callback itself.
+ROUTE_BODY_CONTROLS = ("model", "task", "lang", "lang_guess", "explain")
+ROUTE_BODY_REFUSALS = BODY_REFUSALS + MEDIA_REFUSALS + (
+    "on_route", "max_len", "head_max_len", "min_confidence", "batch_size",
+    "sort_by_length", "diagnostics", "states",
+    # `Router.route` takes these two since 0.4.25: `media` names a non-text input and
+    # `allow_vega` is how `predict_batch` keeps a batch on the encoders; neither is a body control
+    "media", "allow_vega",
+)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -257,6 +290,100 @@ def _add_jev_confidence(result: Dict[str, Any]) -> Dict[str, Any]:
     return {**result, "answers": answers}
 
 
+def _log_field(value: Any) -> str:
+    """Caller-influenced text folded onto one log line.
+
+    Question ids are request keys, and `truncated_questions` copies them. A newline in
+    one would split the warning into a second record -- the same log injection the
+    inference-failure line already closes for `model`.
+    """
+    return str(value).replace("\n", "\\n").replace("\r", "\\r")
+
+
+def _question_count(questions: Any) -> int:
+    return len(questions) if isinstance(questions, dict) else 0
+
+
+def _state_truncation(result: Any) -> Optional[Dict[str, Any]]:
+    """Dropped-token signal on one result, or None when usage does not report a cut.
+
+    `truncated` is a bool on a normal predict and a window count on `predict_long`, so the
+    check is `> 0` and not `is True` (a count of 2 is a cut; `False` is not). Bool is an
+    int in Python, and a fake that puts `True` in `state_tokens_dropped` must not be read
+    as one dropped token. A missing `usage`, a non-dict, or a value that is not a flag or
+    a count is "no report": the fakes this server's tests inject, and any router that
+    predates the truncation fields, succeed without them, and a bad report must not turn
+    that success into a 500 (#1425).
+    """
+    if not isinstance(result, dict):
+        return None
+    usage = result.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    dropped = usage.get("state_tokens_dropped")
+    count = dropped if isinstance(dropped, int) and not isinstance(dropped, bool) and dropped > 0 else 0
+    flag = usage.get("truncated")
+    cut = flag is True or (isinstance(flag, int) and not isinstance(flag, bool) and flag > 0)
+    if not cut and count == 0:
+        return None
+    raw_ids = usage.get("truncated_questions")
+    ids = ([_log_field(qid) for qid in raw_ids if isinstance(qid, str) and qid]
+           if isinstance(raw_ids, list) else [])
+    return {"state_tokens_dropped": count, "truncated_questions": ids}
+
+
+def _warn_state_truncated(result: Any, *, route: str, model: Any, questions: Any) -> None:
+    """Warn once when one decision result dropped state tokens (#1425).
+
+    Call before `_project_jev_strict`: that projection removes `truncated` and
+    `state_tokens_dropped`, and the log is then the only operator signal. The line
+    carries the route, the resolved model, how many questions shared the state, and
+    the dropped-token count -- not the state text.
+    """
+    report = _state_truncation(result)
+    if report is None:
+        return
+    _log.warning(
+        "state truncated on %s model=%s questions=%d state_tokens_dropped=%d truncated_questions=%s",
+        route, _log_field(model), _question_count(questions),
+        report["state_tokens_dropped"], report["truncated_questions"],
+    )
+
+
+def _warn_batch_state_truncated(results: Any, *, model: Any, questions: Any) -> None:
+    """Warn once for a batch, aggregating every item whose state was cut (#1425).
+
+    One line for the request, not one per answer and not one per truncated item: the
+    indexes and the per-item dropped counts are the context an operator needs to find
+    the records that never reached the model. Same ordering rule as
+    `_warn_state_truncated`: read `usage` before strict projection strips it.
+    """
+    if not isinstance(results, list):
+        return
+    hits = []
+    for index, item in enumerate(results):
+        report = _state_truncation(item)
+        if report is not None:
+            hits.append((index, report))
+    if not hits:
+        return
+    question_ids = []
+    seen = set()
+    for _, report in hits:
+        for qid in report["truncated_questions"]:
+            if qid not in seen:
+                seen.add(qid)
+                question_ids.append(qid)
+    _log.warning(
+        "state truncated on /v1/systemone/batch model=%s questions=%d results=%d/%d "
+        "indices=%s state_tokens_dropped=%s truncated_questions=%s",
+        _log_field(model), _question_count(questions), len(hits), len(results),
+        [index for index, _ in hits],
+        [report["state_tokens_dropped"] for _, report in hits],
+        question_ids,
+    )
+
+
 def _tournament_plan(questions: Any, group: int) -> Optional[Dict[str, List[str]]]:
     """The choices to narrow by elimination, as `{qid: labels}`, or None to answer in one pass.
 
@@ -276,7 +403,16 @@ def _tournament_plan(questions: Any, group: int) -> Optional[Dict[str, List[str]
             continue
         criteria = question.get("criteria")
         if isinstance(criteria, (dict, list)) and len(criteria) > group:
-            large[qid] = [label for label, _ in _criteria_items(criteria)]
+            # `_criteria_items` de-duplicates its labels through a set, so an unhashable label -- a
+            # `criteria` written as a list of JSON arrays/objects -- raises a bare `TypeError` here.
+            # This plan runs before `router.predict`, so core's `Agent._check_question` (which refuses
+            # a non-scalar label with a `ValueError` naming the question) has not seen it yet, and the
+            # `TypeError` fell through the endpoint's catch-all to a 500. Refuse it as the same
+            # `ValueError` the sibling duplicate/empty-label paths already raise, so it is a 422.
+            try:
+                large[qid] = [label for label, _ in _criteria_items(criteria)]
+            except TypeError as error:
+                raise ValueError("question %r: %s" % (qid, error)) from None
     if not large:
         return None
     unmappable = [qid for qid, labels in large.items() if not all(isinstance(label, str) for label in labels)]
@@ -426,6 +562,18 @@ def _resolve_max_concurrent() -> int:
     return n if n > 0 else DEFAULT_MAX_CONCURRENT
 
 
+def _resolve_body_read_timeout() -> float:
+    """Seconds a request may spend delivering its body, from LAYA_BODY_READ_TIMEOUT."""
+    raw = os.environ.get("LAYA_BODY_READ_TIMEOUT")
+    if not raw or not raw.strip():
+        return DEFAULT_BODY_READ_TIMEOUT
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_BODY_READ_TIMEOUT
+    return value if 0.0 < value < float("inf") else DEFAULT_BODY_READ_TIMEOUT
+
+
 def _resolve_tournament_group() -> int:
     """Group size for choices answered by elimination, from LAYA_TOURNAMENT_GROUP; 0 is off (#302).
 
@@ -533,6 +681,13 @@ def _refuse_body_refusals(body: Dict[str, Any]) -> None:
     from fastapi import HTTPException
 
     given = sorted(key for key in BODY_REFUSALS if key in body and body[key] is not None)
+    media = sorted(key for key in MEDIA_REFUSALS if key in body and body[key] is not None)
+    if media:
+        raise HTTPException(
+            status_code=422,
+            detail="%s cannot be sent to this endpoint, which takes text states only; images, "
+                   "recordings and clips go through laya.Agent(vegaml=True) or a Router with the "
+                   "vega lane, in the process that holds the model" % ", ".join(media))
     if given:
         raise HTTPException(
             status_code=422,
@@ -696,6 +851,15 @@ def _extra_models_option() -> Dict[str, Any]:
     out = {}
     for name, source in data.items():
         if isinstance(source, list):
+            # `[]`, a third element and a number are all lists, so they reached the Router and became
+            # `ValueError: not enough values to unpack` on the first request that routed to them (or a
+            # repo id like `acme/5`), long after the operator was told the value parsed. This option
+            # is the one place that still knows the name and can refuse the startup.
+            if (not 1 <= len(source) <= 2
+                    or not all(part is None or isinstance(part, str) for part in source)
+                    or not any(isinstance(part, str) for part in source)):
+                raise SystemExit("invalid LAYA_EXTRA_MODELS: source for %r must be a repo "
+                                 "id, a local path, or a [repo, subfolder] pair; got %r" % (name, source))
             out[name] = tuple(source)          # JSON has no tuple: [repo, subfolder]
         elif isinstance(source, str):
             out[name] = source
@@ -775,7 +939,8 @@ def _resolve_log_level() -> str:
     """Log level from LAYA_LOG_LEVEL, validated. Exits with a message instead of a traceback.
 
     The accepted names are uvicorn's own ``LOG_LEVELS``, not a list restated here, so the two cannot
-    drift. uvicorn lowercases the value but does not strip it, so both a typo and a value copied out
+    drift. uvicorn never strips the value, and before 0.45 it did not lowercase it either (laya allows
+    uvicorn 0.27 and later), so a typo, an uppercase name on an older uvicorn, and a value copied out
     of a ``.env`` with padding reach ``LOG_LEVELS[...]`` and die inside ``Config.configure_logging``
     with a bare ``KeyError`` naming the value -- a traceback that reads as a uvicorn bug, from the
     one variable whose sibling in this file promises a message. A blank value is "not specified",
@@ -791,6 +956,27 @@ def _resolve_log_level() -> str:
         raise SystemExit("invalid LAYA_LOG_LEVEL %r: must be one of %s"
                          % (raw.strip(), ", ".join(sorted(LOG_LEVELS))))
     return level
+
+
+def _warn_if_open_bind(host: str) -> None:
+    """Warn once at startup when listening beyond loopback with no LAYA_API_KEY.
+
+    `_authorized` in `create_app` answers True for every request when no key is set, and the bind
+    defaults to 0.0.0.0, so a bare `laya-serve` is open to anyone who can reach the machine. The
+    default stays: the Docker image and the compose files rely on it. A blank key is "not set", the
+    reading `create_app` gives it. Only whether a key exists is read here, never its value.
+    """
+    if os.environ.get("LAYA_API_KEY", ""):
+        return
+    if host.lower() == "localhost":
+        return
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return
+    except ValueError:
+        pass  # any other name can resolve to a routable address
+    _log.warning("listening on %s (not loopback) and LAYA_API_KEY is not set; "
+                 "requests are accepted without authentication", host)
 
 
 #: Values the walk in `_state_length_lower_bound_over` will examine before giving up. This bounds the
@@ -1041,7 +1227,7 @@ def _has_lone_surrogate(value: Any) -> bool:
     return False
 
 
-async def _read_body_capped(request: Any) -> bytes:
+async def _read_body_capped(request: Any, timeout: Optional[float] = None) -> bytes:
     """Read the request body, refusing to buffer more than ``MAX_BODY_BYTES``.
 
     ``Content-Length`` cannot be the only gate. It is a value the client chooses,
@@ -1050,24 +1236,48 @@ async def _read_body_capped(request: Any) -> bytes:
     read into memory in full, whatever its size. The body is streamed here and
     abandoned as soon as it exceeds the cap, so the limit holds for every framing
     rather than only for clients that announce their length honestly.
+
+    The read is also bounded in TIME (``LAYA_BODY_READ_TIMEOUT``, 10 s), because the
+    admission slot is taken before this runs: a peer that sends a request head and
+    then stops writing would otherwise hold one of the ``LAYA_MAX_CONCURRENT`` slots
+    for as long as it keeps the socket open. Nothing below the application layer
+    bounds that -- uvicorn has no request-body timeout -- so without this a handful
+    of idle sockets take the whole decision API out of service while ``/health``,
+    which takes no slot, still reports the process as healthy. A body that does not
+    arrive in time answers ``408`` and the slot is released by the unwinding
+    ``async with _admit()``, exactly as a ``413`` already was.
     """
+    import asyncio
+
     from fastapi import HTTPException
 
-    total = 0
-    chunks = []
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > MAX_BODY_BYTES:
-            # Stop reading rather than draining the rest: the peer is already over
-            # the limit and nothing further can make the request acceptable.
-            raise HTTPException(status_code=413, detail="request body too large")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    async def collect() -> bytes:
+        total = 0
+        chunks = []
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > MAX_BODY_BYTES:
+                # Stop reading rather than draining the rest: the peer is already over
+                # the limit and nothing further can make the request acceptable.
+                raise HTTPException(status_code=413, detail="request body too large")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    try:
+        return await asyncio.wait_for(
+            collect(), timeout=_resolve_body_read_timeout() if timeout is None else timeout)
+    except asyncio.TimeoutError:
+        # Cancelling `collect()` cancels the stream read, so the peer's socket is not
+        # left half-consumed; the response below is what it sees.
+        raise HTTPException(
+            status_code=408,
+            detail="request body was not received in time",
+        ) from None
 
 
-async def _read_json_body(request: Any) -> Any:
+async def _read_json_body(request: Any, timeout: Optional[float] = None) -> Any:
     """Read the request body and decode JSON, enforcing size caps and parse error guards."""
     from fastapi import HTTPException
 
@@ -1077,7 +1287,7 @@ async def _read_json_body(request: Any) -> Any:
                 raise HTTPException(status_code=413, detail="request body too large")
         except ValueError:
             pass
-    raw = await _read_body_capped(request)
+    raw = await _read_body_capped(request, timeout)
     try:
         return json.loads(raw)
     except (ValueError, RecursionError):
@@ -1171,6 +1381,7 @@ def create_app(router: Optional[Any] = None):
     # gate is still joined only after the body is complete, so a slow client
     # holds an admission slot but never an inference slot.
     max_concurrent = _resolve_max_concurrent()
+    body_read_timeout = _resolve_body_read_timeout()
     admission: Optional[asyncio.Semaphore] = None
 
     idle_unload_seconds = _resolve_idle_unload_seconds()
@@ -1235,11 +1446,20 @@ def create_app(router: Optional[Any] = None):
             pool.shutdown(wait=True, cancel_futures=True)
             pool_closed = True
 
+    # Auth is enforced per route below, and FastAPI's own documentation routes are not written by
+    # this module -- on a deployment with LAYA_API_KEY set they answered 200 to an unauthenticated
+    # caller, publishing the whole API shape and an interactive console next to a service the
+    # operator had locked down. When a key is configured there is no way to authenticate them
+    # without adding a second auth path, so they are not served at all; run the server without a
+    # key (or read docs/http-api.md) when you need the schema.
     app = FastAPI(
         title="laya-serve",
         summary="Laya System-1 decisions over the TypeSafe Jev /v1/systemone protocol",
         root_path=os.environ.get("LAYA_ROOT_PATH", ""),
         lifespan=lifespan,
+        docs_url=None if api_key else "/docs",
+        redoc_url=None if api_key else "/redoc",
+        openapi_url=None if api_key else "/openapi.json",
     )
 
     # Compared as bytes, not str. `hmac.compare_digest` raises TypeError when a str
@@ -1328,6 +1548,76 @@ def create_app(router: Optional[Any] = None):
         finally:
             admission.release()
 
+    @app.post("/v1/route")
+    async def route(request: Request, authorization: Optional[str] = Header(default=None)):
+        nonlocal gate
+        _check_auth(authorization)
+        async with _admit():
+            body = await _read_json_body(request, body_read_timeout)
+            if not isinstance(body, dict) or "questions" not in body:
+                raise HTTPException(status_code=400, detail="request body must be an object with a 'questions' field")
+            state, questions = body.get("state"), body["questions"]
+            _check_request_limits(state, questions, MAX_TOURNAMENT_CHOICE_OPTIONS if tournament_group
+                                  else MAX_CHOICE_OPTIONS)
+            if _has_lone_surrogate(body):
+                raise HTTPException(status_code=400, detail=_LONE_SURROGATE_DETAIL)
+            refused = sorted(key for key in ROUTE_BODY_REFUSALS if key in body)
+            if refused:
+                raise HTTPException(status_code=422,
+                                    detail="%s cannot be sent to the routing endpoint" % ", ".join(refused))
+            explain = body.get("explain", False)
+            if not isinstance(explain, bool):
+                raise HTTPException(status_code=422, detail="explain must be a boolean")
+            model = _resolve_model(body.get("model"), getattr(router, "resolve", None))
+            route_kwargs = {}
+            if body.get("task") is not None:
+                route_kwargs["task"] = body["task"]
+            for key in ("lang", "lang_guess"):
+                value = _validate_language_param(body, key)
+                if value is not None:
+                    route_kwargs[key] = value
+
+            def run_route():
+                if explain:
+                    try:
+                        decision = router.route(state, questions, model=model, explain=True, **route_kwargs)
+                    except TypeError as error:
+                        # A legacy injected router may lack the keyword. Do not retry (hooks
+                        # may have side effects), or mislabel an error raised inside route.
+                        if (error.__traceback__.tb_next is None
+                                and "unexpected keyword argument 'explain'" in str(error)):
+                            raise HTTPException(status_code=422,
+                                                detail="this router does not support explain=True") from None
+                        raise
+                else:
+                    decision = router.route(state, questions, model=model, **route_kwargs)
+                # Read the final on_route result, without rerunning language detection or
+                # exporting detection.mixed_segment (which can contain verbatim input).
+                result = {key: decision[key] for key in ("model", "repo", "reason")}
+                if explain:
+                    detection = decision.get("detection")
+                    result["diagnostic"] = detection.get("diagnostic") if isinstance(detection, dict) else None
+                return result
+
+            if gate is None:
+                gate = asyncio.Lock()
+            try:
+                async with gate:
+                    loop = asyncio.get_running_loop()
+                    # Share the inference worker, but not _run_inference: diagnostics must
+                    # not refresh the idle deadline, even on failure or HTTP cancellation.
+                    result = await loop.run_in_executor(pool, run_route)
+                    from fastapi.responses import JSONResponse
+                    return JSONResponse(content=result)
+            except HTTPException:
+                raise
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from None
+            except Exception:  # noqa: BLE001 -- never expose internal paths or hook errors
+                _log.exception("routing failed for model=%s",
+                               str(model).replace("\n", "\\n").replace("\r", "\\r"))
+                raise HTTPException(status_code=500, detail="routing failed")
+
     @app.post("/v1/systemone")
     async def systemone(request: Request, authorization: Optional[str] = Header(default=None)):
         _check_auth(authorization)
@@ -1337,7 +1627,7 @@ def create_app(router: Optional[Any] = None):
     async def _systemone_inner(request: Request):
         nonlocal gate
         _mark_request()
-        body = await _read_json_body(request)
+        body = await _read_json_body(request, body_read_timeout)
         if not isinstance(body, dict) or "questions" not in body:
             raise HTTPException(status_code=400, detail="request body must be an object with a 'questions' field")
         state = body.get("state")
@@ -1396,6 +1686,9 @@ def create_app(router: Optional[Any] = None):
                     run = partial(router.predict, state, questions, model=model, **predict_kwargs)
                 result = await loop.run_in_executor(pool, _run_inference, run)
                 infer_ms = (time.perf_counter() - t0) * 1000.0
+                # Log while `usage` still carries the truncation report. `_project_jev_strict`
+                # drops it, and a strict client then has no other signal (#1425).
+                _warn_state_truncated(result, route="/v1/systemone", model=model, questions=questions)
                 if _env_bool("LAYA_JEV_STRICT", False):
                     result = _project_jev_strict(result)
                 else:
@@ -1434,7 +1727,7 @@ def create_app(router: Optional[Any] = None):
     async def _systemone_batch_inner(request: Request):
         nonlocal gate
         _mark_request()
-        body = await _read_json_body(request)
+        body = await _read_json_body(request, body_read_timeout)
         if not isinstance(body, dict) or "questions" not in body or "states" not in body:
             raise HTTPException(
                 status_code=400,
@@ -1492,17 +1785,19 @@ def create_app(router: Optional[Any] = None):
         if min_confidence is not None:
             call_kwargs["min_confidence"] = min_confidence
         batch_size = _validate_batch_size_param(body)
+        # The token budget is a property of ONE forward pass, so the caller may shape the passes but
+        # never widen one past the budget: a body is capped at 64 states x 64 questions x 8192 tokens,
+        # and a caller-supplied `batch_size` used to be forwarded verbatim, so `batch_size=10**18`
+        # meant "collate all of it at once" and opted out of the only guard that bounds a pass. Take
+        # the smaller of the two. `planned` is `None` when the request already fits, which is the
+        # case where nothing was going to be passed anyway.
+        planned = _batch_chunk_size(
+            len(states), len(questions) if isinstance(questions, dict) else 0,
+            body.get("max_len"))
         if batch_size is not None:
-            call_kwargs["batch_size"] = batch_size
-        else:
-            # The caller's own `batch_size` always wins -- they asked for a shape. Otherwise split the
-            # batch so one forward pass stays inside the token budget. `None` when it already fits, so
-            # nothing is passed and the call is the one it has always been.
-            planned = _batch_chunk_size(
-                len(states), len(questions) if isinstance(questions, dict) else 0,
-                body.get("max_len"))
-            if planned is not None:
-                call_kwargs["batch_size"] = planned
+            call_kwargs["batch_size"] = batch_size if planned is None else min(batch_size, planned)
+        elif planned is not None:
+            call_kwargs["batch_size"] = planned
         sort_by_length = _validate_sort_by_length_param(body)
         if sort_by_length:
             # Only `True` is forwarded: `predict_batch`'s own default is `False`, and an attached
@@ -1547,6 +1842,11 @@ def create_app(router: Optional[Any] = None):
                 t0 = time.perf_counter()
                 batch_res = await loop.run_in_executor(pool, _run_inference, _do_batch)
                 infer_ms = (time.perf_counter() - t0) * 1000.0
+                # Same ordering as `/v1/systemone`: one aggregate warning, read off the
+                # items before strict projection removes their truncation fields (#1425).
+                _warn_batch_state_truncated(
+                    batch_res.get("results") if isinstance(batch_res, dict) else None,
+                    model=model, questions=questions)
                 if _env_bool("LAYA_JEV_STRICT", False):
                     batch_res["results"] = [_project_jev_strict(item) for item in batch_res["results"]]
                 else:
@@ -1588,9 +1888,11 @@ def main() -> None:
                     pass  # a latency hint, never a reason to drop the connection
             super().connection_made(transport)
 
+    host = os.environ.get("LAYA_HOST", "0.0.0.0")
+    _warn_if_open_bind(host)
     uvicorn.run(
         create_app(),
-        host=os.environ.get("LAYA_HOST", "0.0.0.0"),
+        host=host,
         port=_resolve_port(),
         log_level=_resolve_log_level(),
         http=NoDelayHTTPProtocol,

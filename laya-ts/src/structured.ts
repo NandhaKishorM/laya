@@ -3,8 +3,9 @@
  *
  * Port of `laya/structured.py` (#280). Provider-free. The mapping is a documented subset:
  * an object of properties, each an enum choice, a boolean, or a bounded integer scale.
+ * A local $ref (`#/$defs/...`, `#/definitions/...`) is planned as the definition it names.
  * Anything that cannot be answered from a fixed option set (free strings, arrays, nested
- * objects, $ref) is rejected with a SchemaError that names the path.
+ * objects) is rejected with a SchemaError that names the path.
  *
  *     const values = await agent.decide(state, {
  *       type: "object",
@@ -19,6 +20,7 @@
  * with a `toJSONSchema()` method is accepted.
  */
 import type { QuestionDef } from "./agent.js";
+import type { PredictBatchOptions } from "./router.js";
 import { checkMinConfidence, flagLowConfidence } from "./common.js";
 import type { MinConfidence } from "./common.js";
 
@@ -40,6 +42,12 @@ export interface DecisionResult {
   values: Record<string, unknown>;
   /** Per-field confidence. */
   confidence: Record<string, number>;
+  /**
+   * Per-field answerConfidence (max(p)), matching Python DecisionResult.answer_confidence.
+   * The quantity minConfidence gates on and calibration figures evaluate.
+   * Maps to null if no valid answer_confidence was reported.
+   */
+  answerConfidence: Record<string, number | null>;
   /** Per-field probabilities (noul fields report { false, true }). */
   probabilities: Record<string, Record<string, unknown>>;
   /** Laya's raw answer per field. */
@@ -66,6 +74,12 @@ export interface DecideRunner {
     questions: Record<string, QuestionDef>,
     opts?: Record<string, unknown>,
   ): Promise<{ answers?: Record<string, Record<string, any> | undefined>; usage?: unknown; routing?: unknown }>;
+  predictBatch?(
+    statesOrRequests: unknown[] | any[],
+    questionsOrBatchSize?: unknown,
+    opts?: Record<string, unknown>,
+  ): Promise<any[]>;
+  routeBatch?(requests: any[]): any[];
 }
 
 export interface DecideOptions {
@@ -78,6 +92,21 @@ export interface DecideOptions {
   /** Python parity alias for minConfidence. */
   min_confidence?: MinConfidence | null;
   /** Anything else is forwarded to runner.predict (hooks, model, ...). */
+  [k: string]: unknown;
+}
+
+export interface DecideBatchOptions {
+  /** Explicit questions instead of a schema (answers are returned unprojected). */
+  questions?: Record<string, QuestionDef>;
+  /** Return a DecisionResult per state with confidence, probabilities and raw answers. */
+  returnDetails?: boolean;
+  /** Minimum confidence threshold in [0.0, 1.0]. Low confidence answers project to null. */
+  minConfidence?: number | null;
+  /** Python-parity alias for minConfidence. */
+  min_confidence?: number | null;
+  /** Batch size forwarded to runner.predictBatch. */
+  batchSize?: number | null;
+  /** Anything else is forwarded to runner.predictBatch (hooks, model, ...). */
   [k: string]: unknown;
 }
 
@@ -118,7 +147,14 @@ function enumField(path: string, name: string, values: unknown[], description: u
     throw new SchemaError(`${path}: ${values.length} options exceeds MAX_OPTIONS=${MAX_OPTIONS}`);
   }
   if (values.length === 0) throw new SchemaError(`${path}: 'enum' must not be empty`);
-  if (values.every((v) => typeof v === "boolean")) return noulField(name, description);
+  // Python's `_enum_field` takes the noul shortcut only for exactly two DISTINCT booleans
+  // (`all(isinstance(v, bool) ...) and len(set(values)) == 2`). Without the distinctness test a
+  // one-value enum became a noul here and a one-option choice there -- a different question type
+  // and a different projected value type (boolean vs "true") from the documented mapping -- and
+  // `[true, true]` became a noul instead of the duplicate-label SchemaError both SDKs promise.
+  if (values.length === 2 && values.every((v) => typeof v === "boolean") && values[0] !== values[1]) {
+    return noulField(name, description);
+  }
   const options: [string, unknown][] = values.map((v) => [v == null ? "null" : String(v), v]);
   if (new Set(options.map(([label]) => label)).size !== options.length) {
     throw new SchemaError(`${path}: enum values produce duplicate choice labels`);
@@ -163,13 +199,60 @@ function scoreField(path: string, name: string, prop: Record<string, unknown>, d
 }
 
 
-function fieldFor(path: string, name: string, prop: unknown): PlannedField {
+const LOCAL_REFS: ReadonlyArray<readonly [string, string]> = [["#/$defs/", "$defs"], ["#/definitions/", "definitions"]];
+
+const isDict = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+
+const pyRepr = (v: unknown): string => (typeof v === "string" ? `'${v}'` : JSON.stringify(v));
+
+/** Replace a local `$ref` with the definition it names, the property's own keys on top.
+ *
+ * Pydantic renders every `Enum` field as `{"$ref": "#/$defs/<Name>"}` (draft-07 and pydantic v1
+ * spell it `#/definitions/`). The definition's own `description` is dropped: it describes the
+ * type, not this field. Only this schema's own definitions are looked up, and a ref met twice on
+ * one path is a cycle -- `_inline_ref` in laya/structured.py.
+ */
+function inlineRef(
+  path: string, p: Record<string, unknown>, root: Record<string, unknown>, seen: unknown[],
+): [Record<string, unknown>, unknown[]] {
+  const ref = p.$ref;
+  if (seen.includes(ref)) throw new SchemaError(`${path}: $ref ${pyRepr(ref)} is recursive; flatten the schema`);
+  let target: unknown;
+  for (const [prefix, key] of LOCAL_REFS) {
+    const defs = root[key];
+    if (typeof ref === "string" && ref.startsWith(prefix) && isDict(defs)
+        && Object.prototype.hasOwnProperty.call(defs, ref.slice(prefix.length))) {
+      target = defs[ref.slice(prefix.length)];
+    }
+  }
+  if (!isDict(target)) {
+    throw new SchemaError(
+      `${path}: $ref ${pyRepr(ref)} does not resolve to an entry of this schema's '$defs' or 'definitions'`,
+    );
+  }
+  // a `$ref` the definition carries is an alias, followed by the caller's loop
+  const { description: _ignored, ...merged } = target;
+  const { $ref: _ref, ...own } = p;
+  return [{ ...merged, ...own }, [...seen, ref]];
+}
+
+function fieldFor(
+  path: string, name: string, prop: unknown, root: Record<string, unknown> = {}, seen: unknown[] = [],
+): PlannedField {
   if (prop === null || typeof prop !== "object" || Array.isArray(prop)) {
     throw new SchemaError(`${path}: property must be an object, got ${pyType(prop)}`);
   }
-  const p = prop as Record<string, unknown>;
+  let p = prop as Record<string, unknown>;
+  while ("$ref" in p) [p, seen] = inlineRef(path, p, root, seen);
   const description = p.description;
   if (!("const" in p || "enum" in p || "type" in p)) {
+    // pydantic v1 wraps a described `$ref` as `{"allOf": [{"$ref": ...}], "description": ...}`;
+    // a one-item `allOf` is that schema, so it is unwrapped too, the outer keys on top.
+    const wrapped = p.allOf;
+    if (Array.isArray(wrapped) && wrapped.length === 1 && isDict(wrapped[0])) {
+      const { allOf: _allOf, ...outer } = p;
+      return fieldFor(path, name, { ...wrapped[0], ...outer }, root, seen);
+    }
     const union = (p.anyOf ?? p.oneOf) as unknown[] | undefined;
     if (union !== undefined && Array.isArray(union)) {
       const branches = union.filter(
@@ -184,7 +267,7 @@ function fieldFor(path: string, name: string, prop: unknown): PlannedField {
       if (branch.description === undefined && description !== undefined) {
         branch.description = description;
       }
-      return fieldFor(path, name, branch);
+      return fieldFor(path, name, branch, root, seen);
     }
   }
   if ("const" in p) return enumField(path, name, [p.const], description);
@@ -207,8 +290,7 @@ function fieldFor(path: string, name: string, prop: unknown): PlannedField {
   if (jtype === "integer" || jtype === "number") return scoreField(path, name, p, description);
   if (jtype === "array") throw new SchemaError(`${path}: arrays are not supported; ask one field per element`);
   if (jtype === "object") throw new SchemaError(`${path}: nested objects are not supported; flatten the schema`);
-  if ("$ref" in p) throw new SchemaError(`${path}: $ref/recursion is not supported; flatten the schema`);
-  throw new SchemaError(`${path}: unsupported schema ${JSON.stringify(prop)}`);
+  throw new SchemaError(`${path}: unsupported schema ${JSON.stringify(p)}`);
 }
 
 /** Validate a JSON schema and return one planned field per property. */
@@ -229,7 +311,7 @@ export function planFromJsonSchema(schema: unknown): PlannedField[] {
   if (entries.length > MAX_PROPERTIES) {
     throw new SchemaError(`${entries.length} properties exceeds MAX_PROPERTIES=${MAX_PROPERTIES}`);
   }
-  return entries.map(([name, prop]) => fieldFor(`properties.${name}`, name, prop));
+  return entries.map(([name, prop]) => fieldFor(`properties.${name}`, name, prop, s));
 }
 
 /** Turn a JSON schema into Laya questions (a documented subset; see the module docstring). */
@@ -237,11 +319,33 @@ export function questionsFromJsonSchema(schema: unknown): Record<string, Questio
   return Object.fromEntries(planFromJsonSchema(schema).map((f) => [f.name, f.question]));
 }
 
-function project(answers: Record<string, Record<string, any> | undefined>, fields: PlannedField[]): Record<string, unknown> {
+/**
+ * Is this entry an answer object? Python's `_project` and `_details` ask the same question with
+ * `isinstance(answer, dict)` and skip the field when it is not true (structured.py:281, :323).
+ * Answers reach this port as parsed remote JSON, so the value under a field name can be a string,
+ * a number, a boolean or an array -- and `answer.low_confidence` on any of those is `undefined`
+ * rather than an error, so the unguarded read below did not crash: it invented a value. Measured
+ * with the other three answers well-formed and one replaced, against `laya/structured.py`:
+ *
+ *     answer      py (all fields)   ts (before)
+ *     "oops"      omitted           "undefined" (choice) / 0 (score) / false (noul)
+ *     ["x"]       omitted           same
+ *     7           omitted           same
+ *     true        omitted           same
+ *     null        omitted           omitted
+ *
+ * `Array.isArray` is load-bearing: `typeof` reports an array as "object", and `common.ts:408` --
+ * the port of the same skip -- has the primitive half of the check but not that one.
+ */
+function isAnswerObject(answer: unknown): answer is Record<string, any> {
+  return answer !== null && typeof answer === "object" && !Array.isArray(answer);
+}
+
+function project(answers: Record<string, unknown>, fields: PlannedField[]): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const f of fields) {
     const answer = answers[f.name];
-    if (answer == null) continue;
+    if (!isAnswerObject(answer)) continue;
     if (answer.low_confidence) {
       values[f.name] = null;
       continue;
@@ -267,9 +371,16 @@ function project(answers: Record<string, Record<string, any> | undefined>, field
       }
       values[f.name] = (f.minimum ?? 0) + idx;
     } else {
-      const label = String(answer.choice);
-      const hit = (f.options ?? []).find(([l]) => l === label);
-      values[f.name] = hit ? hit[1] : label;
+      // A choice naming none of the field's options is no usable answer: omit the field, as a
+      // non-object answer is omitted (Python parity, laya/structured.py::_project), instead of
+      // passing the raw label through as the value. The passthrough let a `{ const: false }`
+      // field come back as the string "true" -- a value its schema forbids. `answersToJson` is
+      // public, so the answers reaching this map need not have come from a constrained decode.
+      if ("choice" in answer && answer.choice !== undefined) {
+        const label = String(answer.choice);
+        const hit = (f.options ?? []).find(([l]) => l === label);
+        if (hit) values[f.name] = hit[1];
+      }
     }
   }
   return values;
@@ -277,23 +388,35 @@ function project(answers: Record<string, Record<string, any> | undefined>, field
 
 /** Project Laya answers onto the schema values (choice value, integer level, boolean). */
 export function answersToJson(
-  answers: Record<string, Record<string, any> | undefined>,
+  answers: Record<string, unknown>,
   schema: unknown,
 ): Record<string, unknown> {
   return project(answers, planFromJsonSchema(schema));
 }
 
 
+function answerConfidenceValue(answer: Record<string, any>): number | null {
+  const conf = answer.answer_confidence;
+  if (typeof conf === "number" && typeof conf !== "boolean" && Number.isFinite(conf)) {
+    return conf;
+  }
+  return null;
+}
+
 function detailsOf(
   values: Record<string, unknown>,
-  answers: Record<string, Record<string, any> | undefined>,
+  answers: Record<string, unknown>,
   result: { usage?: unknown; routing?: unknown },
 ): DecisionResult {
   const confidence: Record<string, number> = {};
+  const answerConfidence: Record<string, number | null> = {};
   const probabilities: Record<string, Record<string, unknown>> = {};
   for (const [name, answer] of Object.entries(answers)) {
-    if (answer == null) continue;
+    // Same rule as `project`: a non-object answer reports no confidence, no max(p) and no
+    // probability map, rather than a 0.0/null/{} entry for a question that was never answered.
+    if (!isAnswerObject(answer)) continue;
     confidence[name] = Number(answer.confidence ?? 0.0);
+    answerConfidence[name] = answerConfidenceValue(answer);
     if (answer.type === "noul") {
       const p = Number(answer.noul ?? 0.0);
       probabilities[name] = { false: r4(1.0 - p), true: r4(p) };
@@ -301,7 +424,15 @@ function detailsOf(
       probabilities[name] = { ...(answer.probabilities ?? {}) };
     }
   }
-  return { values, confidence, probabilities, answers: { ...answers }, usage: result.usage, routing: result.routing };
+  return {
+    values,
+    confidence,
+    answerConfidence,
+    probabilities,
+    answers: { ...answers },
+    usage: result.usage,
+    routing: result.routing,
+  };
 }
 
 /**
@@ -352,5 +483,105 @@ export async function decide(
   const values = fields ? project(answers, fields) : { ...answers };
   if (returnDetails) return detailsOf(values, answers, result);
   return values;
+}
+
+/**
+ * Answer many states against one schema in one batched call, in input order.
+ *
+ * The throughput form of `decide`: the schema is planned once and its questions
+ * are evaluated over every state through `runner.predictBatch` (shared forward
+ * passes, results in input order), then each state's answers are projected exactly
+ * as `decide` does. Pass exactly one of `schema` or `opts.questions`.
+ */
+export async function decideBatch(
+  runner: DecideRunner,
+  states: unknown[],
+  schema: unknown,
+  opts: DecideBatchOptions & { returnDetails: true },
+): Promise<DecisionResult[]>;
+export async function decideBatch(
+  runner: DecideRunner,
+  states: unknown[],
+  schema?: unknown,
+  opts?: DecideBatchOptions,
+): Promise<Record<string, unknown>[]>;
+export async function decideBatch(
+  runner: DecideRunner,
+  states: unknown[],
+  schema?: unknown,
+  opts: DecideBatchOptions = {},
+): Promise<Record<string, unknown>[] | DecisionResult[]> {
+  const {
+    questions,
+    returnDetails = false,
+    minConfidence,
+    min_confidence,
+    ...predictOpts
+  } = opts;
+  if ((schema == null) === (questions == null)) {
+    throw new Error("pass exactly one of schema= or questions=");
+  }
+  if (typeof states === "string" || !Array.isArray(states)) {
+    throw new TypeError(`states must be an array of states, not ${pyType(states)}`);
+  }
+
+  const mcOpt = minConfidence ?? min_confidence;
+  const mc = mcOpt !== undefined && mcOpt !== null ? checkMinConfidence(mcOpt) : null;
+
+  let fields: PlannedField[] | null = null;
+  let qs = questions;
+  if (schema != null) {
+    fields = planFromJsonSchema(schemaOf(schema));
+    qs = Object.fromEntries(fields.map((f) => [f.name, f.question]));
+  }
+
+  const r = runner as any;
+  const predictBatchFn = typeof r.predictBatch === "function" ? r.predictBatch : null;
+  if (!predictBatchFn) {
+    const runnerName = r?.constructor?.name ?? typeof runner;
+    throw new TypeError(`${runnerName} has no predictBatch; loop decide() over the states instead`);
+  }
+
+  const isRouter = typeof r.routeBatch === "function";
+  let results: any[];
+  if (isRouter) {
+    // `Router.predictBatch` reads the routing overrides off each REQUEST and takes the hook
+    // controls as its third argument. Spreading everything into the request objects (what this
+    // path used to do) put `hooks`/`onPredictStart`/`onPredictEnd`/`hooksRaise` where
+    // `predictBatch` never looks, so every per-call hook -- the tracing/metrics/audit hooks this
+    // option exists for -- silently observed nothing on the Router path while the Agent path
+    // fired them. Python's `decide_batch` makes the same split: `_ROUTER_REQUEST_KEYS` onto each
+    // request, everything else as call keywords.
+    const requestKeys = ["model", "task", "lang", "langGuess", "lang_guess", "maxLen", "headMaxLen"];
+    const perRequest: Record<string, unknown> = {};
+    const callOpts: PredictBatchOptions = {};
+    for (const [key, value] of Object.entries(predictOpts)) {
+      if (requestKeys.includes(key)) {
+        perRequest[key] = value;
+      } else if (key === "hooks" || key === "onPredictStart" || key === "onPredictEnd" || key === "hooksRaise") {
+        (callOpts as Record<string, unknown>)[key] = value;
+      }
+    }
+    const requests = states.map((s) => ({ state: s, questions: qs, ...perRequest }));
+    const batchSize = (predictOpts.batchSize ?? null) as number | null;
+    results = await predictBatchFn.call(runner, requests, batchSize, callOpts);
+  } else {
+    results = await predictBatchFn.call(runner, states, qs as Record<string, QuestionDef>, predictOpts);
+  }
+
+  if (mc !== null && Array.isArray(results)) {
+    flagLowConfidence(results as Record<string, unknown>[], mc);
+  }
+
+  const one = (res: any) => {
+    const answers = (res && typeof res === "object" ? res.answers : null) || {};
+    const values = fields !== null ? project(answers, fields) : { ...answers };
+    if (returnDetails) {
+      return detailsOf(values, answers, res || {});
+    }
+    return values;
+  };
+
+  return (results || []).map(one);
 }
 

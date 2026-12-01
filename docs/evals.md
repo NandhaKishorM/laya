@@ -154,7 +154,7 @@ from laya.evals import Dataset
 from laya.evals_shortlist import evaluate_shortlist
 from laya.shortlist import embed_fn_from_agent
 
-agent = laya.load()
+agent = laya.load("laya")   # the classic encoder: the shortlist reads its embeddings
 dataset_path = "intents.jsonl"
 dataset = Dataset.from_jsonl(dataset_path)
 report = evaluate_shortlist(
@@ -195,7 +195,7 @@ import laya
 from laya.evals import Dataset
 from laya.evals_tournament import evaluate_tournament
 
-agent = laya.load()
+agent = laya.load("laya")   # the classic encoder
 dataset_path = "intents.jsonl"
 report = evaluate_tournament(
     agent, Dataset.from_jsonl(dataset_path), group_size=16,
@@ -235,6 +235,17 @@ gets gated by the same thresholds and baselines as the torch path:
 python scripts/export_onnx.py --model convaiinnovations/laya --output laya.onnx --quantize
 laya-evals run data.jsonl --onnx laya.int8.onnx --max-ece 0.05
 ```
+
+The export **verifies itself before it exits**: it runs the graph it just wrote in ONNX Runtime at
+batch 1, 2 and 3 and compares against PyTorch, and `scripts/export_onnx.py --quantize` does the same
+for the INT8 copy at a looser tolerance. A graph that cannot serve more than one question fails the
+export instead of being written and deployed. That needs `onnxruntime` (`pip install laya[onnx]`);
+`scripts/export_onnx.py --no-verify` skips it if you only have the exporter installed.
+
+Marker width is dynamic in the exported graph for two or more markers (a graph traced at 2 runs at
+3, 4, 5 and 8), but exactly one marker is baked out by a Python branch in the model, so a
+one-criterion `score` question is not servable from ONNX when every question in the batch has one
+criterion; use the torch path for those. There is no need to re-export per criteria count.
 
 `--model` names the checkpoint the export came from — a Hub id or local path, not a Router
 short name like `english`, since there is no Router on this path (default

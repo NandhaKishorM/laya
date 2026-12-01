@@ -98,6 +98,19 @@ def _schema_of(model: Any) -> Dict[str, Any]:
     raise SchemaError("expected a JSON schema dict or a pydantic model, got %s" % type(model).__name__)
 
 
+def _choice_label(value: Any) -> str:
+    # The option label is the value's JSON spelling, not Python's: a bool is "true"/"false" and
+    # None is "null", exactly as the schema itself writes them and as the TypeScript port
+    # (laya-ts/src/structured.ts) labels the same options. str(True) = "True" asked a different
+    # question here than the port asks there, and an answer written by one side missed the other
+    # side's options on the way back through _project.
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def _enum_field(path: str, name: str, values: Sequence[Any], description: Optional[str]) -> _Field:
     # A JSON 'enum' is an array. Reject a bare scalar before len(): a str is iterable, so without
     # this check it silently splits into per-character options instead of erroring (the module
@@ -110,7 +123,7 @@ def _enum_field(path: str, name: str, values: Sequence[Any], description: Option
         raise SchemaError("%s: 'enum' must not be empty" % path)
     if all(isinstance(v, bool) for v in values) and len(set(values)) == 2:
         return _noul_field(path, name, description)
-    options = [(("null" if v is None else str(v)), v) for v in values]
+    options = [(_choice_label(v), v) for v in values]
     if len({label for label, _ in options}) != len(options):
         raise SchemaError("%s: enum values produce duplicate choice labels" % path)
     criteria = {label: None for label, _ in options}
@@ -133,7 +146,14 @@ def _noul_field(path: str, name: str, description: Optional[str]) -> _Field:
 def _score_field(path: str, name: str, prop: Dict[str, Any],
                  description: Optional[str]) -> _Field:
     lo, hi = prop.get("minimum"), prop.get("maximum")
-    if not isinstance(lo, int) or not isinstance(hi, int):
+    # `bool` is a subclass of `int`, so `isinstance(True, int)` is true: a JSON `"minimum": true`
+    # would otherwise slip through and silently become a bound of 1 (`"maximum": false` a bound of
+    # 0), even though the same message rejects `"0"` and `1.5`. `_enum_field` below refuses a
+    # `[true, false]` enum on the same principle -- a boolean is a yes/no, not a number -- so the
+    # exclusion belongs here too, routed into the existing "needs integer" error the string and
+    # float bounds already raise.
+    if (isinstance(lo, bool) or isinstance(hi, bool)
+            or not isinstance(lo, int) or not isinstance(hi, int)):
         raise SchemaError(
             "%s: a numeric field needs integer 'minimum' and 'maximum' to become a score" % path)
     if hi < lo:
@@ -204,7 +224,13 @@ def _field(path: str, name: str, prop: Dict[str, Any], root: Optional[Dict[str, 
             branch.update((k, v) for k, v in prop.items() if k != "allOf")
             return _field(path, name, branch, root, seen)
         union = prop.get("anyOf") or prop.get("oneOf")
-        if union is not None:
+        # The `allOf` branch above guards its wrapper's shape before iterating it; an `anyOf`/`oneOf`
+        # that is not an array (a JSON number, a boolean -- `bool` subclasses `int` and so is neither
+        # `None` nor iterable the way a list is) used to fall straight into the comprehension below
+        # and leak `TypeError: 'int' object is not iterable`. A non-array union is not a recognised
+        # optional wrapper, so it is left to the terminal "unsupported schema" rejection, which names
+        # the path exactly like the non-array `enum` case does.
+        if isinstance(union, list):
             branches = [b for b in union if isinstance(b, dict) and b.get("type") != "null"]
             if len(branches) != 1:
                 raise SchemaError(
@@ -267,7 +293,11 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
     values: Dict[str, Any] = {}
     for f in fields:
         answer = answers.get(f.name)
-        if answer is None:
+        # A field whose answer is not an answer object carries nothing to project -- exactly the
+        # absent field the `None` branch already omits. `apply_confidence_gate` makes the same call
+        # and skips a non-dict answer (confidence.py:298); reading `.get` off one instead raised a
+        # raw AttributeError here and crashed the whole projection.
+        if not isinstance(answer, dict):
             continue
         if answer.get("low_confidence"):
             values[f.name] = None
@@ -288,8 +318,18 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
                 idx = int(round(float(answer.get("score", 0.0))))
             values[f.name] = int(f.minimum or 0) + idx
         else:  # choice
-            label = str(answer.get("choice"))
-            values[f.name] = next((value for lbl, value in f.options if lbl == label), label)
+            # An answer naming none of the field's options is no usable answer: the field is
+            # omitted, exactly as a non-dict answer is, rather than the raw label passing
+            # through as the value. That fallback let a {"const": false} field come back as the
+            # string "true" -- a value its schema forbids. `answers_to_json` is public and the
+            # server validates the request, not the answer, so the answers reaching this map
+            # are not guaranteed to have come from a constrained decode.
+            if "choice" in answer:
+                label = _choice_label(answer["choice"])
+                for option_label, option_value in f.options:
+                    if option_label == label:
+                        values[f.name] = option_value
+                        break
     return values
 
 
@@ -309,6 +349,10 @@ def _details(values: Dict[str, Any], answers: Dict[str, Any], result: Dict[str, 
     answer_confidence: Dict[str, Optional[float]] = {}
     probabilities: Dict[str, Dict[str, Any]] = {}
     for name, answer in answers.items():
+        if not isinstance(answer, dict):
+            # Same rule as `_project` and `apply_confidence_gate`: a non-dict answer is no answer,
+            # so it reports no confidence rather than raising AttributeError on `.get`.
+            continue
         confidence[name] = float(answer.get("confidence", 0.0))
         # Read through the module that owns the definition, so this and the `min_confidence` gate
         # cannot disagree about which quantity is being reported.

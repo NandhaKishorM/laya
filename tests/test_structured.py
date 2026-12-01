@@ -81,10 +81,11 @@ for value in (True, False):
         schema = {"type": "object", "properties": {"flag": {"type": "boolean", **constraint}}}
         question = questions_from_json_schema(schema)["flag"]
         case = "boolean singleton %r" % constraint
+        label = "true" if value else "false"   # the JSON spelling, not str(value)
         check("map/%s is a choice" % case, question["type"], "choice")
         check("map/%s has only the allowed option" % case,
-              question.get("criteria"), {str(value): None})
-        projected = answers_to_json({"flag": {"type": "choice", "choice": str(value)}}, schema)
+              question.get("criteria"), {label: None})
+        projected = answers_to_json({"flag": {"type": "choice", "choice": label}}, schema)
         check_true("project/%s preserves its boolean value" % case, projected["flag"] is value)
 
 for options in ([True, False], [False, True]):
@@ -127,6 +128,51 @@ for score, want in ((0, 3), (2.4, 5), (4, 7)):
     got = answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA)["x"]
     check("project/score with no probabilities honours minimum (score=%r)" % score, got, want)
 
+# A runner that reports a field as something other than an answer object -- a bare string, number
+# or list -- gives nothing to project. `apply_confidence_gate` already skips a non-dict answer
+# (confidence.py:298); the projection read `.get` off one and raised AttributeError, crashing the
+# whole result. It now omits the field, exactly as an absent answer does.
+malformed = dict(ANSWERS, department="oops", urgency=None, needs_human=["not", "an", "answer"])
+partial = answers_to_json(malformed, SCHEMA)
+check_true("project/non-dict answers are omitted, not fatal",
+           "department" not in partial and "urgency" not in partial
+           and "needs_human" not in partial)
+check("project/valid fields still project beside a non-dict one", partial["priority"], 2)
+check("project/all answers non-dict yields no values",
+      answers_to_json({"department": 5, "urgency": "x"}, SCHEMA), {})
+
+# A choice naming none of the field's options is no usable answer either: the field is omitted,
+# like a non-dict answer, instead of the raw label passing through as the value. The passthrough
+# let a {"const": false} schema return the string "true" -- a value the schema forbids.
+CONST_SCHEMA = {"type": "object", "properties": {"flag": {"const": False}}}
+check("project/off-option choice is omitted, not passed through",
+      answers_to_json({"flag": {"type": "choice", "choice": "true"}}, CONST_SCHEMA), {})
+check("project/off-option choice beside a valid one",
+      answers_to_json({"flag": {"type": "choice", "choice": "true"}, **ANSWERS},
+                      {"type": "object", "properties": {**SCHEMA["properties"], "flag": {"const": False}}}),
+      values)
+check("project/choice answer without a choice key is omitted",
+      answers_to_json({"flag": {"type": "choice"}}, CONST_SCHEMA), {})
+check_true("project/on-option const choice still projects its value",
+           answers_to_json({"flag": {"type": "choice", "choice": "false"}}, CONST_SCHEMA)["flag"] is False)
+check_true("project/boolean choice value matches the JSON-spelled label",
+           answers_to_json({"flag": {"type": "choice", "choice": True}},
+                           {"type": "object", "properties": {"flag": {"const": True}}})["flag"] is True)
+
+# The missing-key guard must discriminate: without it, _choice_label(answer.get("choice")) reads a
+# missing key as None and produces "null", so a malformed answer would select the null option of a
+# nullable enum. A missing key must stay omitted while an explicit "null" -- the wire spelling of a
+# selected null option, since the engine only ever emits a criteria key as a string -- still
+# matches, and a JSON null choice (hand-written answers only; the server never emits one) matches
+# the same option, exactly as the TS port's String(null) has always done.
+NULLABLE_SCHEMA = {"type": "object", "properties": {"x": {"enum": ["a", None]}}}
+check("project/choice answer without a choice key does not match the null option",
+      answers_to_json({"x": {"type": "choice"}}, NULLABLE_SCHEMA), {})
+check_true("project/explicit 'null' choice still matches the null option",
+           answers_to_json({"x": {"type": "choice", "choice": "null"}}, NULLABLE_SCHEMA)["x"] is None)
+check_true("project/JSON null choice matches the null option",
+           answers_to_json({"x": {"type": "choice", "choice": None}}, NULLABLE_SCHEMA)["x"] is None)
+
 
 # --------------------------------------------------------------- rejections
 def _bad(schema):
@@ -151,11 +197,27 @@ check_raises("reject/unbounded number", SchemaError,
              _bad({"type": "object", "properties": {"a": {"type": "integer", "minimum": 0}}}))
 check_raises("reject/score too wide", SchemaError,
              _bad({"type": "object", "properties": {"a": {"type": "integer", "minimum": 0, "maximum": 100}}}))
+# A JSON boolean is not an integer scale bound. `bool` subclasses `int`, so `isinstance(True, int)` is
+# true and a `minimum`/`maximum` of `true`/`false` used to slip through and silently become 1/0 -- even
+# though the same guard rejects `"0"` (str) and `1.5` (float). Refuse them on the same message.
+for bool_bound in ({"minimum": True, "maximum": 3}, {"minimum": 1, "maximum": False},
+                   {"minimum": False, "maximum": True}, {"minimum": True, "maximum": True}):
+    check_raises("reject/boolean score bound %r" % bool_bound, SchemaError,
+                 _bad({"type": "object", "properties": {"a": {"type": "integer", **bool_bound}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"type": "integer", "minimum": True, "maximum": 3}}})
+except SchemaError as exc:
+    check("reject/boolean bound names the field and the integer rule", str(exc),
+          "properties.x: a numeric field needs integer 'minimum' and 'maximum' to become a score")
+# Positive control: a real integer bound still maps to a score scale (the guard is not over-strict).
+check("accept/integer score bounds unchanged",
+      questions_from_json_schema({"type": "object", "properties": {"x": {"type": "integer", "minimum": 1, "maximum": 3}}})
+      ["x"]["criteria"], ["1", "2", "3"])
 check_raises("reject/too many properties", SchemaError,
              _bad({"type": "object", "properties": {("p%d" % i): {"type": "boolean"} for i in range(33)}}))
 check_raises("reject/too many options", SchemaError,
              _bad({"type": "object", "properties": {"a": {"type": "string", "enum": ["v%d" % i for i in range(33)]}}}))
-for colliding in ([1, "1"], [None, "null"], [True, "True"]):
+for colliding in ([1, "1"], [None, "null"], [True, "true"]):
     check_raises("reject/colliding enum %r" % colliding, SchemaError,
                  _bad({"type": "object", "properties": {"x": {"enum": colliding}}}))
 try:
@@ -173,6 +235,25 @@ try:
 except SchemaError as exc:
     check("reject/non-array enum names the field and type", str(exc),
           "properties.x: 'enum' must be an array of values, got str")
+# The same guard the `allOf` branch already applies to its wrapper, `anyOf`/`oneOf` did not: a
+# non-array union leaked `TypeError: 'int' object is not iterable` (and a `bool`, which subclasses
+# `int`, leaked `TypeError: 'bool' object is not iterable`) instead of the path-naming SchemaError
+# the module raises for every other malformed property. Both must now reject as an unsupported schema.
+for nonarray in (3, 1.5, True, False):
+    check_raises("reject/non-array union %s %r" % ("anyOf", nonarray), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"anyOf": nonarray}}}))
+    check_raises("reject/non-array union %s %r" % ("oneOf", nonarray), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"oneOf": nonarray}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"anyOf": 3}}})
+except SchemaError as exc:
+    check("reject/non-array union names the field and shows the schema", str(exc),
+          "properties.x: unsupported schema {'anyOf': 3}")
+# Positive control: a real one-non-null-branch union still unwraps (the guard is not over-strict).
+check("accept/optional anyOf still maps",
+      questions_from_json_schema(
+          {"type": "object", "properties": {"x": {"anyOf": [{"type": "boolean"}, {"type": "null"}]}}}
+      )["x"]["type"], "noul")
 check_raises("reject/non-object root", SchemaError, _bad({"type": "array"}))
 check_raises("reject/empty properties", SchemaError, _bad({"type": "object", "properties": {}}))
 
@@ -200,6 +281,39 @@ check("decide/details confidence", details.confidence["department"], 0.9)
 check("decide/details noul probabilities", details.probabilities["needs_human"], {"false": 0.2, "true": 0.8})
 check("decide/details usage", details.usage, {"input_tokens": 1, "output_tokens": 0})
 check("decide/details routing", details.routing, {"model": "english"})
+
+# The same non-dict answer reaches decide through a runner, not only through answers_to_json:
+# `decide` projects onto the schema and builds the DecisionResult from the very same answer objects
+# the confidence gate walks. Before the fix both `decide` and `return_details` raised AttributeError
+# on a field whose answer was not a dict.
+mixed_answers = dict(ANSWERS, department="oops")
+runner = FakeRunner(mixed_answers)
+out = decide(runner, "some state", schema=SCHEMA)
+check_true("decide/non-dict answer omits the field, rest intact",
+           "department" not in out and out["urgency"] == 2 and out["needs_human"] is True)
+details = decide(FakeRunner(mixed_answers), "some state", schema=SCHEMA, return_details=True)
+check_true("decide/details a non-dict answer reports no confidence",
+           "department" not in details.confidence and "department" not in details.probabilities)
+check("decide/details valid answers still report confidence beside it",
+       details.confidence["needs_human"], 0.8)
+
+# An off-option choice is omitted from the projected VALUES but kept in the detail maps: unlike a
+# non-dict entry (omitted from all four), it is a real answer the model gave, and its confidence
+# and probabilities are what diagnose the mismatch. The TS port's detailsOf does the same.
+OFF_OPTION = {
+    "flag": {"type": "choice", "choice": "true", "confidence": 0.9, "answer_confidence": 0.9,
+             "probabilities": {"false": 0.1, "true": 0.9}},
+    "dept": {"type": "choice", "choice": "billing", "confidence": 0.8, "answer_confidence": 0.8,
+             "probabilities": {"billing": 0.8, "sales": 0.2}},
+}
+OFF_OPTION_SCHEMA = {"type": "object", "properties": {
+    "flag": {"const": False}, "dept": {"enum": ["billing", "sales"]}}}
+off_det = decide(FakeRunner(OFF_OPTION), "s", schema=OFF_OPTION_SCHEMA, return_details=True)
+check("decide/off-option choice omitted from values", off_det.values, {"dept": "billing"})
+check("decide/off-option choice keeps confidence", off_det.confidence["flag"], 0.9)
+check("decide/off-option choice keeps answer_confidence", off_det.answer_confidence["flag"], 0.9)
+check("decide/off-option choice keeps probabilities",
+      off_det.probabilities["flag"], {"false": 0.1, "true": 0.9})
 
 runner = FakeRunner({"a": {"type": "noul", "noul": 0.9, "confidence": 0.9}})
 out = decide(runner, "s", questions={"a": {"type": "noul", "instructions": "?"}})
@@ -579,12 +693,12 @@ try:
 
     literal_questions = questions_from_pydantic(BooleanLiterals)
     check("pydantic/true literal has one option", literal_questions["enabled"].get("criteria"),
-          {"True": None})
+          {"true": None})
     check("pydantic/false literal has one option", literal_questions["disabled"].get("criteria"),
-          {"False": None})
+          {"false": None})
     literals = answer_to_pydantic(BooleanLiterals, {
-        "enabled": {"type": "choice", "choice": "True"},
-        "disabled": {"type": "choice", "choice": "False"},
+        "enabled": {"type": "choice", "choice": "true"},
+        "disabled": {"type": "choice", "choice": "false"},
     })
     check_true("pydantic/boolean literals preserve their values",
                literals.enabled is True and literals.disabled is False)

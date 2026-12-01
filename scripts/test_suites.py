@@ -41,6 +41,7 @@ SCRIPT_SUITES = [
     "tests/test_state_budget.py",
     "tests/test_hooks.py",
     "tests/test_hooks_api.py",
+    "tests/test_option_stability.py",
     "tests/test_structured.py",
     "tests/test_structured_api.py",
     "tests/test_structured_docs.py",
@@ -53,6 +54,8 @@ SCRIPT_SUITES = [
     "tests/test_verify_checkpoints.py",
     "tests/test_shortlist.py",
     "tests/test_decision_model.py",
+    "tests/test_cpu_selective_head.py",
+    "tests/test_cpu_window_attention.py",
     "tests/test_head_checkpointing.py",
     "tests/test_truncation.py",
     "tests/test_packaging.py",
@@ -92,6 +95,8 @@ SCRIPT_SUITES = [
     "tests/test_mcp.py",
     "tests/test_mcp_device.py",
     "tests/test_langchain.py",
+    "tests/test_langchain_native_policy.py",
+    "tests/test_agno.py",
     "tests/test_portability.py",
     "tests/test_guard_document_781.py",
     "tests/test_training.py",
@@ -108,13 +113,16 @@ SCRIPT_SUITES = [
     "tests/test_llamaindex.py",
     "tests/test_langchain_real_mode.py",
     "tests/test_email.py",
+    "tests/test_tools.py",
 ]
 
 PYTEST_SUITES = [
+    "tests/test_lang_diagnostics.py",
     "tests/test_evals_agreement.py",
     "tests/test_evals_tournament.py",
     "tests/test_serve.py",
     "tests/test_mcp_remote.py",
+    "tests/test_mcp_diagnostics.py",
     "tests/test_router_batch.py",
     "tests/test_predict_batch.py",
     "tests/test_system_one_lang.py",
@@ -122,6 +130,9 @@ PYTEST_SUITES = [
     "tests/test_truncation_direction.py",
     "tests/test_compile.py",
     "tests/test_finetune_entrypoints.py",
+    "tests/test_vega.py",
+    "tests/test_router_vega.py",
+    "tests/test_policy.py",
 ]
 
 

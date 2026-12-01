@@ -92,6 +92,21 @@ def test_calibration_uses_answer_confidence():
     assert report.overall["mean_confidence"] == pytest.approx(0.9)
 
 
+def test_a_boolean_confidence_is_not_a_probability():
+    # `bool` is a subclass of `int`, so a bare `isinstance(x, (int, float))` reads a JSON
+    # `"answer_confidence": true` as a confidence of 1.0 and hides the numeric `confidence`
+    # fallback below it. A yes/no flag is not a probability, so it is skipped exactly like an
+    # absent field -- the same exclusion the schema guards apply to every other probability.
+    assert evals._answer_confidence({"answer_confidence": True, "confidence": 0.3}) == pytest.approx(0.3)
+    assert evals._answer_confidence({"answer_confidence": False, "confidence": 0.3}) == pytest.approx(0.3)
+    assert evals._answer_confidence({"confidence": True}) is None
+    assert evals._answer_confidence({"confidence": False}) is None
+    # The numeric paths are unchanged: a real `answer_confidence` still wins, and a bound of 0.0
+    # is a genuine confidence, not a missing one.
+    assert evals._answer_confidence({"answer_confidence": 0.9, "confidence": 0.2}) == pytest.approx(0.9)
+    assert evals._answer_confidence({"answer_confidence": 0, "confidence": 0.5}) == pytest.approx(0.0)
+
+
 # ---------------------------------------------------------------- which confidence a metric reads
 # `_answer_confidence` prefers `answer_confidence`, and an answer that carries none gets the entropy
 # `confidence` -- a different quantity on a different scale (#394), which the docstring used to call
@@ -750,6 +765,29 @@ def test_dataset_rejects_bad_rows(row, fragment):
     assert fragment in str(exc.value)
 
 
+def test_dataset_from_jsonl_reads_a_file_that_starts_with_a_bom(tmp_path):
+    """A dataset saved by Notepad or exported from Excel is the same file with three bytes in front.
+
+    A `utf-8` read leaves that BOM as U+FEFF on line 1, so `json.loads` refused the whole document
+    with `"...:1 is not valid JSON: Unexpected UTF-8 BOM (decode using utf-8-sig)"` -- a refusal
+    that names the fix this reader could have applied itself. `laya/cli.py` (--questions, --batch
+    and stdin), `laya/train.py` and `laya/evidence.py` open a caller's file with `utf-8-sig` for
+    exactly this reason, and the comment in `laya/cli.py` claims "the other file readers in this
+    repo" do too; this was the dataset door that did not.
+    """
+    rows = [
+        json.dumps({"state": "s1", "questions": Q, "expected": {"intent": "a"}, "language": "en"}),
+        "# a comment line",
+        json.dumps({"state": "s2", "questions": Q, "expected": {"intent": "b"}, "tags": ["t"]}),
+    ]
+    path = tmp_path / "bom.jsonl"
+    path.write_text("﻿" + "\n".join(rows), encoding="utf-8")
+    dataset = Dataset.from_jsonl(str(path))
+    assert len(dataset) == 2
+    assert dataset.examples[0].language == "en"
+    assert dataset.examples[1].tags == ("t",)
+
+
 def test_dataset_rejects_malformed_json_and_empty(tmp_path):
     bad = tmp_path / "bad.jsonl"
     bad.write_text("{not json\n", encoding="utf-8")
@@ -761,13 +799,77 @@ def test_dataset_rejects_malformed_json_and_empty(tmp_path):
         Dataset.from_jsonl(str(empty))
 
 
+def test_dataset_names_an_unreadable_file_as_an_evalerror(tmp_path, monkeypatch):
+    """Four ways a dataset cannot be handed over are `EvalError`, not a crash.
+
+    `from_jsonl` opened bare, so a path that is a directory, a read the volume refuses, bytes that
+    are not UTF-8 and a line nested deeper than `json` will walk each left the module as
+    `IsADirectoryError` / `PermissionError` / `UnicodeDecodeError` / `RecursionError` -- and the CLI
+    that calls it keeps exit 1 for "a threshold or a baseline tolerance failed", so all four were
+    reported as a quality failure. The row-level refusals below are unchanged: this is about the
+    file, not its contents, and the message has to name the path because three of the four errors
+    do not.
+    """
+    real_open = open                      # captured before any patch below delegates to it
+
+    def make_refuser(wanted, err):
+        """`open` for real, except that one path raises. A factory, so nothing binds late."""
+        def refuse(target, *a, **k):
+            if str(target) == wanted:
+                raise err
+            return real_open(target, *a, **k)
+        return refuse
+
+    a_directory = tmp_path / "a-directory"
+    a_directory.mkdir()
+    denied = tmp_path / "denied.jsonl"
+    denied.write_text(json.dumps({"state": "s", "questions": Q, "expected": {"intent": "a"}}),
+                      encoding="utf-8")
+    not_utf8 = tmp_path / "not-utf8.jsonl"
+    not_utf8.write_bytes(b'{"state": "s", "q": "\xff\xfe"}\n')
+    too_deep = tmp_path / "too-deep.jsonl"
+    too_deep.write_text("[" * 100000 + "]" * 100000 + "\n", encoding="utf-8")
+
+    shapes = [("a path that is a directory", str(a_directory), None),
+              ("a volume that refuses the read", str(denied), OSError(13, "Permission denied")),
+              ("bytes that are not UTF-8", str(not_utf8), None),
+              ("a line nested too deep to read", str(too_deep), None)]
+    for label, path, error in shapes:
+        monkeypatch.setattr("builtins.open", real_open)
+        if error is not None:
+            monkeypatch.setattr("builtins.open", make_refuser(path, error))
+        with pytest.raises(EvalError) as exc:
+            Dataset.from_jsonl(path)
+        assert "cannot be read" in str(exc.value), "%s: %s" % (label, exc.value)
+        assert path in str(exc.value), "%s did not name the path: %s" % (label, exc.value)
+        if error is not None:
+            assert "Permission denied" in str(exc.value), (
+                "%s lost the errno the caller needs: %s" % (label, exc.value))
+    monkeypatch.setattr("builtins.open", real_open)
+
+    # The refusals that were already correct are untouched: they name the line, not the file.
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("{not json\n", encoding="utf-8")
+    with pytest.raises(EvalError) as exc:
+        Dataset.from_jsonl(str(bad))
+    assert "is not valid JSON" in str(exc.value) and ":1" in str(exc.value), str(exc.value)
+    assert "cannot be read" not in str(exc.value), \
+        "a row refusal is not a file refusal: catching `ValueError` above would say so twice"
+    blank = tmp_path / "blank.jsonl"
+    blank.write_text("# only a comment\n", encoding="utf-8")
+    with pytest.raises(EvalError) as exc:
+        Dataset.from_jsonl(str(blank))
+    assert "contains no examples" in str(exc.value), str(exc.value)
+
+
 # A row built in Python never passes through `Example.from_dict`, which is the only place these three
 # checks were made: `questions` and `expected` must be objects, and every `expected` key must name a
 # question that is actually there. Every reader takes the two fields as mappings, so a row that
 # skipped the checks reached `evaluate`'s scoring loop (`laya/evals.py:1205`), `questions_fingerprint`
-# (`laya/evals.py:285`) or an opt-in door's `_validate_dataset` as an unhandled ``AttributeError`` --
-# or got as far as the runner and came back as a verdict *about the runner*. `Dataset` is the one door
-# all four readers share, so the refusal names the row and lands before a call is paid for.
+# (`laya/evals.py::questions_fingerprint`) or an opt-in door's `_validate_dataset` as an unhandled
+# ``AttributeError`` -- or got as far as the runner and came back as a verdict *about the runner*.
+# `Dataset` is the one door all four readers share, so the refusal names the row and lands before a
+# call is paid for.
 @pytest.mark.parametrize("field, value, fragment", [
     ("expected", True, "'expected' must be an object keyed by question id, got bool"),
     ("expected", "a", "'expected' must be an object keyed by question id, got str"),
@@ -788,6 +890,64 @@ def test_dataset_refuses_a_row_whose_maps_are_not_objects(field, value, fragment
     with pytest.raises(EvalError) as exc:
         Dataset([Example(**row)])
     assert str(exc.value) == "example 0 " + fragment
+
+
+# The three checks above read `example.questions` and `example.expected`, so a row that is not a row
+# at all never reached any of them: `Dataset(json.load(handle))` -- the natural mistake for a dataset
+# saved as a JSON *array* rather than as JSONL, which is the shape `Example.from_dict` exists to
+# convert -- died inside the door on `AttributeError: 'dict' object has no attribute 'questions'`. A
+# traceback names no row index, and `docs/evals.md` ("Dataset format") promises that a mistake in a
+# dataset fails as `EvalError` instead. The guard is on the two attributes this door reads, not on
+# `isinstance(example, Example)`, so no row a Python caller can pass today starts being refused.
+@pytest.mark.parametrize("row, name", [
+    ({"state": "s1", "questions": Q, "expected": {"intent": "a"}}, "dict"),
+    (None, "NoneType"),
+    ("s1", "str"),
+    (["s1", Q, {"intent": "a"}], "list"),
+    (7, "int"),
+])
+def test_dataset_refuses_a_row_that_is_not_a_row(row, name):
+    with pytest.raises(EvalError) as exc:
+        Dataset([row])
+    assert str(exc.value) == (
+        "example 0 must be an Example, got %s with no 'questions'; build each row with "
+        "laya.evals.Example(...) or Example.from_dict(...)" % name)
+
+
+def test_the_non_row_refusal_names_the_offender_and_the_missing_field():
+    class QuestionsOnly:
+        """Carries one of the two maps the door reads, so it is refused for the other."""
+
+        questions = Q
+
+    with pytest.raises(EvalError) as exc:
+        Dataset([Example("s1", Q, {"intent": "a"}), QuestionsOnly()])
+    assert str(exc.value) == (
+        "example 1 must be an Example, got QuestionsOnly with no 'expected'; build each row "
+        "with laya.evals.Example(...) or Example.from_dict(...)")
+
+
+def test_a_non_row_is_refused_on_what_the_door_reads_not_on_its_type():
+    class DuckRow:
+        """Not an ``Example``, but answers both attributes the door reads."""
+
+        def __init__(self):
+            self.state, self.tags, self.language, self.model = "s1", (), None, None
+            self.questions, self.expected = Q, {"intent": "a"}
+
+    class ExampleSubclass(Example):
+        pass
+
+    good = {"state": "s1", "questions": Q, "expected": {"intent": "a"}}
+    for row in (DuckRow(), Example(**good), ExampleSubclass(**good)):
+        assert len(Dataset([row])) == 1
+
+
+def test_the_refused_json_row_is_the_one_from_dict_converts():
+    row = {"state": "s1", "questions": Q, "expected": {"intent": "a"}}
+    with pytest.raises(EvalError):
+        Dataset([row])
+    assert len(Dataset([Example.from_dict(row)])) == 1
 
 
 @pytest.mark.parametrize("expected, names", [
@@ -2157,6 +2317,58 @@ def test_an_infinite_limit_would_have_decided_nothing():
     assert evals_cli._check_thresholds({"choice_accuracy": 0.10}, {"choice_accuracy": -inf}, {}) == []
 
 
+def test_a_choice_threshold_never_reads_the_noul_number():
+    """A threshold names its metric, and `noul_accuracy` is not a stand-in for `choice_accuracy`.
+
+    A noul-only report publishes no `choice_accuracy` at all, so both directions used to be decided
+    by the noul figure: `--min choice_accuracy=0.5` exited 0 on a run that never answered a choice
+    question, and `--min choice_accuracy=0.9` printed the noul value under the choice name. Either
+    way the reader could not tell which metric gated the run. `docs/evals.md` (score-only `ece`)
+    states the rule the same way: a threshold naming an absent metric reports it missing "rather than
+    passing on a number that was never computed".
+    """
+    from laya import evals_cli
+
+    noul_only = {"noul_accuracy": 0.6667, "ece": 0.1}
+    for mins, maxs in (({"choice_accuracy": 0.5}, {}), ({"choice_accuracy": 0.9}, {}),
+                       ({}, {"choice_accuracy": 0.9})):
+        assert evals_cli._check_thresholds(noul_only, mins, maxs) == \
+            ["metric 'choice_accuracy' is not in the report"], "%r %r" % (mins, maxs)
+
+    # The metric named correctly is still gated normally, in both directions.
+    assert evals_cli._check_thresholds(noul_only, {"noul_accuracy": 0.5}, {}) == []
+    assert evals_cli._check_thresholds(noul_only, {}, {"noul_accuracy": 0.5}) == \
+        ["noul_accuracy=0.6667 is above the maximum 0.5000"]
+
+    # A report that does carry the metric is unaffected: this is only about the absent key.
+    both = {"choice_accuracy": 0.4, "noul_accuracy": 0.6667}
+    assert evals_cli._check_thresholds(both, {"choice_accuracy": 0.5}, {}) == \
+        ["choice_accuracy=0.4000 is below the minimum 0.5000"]
+
+
+def test_cli_run_gates_a_noul_only_dataset_by_the_flag_that_means_it(monkeypatch, tmp_path, capsys):
+    """End to end: `--min-accuracy` follows the report, `--min choice_accuracy=` refuses it.
+
+    `_cmd_run` resolves `--min-accuracy` to `noul_accuracy` when the report has no `choice_accuracy`,
+    so the ergonomics the substitution was standing in for stay intact while a threshold that names a
+    metric explicitly is answered by that metric or by a missing-metric failure.
+    """
+    from laya import evals_cli
+
+    _patch_router(monkeypatch, {"flag": {"flag": noul_answer(0.9)}})
+    dataset = _write_dataset(tmp_path, [{"state": "flag", "questions": QNOUL,
+                                         "expected": {"flag": True}}])
+
+    assert evals_cli.main(["run", dataset, "--min-accuracy", "0.5"]) == 0
+    capsys.readouterr()
+    assert evals_cli.main(["run", dataset, "--min", "choice_accuracy=0.5"]) == 1
+    captured = capsys.readouterr()
+    assert "FAIL: metric 'choice_accuracy' is not in the report" in captured.err, \
+        "the gate says the metric is missing instead of passing on the noul number"
+    assert "choice_accuracy=" not in captured.err, \
+        "no failure may attribute the noul figure to it either"
+
+
 def test_default_evaluators_cover_the_three_types():
     names = {e.name for e in default_evaluators()}
     assert {"choice_accuracy", "noul_accuracy", "score_mae", "mean_confidence"} <= names
@@ -2764,6 +2976,90 @@ def test_cli_report_reads_refuse_an_unreadable_report_with_code_2(monkeypatch, t
         assert "Traceback" not in err, "%s under run leaked a traceback: %s" % (label, err)
         assert "cannot read report" in err and path in err, "%s under run: %s" % (label, err)
     monkeypatch.setattr("builtins.open", real_open)
+
+
+def test_load_report_reads_a_file_that_starts_with_a_bom(tmp_path):
+    """The report door is the same door as the dataset one, and had the same three-byte problem.
+
+    `_load_report` opened `utf-8`, so a report re-saved through a Windows editor arrived with a BOM,
+    `json.load` refused it, and the tool answered `cannot read report ... Unexpected UTF-8 BOM
+    (decode using utf-8-sig)` with exit 2 -- a usage error whose own text names the decoding this
+    reader could have asked for. `laya/cli.py` and `laya/evidence.py` open a caller's file with
+    `utf-8-sig` for exactly this reason; the refusal paths above are unchanged, since a BOM is not a
+    file that cannot be read.
+    """
+    from laya import evals_cli
+
+    document = {"overall": {"choice_accuracy": 0.5}, "slices": {}, "cases": []}
+    path = tmp_path / "bom-report.json"
+    path.write_text("﻿" + json.dumps(document), encoding="utf-8")
+    assert evals_cli._load_report(str(path)) == document
+    # Still refused, in the same words, for a document that is not JSON with or without a BOM.
+    broken = tmp_path / "broken.json"
+    broken.write_text("﻿{nope", encoding="utf-8")
+    with pytest.raises(EvalError) as exc:
+        evals_cli._load_report(str(broken))
+    assert "cannot read report" in str(exc.value)
+
+
+def test_cli_dataset_reads_refuse_an_unreadable_dataset_with_code_2(monkeypatch, tmp_path, capsys):
+    """`validate` and `run` both call a dataset that cannot be read a usage error, not a crash.
+
+    Both doors read the file before any checkpoint is reached, so the exit code is the only thing a CI
+    job sees -- and on `main` a directory, a refused read, non-UTF-8 bytes and an unclosably deep line
+    each escaped `Dataset.from_jsonl` as a traceback with exit 1, the code `docs/evals.md` reserves for
+    "a threshold or a baseline tolerance failed". The one shape already refused properly, a line that
+    is not JSON, is included so this PR cannot be read as moving the goalposts: same door, same code,
+    different reason, and the reason is what the message says.
+    """
+    from laya import evals_cli
+
+    real_open = open                      # captured before any patch below delegates to it
+
+    def make_refuser(wanted, err):
+        """`open` for real, except that one path raises. A factory, so nothing binds late."""
+        def refuse(target, *a, **k):
+            if str(target) == wanted:
+                raise err
+            return real_open(target, *a, **k)
+        return refuse
+
+    a_directory = tmp_path / "a-directory"
+    a_directory.mkdir()
+    denied = tmp_path / "denied.jsonl"
+    denied.write_text(json.dumps({"state": "s", "questions": Q, "expected": {"intent": "a"}}) + "\n",
+                      encoding="utf-8")
+    not_utf8 = tmp_path / "not-utf8.jsonl"
+    not_utf8.write_bytes(b'{"state": "s", "q": "\xff\xfe"}\n')
+    too_deep = tmp_path / "too-deep.jsonl"
+    too_deep.write_text("[" * 100000 + "]" * 100000 + "\n", encoding="utf-8")
+    not_json = tmp_path / "not-json.jsonl"
+    not_json.write_text("{nope\n", encoding="utf-8")
+
+    # (label, path, injected open() error, the fragment the message must carry)
+    cases = [("a path that is a directory", str(a_directory), None, "cannot be read"),
+             ("a volume that refuses the read", str(denied), OSError(13, "Permission denied"),
+              "cannot be read"),
+             ("bytes that are not UTF-8", str(not_utf8), None, "cannot be read"),
+             ("a line nested too deep to read", str(too_deep), None, "cannot be read"),
+             ("a line that is not JSON", str(not_json), None, "is not valid JSON")]
+    built = _patch_router(monkeypatch)
+    for label, path, error, fragment in cases:
+        for command in ("validate", "run"):
+            monkeypatch.setattr("builtins.open", real_open)
+            if error is not None:
+                monkeypatch.setattr("builtins.open", make_refuser(path, error))
+            capsys.readouterr()
+            assert evals_cli.main([command, path]) == 2, "%s under %s" % (label, command)
+            err = capsys.readouterr().err
+            assert "Traceback" not in err, "%s under %s leaked a traceback: %s" % (label, command, err)
+            assert fragment in err, "%s under %s: %s" % (label, command, err)
+            assert path in err, "%s under %s did not name the path: %s" % (label, command, err)
+            if fragment == "is not valid JSON":
+                assert "cannot be read" not in err, \
+                    "%s under %s re-wrapped a row refusal as a file refusal: %s" % (label, command, err)
+    monkeypatch.setattr("builtins.open", real_open)
+    assert not built, "the dataset is read before a checkpoint is constructed"
 
 
 def test_cli_run_refuses_a_baseline_from_a_different_dataset(monkeypatch, tmp_path, capsys):
@@ -3439,7 +3735,7 @@ def test_cli_relative_slice_rule_requires_baseline_before_loading(monkeypatch, t
     assert not built
 
 
-def test_cli_rejects_invalid_policy_json_and_version(monkeypatch, tmp_path):
+def test_cli_rejects_invalid_policy_json_and_version(monkeypatch, tmp_path, capsys):
     from laya import evals_cli
 
     built = _patch_router(monkeypatch)
@@ -3447,9 +3743,27 @@ def test_cli_rejects_invalid_policy_json_and_version(monkeypatch, tmp_path):
     path = tmp_path / "gates.json"
     for content in ("{not json", json.dumps({"version": 2, "rules": [
             {"slice": {"language": "zh"}, "metric": "choice_accuracy",
-             "min_count": 1, "min": 0.5}]})):
+             "min_count": 1, "min": 0.5}]}),
+            # Unclosable depth is a document `json` refuses to read, and it says so with a
+            # `RecursionError` rather than a `ValueError`. It is the caller's file, so `docs/evals.md`
+            # ("Invalid policy syntax exits 2 before a checkpoint loads") belongs to it too.
+            "[" * 100000 + "]" * 100000):
         path.write_text(content, encoding="utf-8")
         assert evals_cli.main(["run", dataset, "--gate-policy", str(path)]) == 2
+        err = capsys.readouterr().err
+        assert "Traceback" not in err, "exit 2 with a traceback is the shape this refuses"
+        assert err.startswith("laya-evals: "), "a usage error, named as one: %r" % err
+        assert "gate policy" in err, "and named as *which* usage error: %r" % err
+    # A path that is not there is `OSError`, and `load_policy` names it as a gate policy on purpose:
+    # `main`'s own `FileNotFoundError` arm would still exit 2, with a message that no longer says
+    # which flag pointed at the missing file.
+    missing = tmp_path / "absent-gates.json"
+    assert evals_cli.main(["run", dataset, "--gate-policy", str(missing)]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err, "exit 2 with a traceback is the shape this refuses: %r" % err
+    assert err.startswith("laya-evals: ") and "gate policy" in err, (
+        "the refusal still names the flag it came from: %r" % err)
+    assert str(missing) in err, "and the path the caller typed: %r" % err
     assert not built
 
 
@@ -3597,3 +3911,107 @@ def test_parse_revisions_rejects_two_different_bare_commits():
     with pytest.raises(EvalError) as exc:
         evals_cli._parse_revisions(["abc", "def"])
     assert "two commits" in str(exc.value)
+
+
+def _criteria_rows(criteria_first, criteria_second):
+    first = {"pick": {"type": "choice", "instructions": "Pick", "criteria": criteria_first}}
+    second = {"pick": {"type": "choice", "instructions": "Pick", "criteria": criteria_second}}
+    return Dataset([Example("s1", first, {"pick": "a"}),
+                    Example("s2", second, {"pick": "a"})])
+
+
+ANSWER_A = {"s1": {"pick": choice_answer("a")}, "s2": {"pick": choice_answer("a")}}
+
+
+def test_chunking_keeps_criteria_key_order_on_the_positional_form():
+    """A `predict_batch(states, questions, ...)` runner receives ONE questions dict for the
+    whole chunk. Two rows whose criteria dicts differ only in key order must NOT be grouped
+    there: grouping hands row 2 row 1's positional `criteria` order, and the harness would
+    then report a metric for a question that row never declared. The fold is gated on the
+    call shape precisely so this path keeps `sort_keys=False`."""
+    class OrderRecording(StubRunner):
+        def __init__(self, by_state):
+            super().__init__(by_state)
+            self.orders = []
+
+        def predict_batch(self, states, questions, model=None, batch_size=None):
+            self.orders.append(list(questions["pick"]["criteria"]))
+            return [{"model": "m", "answers": self.by_state[s]} for s in states]
+
+    runner = OrderRecording(ANSWER_A)
+    report = evaluate(runner, _criteria_rows({"a": "alpha", "b": "beta"},
+                                             {"b": "beta", "a": "alpha"}),
+                      evaluators=[ChoiceAccuracy()], batch_size=2)
+    # Not grouped: the two rows score through their own single predicts, so the batch call
+    # -- the one that would have imposed row 0's order on row 1 -- never runs.
+    assert runner.orders == [], "the positional form must not batch key-order-different rows"
+    assert report.config["timing"]["rows_grouped"] == 0
+    assert report.overall["choice_accuracy"] == 1.0
+
+    listed = OrderRecording(ANSWER_A)
+    listed_report = evaluate(listed, _criteria_rows(["alpha", "beta"], ["beta", "alpha"]),
+                             evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert listed_report.config["timing"]["rows_grouped"] == 0, \
+        "a reordered list criteria is a different question and still chunks alone"
+
+
+def test_chunking_folds_criteria_key_order_on_the_request_form():
+    """The per-request `predict_batch(requests)` shape carries each row's own `questions`, so
+    folding dict key order is safe here -- these two rows share one call and each request still
+    rides with its own criteria order. This is the only path the canonicalisation belongs on."""
+    class ReqRecording(StubRunner):
+        def __init__(self, by_state):
+            super().__init__(by_state)
+            self.orders = []
+
+        def predict_batch(self, requests, batch_size=None):
+            self.orders.append([list(r["questions"]["pick"]["criteria"]) for r in requests])
+            return [{"model": "m", "answers": self.by_state[r["state"]]} for r in requests]
+
+    runner = ReqRecording(ANSWER_A)
+    report = evaluate(runner, _criteria_rows({"a": "alpha", "b": "beta"},
+                                             {"b": "beta", "a": "alpha"}),
+                      evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert report.config["timing"]["rows_grouped"] == 2, "one shared call, not two singles"
+    # Each request keeps its own criteria order -- row 0 a,b; row 1 b,a -- nothing was rewritten.
+    assert runner.orders == [[["a", "b"], ["b", "a"]]], repr(runner.orders)
+    assert report.overall["choice_accuracy"] == 1.0
+
+    listed = ReqRecording(ANSWER_A)
+    listed_report = evaluate(listed, _criteria_rows(["alpha", "beta"], ["beta", "alpha"]),
+                             evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert listed_report.config["timing"]["rows_grouped"] == 0, \
+        "a reordered list criteria stays positional even for the request form"
+
+
+
+def test_assert_regression_names_incomparable_and_nan_deltas():
+    """The gate must name every delta compare() failed, not just the numeric ones.
+
+    An incomparable coverage definition and a NaN tolerance both fail compare() without
+    `abs(diff) > tolerance` holding, so filtering the message on that comparison alone left
+    `evaluation regressed: {}` with neither the metric nor the reason.
+    """
+    report = EvalReport(config={"coverage_metric_definition": 2}, overall={"aurc": 0.2})
+    baseline = {"config": {"coverage_metric_definition": 1}, "overall": {"aurc": 0.1}}
+    with pytest.raises(AssertionError, match="aurc"):
+        assert_regression(report, baseline)
+
+    with pytest.raises(AssertionError, match="choice_accuracy"):
+        assert_regression(EvalReport(overall={"choice_accuracy": 0.8}),
+                          {"overall": {"choice_accuracy": 0.8}},
+                          {"choice_accuracy": float("nan")})
+
+
+def test_a_short_batch_result_is_an_error_not_a_silent_drop():
+    """A runner that returns fewer results than rows must not under-score the report."""
+    class ShortBatch:
+        def predict(self, state, questions, model=None):
+            return {"answers": {"intent": choice_answer("a")}}
+
+        def predict_batch(self, states, questions, model=None, batch_size=None):
+            return [self.predict(state, questions) for state in states][:-1]
+
+    dataset = Dataset([Example("s%d" % i, Q, {"intent": "a"}) for i in range(4)])
+    with pytest.raises(EvalError, match="4 rows"):
+        evaluate(ShortBatch(), dataset, batch_size=4)

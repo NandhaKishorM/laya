@@ -32,6 +32,7 @@ Environment (same meaning as laya.serve where it exists):
                   it to Router, an unresolvable one is a tool error.
   LAYA_BASE_URL  answer from a running laya-serve over HTTP; unset keeps models local
   LAYA_REMOTE_TIMEOUT  HTTP timeout in seconds for remote mode (default 300)
+  LAYA_USER_AGENT  remote HTTP client identity (default laya/<version>)
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from typing import Any
 try:
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError as McpToolError
+    from pydantic import StrictBool
 except ImportError as exc:  # mcp extra not installed
     raise ImportError(
         "the laya[mcp] extra (mcp>=2.2.0) is required to run the MCP server: "
@@ -64,6 +66,7 @@ from .tools import (
     get_available_presets,
     laya_predict,
     laya_predict_batch,
+    laya_predict_long,
     laya_preset,
     laya_route,
     laya_route_batch,
@@ -262,7 +265,8 @@ def laya_status_tool() -> str:
         "Use this to explain routing (english vs multilingual vs typed-decisions) to the user. "
         "Passing a laya_predict call's model/task/lang/lang_guess here reproduces the routing block it "
         "reported, without paying for the forward pass; leaving model unset (or 'auto') routes as "
-        "normal. "
+        "normal. explain=true adds the final routing decision's language diagnostic, or null; "
+        "it describes this MCP process's routing even in remote mode. "
         + _GUARDRAILS
         + _CONTROLS_DOC
     ),
@@ -274,6 +278,7 @@ def laya_route_tool(
     task: str | None = None,
     lang: str | None = None,
     lang_guess: str | None = None,
+    explain: StrictBool = False,
 ) -> str:
     """Decide which Laya checkpoint would answer, without running a forward pass."""
     router = _router_or_error()
@@ -285,6 +290,7 @@ def laya_route_tool(
         task=task,
         lang=lang,
         lang_guess=lang_guess,
+        explain=explain,
         router=router,
     )
 
@@ -388,14 +394,16 @@ def laya_predict_batch_tool(requests: list, batch_size: int = 0, hooks_timeout: 
         + batch_item_key_doc(omit=("max_len", "head_max_len")) + ". Use this to "
         "inspect or aggregate the routing of a workload before paying model-load cost. "
         "Returns one {model, repo, reason} decision per request in input order, plus "
-        "model_counts. hooks_timeout: positive number or unset -- override the "
+        "model_counts. explain=true adds each final decision's language diagnostic, or null; "
+        "defaults to false. In shared-server mode this is local routing evidence, not the HTTP "
+        "server's prediction. hooks_timeout: positive number or unset -- override the "
         "Router's own hook deadline for this sweep's on_route dispatch, so a slow "
         "or hung operator hook cannot stall a routing pass the caller only wants "
         "the checkpoint labels for. "
         + _GUARDRAILS
     ),
 )
-def laya_route_batch_tool(requests: list, hooks_timeout: float = 0) -> str:
+def laya_route_batch_tool(requests: list, hooks_timeout: float = 0, explain: StrictBool = False) -> str:
     """Route many requests to checkpoints without a forward pass."""
     router = _router_or_error()
     # hooks_timeout=0 means "unset": MCP clients send defaults eagerly, and
@@ -408,6 +416,7 @@ def laya_route_batch_tool(requests: list, hooks_timeout: float = 0) -> str:
         laya_route_batch,
         requests=requests,
         hooks_timeout=hooks_timeout,
+        explain=explain,
         router=router,
     )
 
@@ -499,7 +508,7 @@ def laya_tournament_tool(
     min_confidence: float | None = None,
 ) -> str:
     """Answer many-option choices with balanced tournament rounds."""
-    router = _ensure_router()
+    router = _router_or_error()
     return _wrap(
         laya_tournament,
         state=state,
@@ -592,6 +601,33 @@ def laya_decide_tool(state: dict, schema: dict, model: str | None = None,
     router = _router_or_error()
     return _wrap(laya_decide, state=state, schema=schema, model=model,
                  min_confidence=min_confidence, router=router)
+
+
+@server.tool(
+    name="laya_predict_long",
+    description=(
+        "Answer typed questions over a state longer than the context window: the state is "
+        "scanned in overlapping windows in shared forward passes and aggregated per question "
+        "(strongest window for noul, most-confident window for choice/score). Use this instead "
+        "of laya_predict whenever the state does not fit one window -- laya_predict answers "
+        "from its first window and never reads the rest. Returns the answers, each with the "
+        "deciding window's attribution, plus the window count. "
+        "window / stride: positive integers sizing the scan (a smaller window isolates a "
+        "localized span); unset means the checkpoint budget and 50% overlap. "
+        "task: name a checkpoint by what the work is -- refused on a call that also pins model. "
+        "lang: a language code -- routes non-English text and selects that checkpoint's "
+        "per-language calibration. "
+        + _GUARDRAILS
+        + _MODEL_DOC
+    ),
+)
+def laya_predict_long_tool(state: dict, questions: dict, model: str = "auto",
+                           window: int | None = None, stride: int | None = None,
+                           task: str | None = None, lang: str | None = None) -> str:
+    """Scan a long state in windows, then answer."""
+    router = _router_or_error()
+    return _wrap(laya_predict_long, state=state, questions=questions, model=model,
+                 window=window, stride=stride, task=task, lang=lang, router=router)
 
 
 def main() -> None:

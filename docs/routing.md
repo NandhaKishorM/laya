@@ -47,11 +47,15 @@ Routing checks inputs in this order:
 
 1. `model=` selects a checkpoint directly.
 2. `task=` selects a checkpoint for the named task.
-3. If `auto_task_detection=True`, an exact match against one of the known typed-decisions question
+3. If the vega lane is on (`vega="auto"`, the default, with `vegaml` installed), it is selected by
+   `media=` being `"image"`, `"audio"` or `"video"`; by any asked question having a fitted vega
+   head; or by the state being estimated past `vega_over_tokens` (8,192), which no encoder can
+   read whole. With the lane off, `media=` raises `ValueError` instead.
+4. If `auto_task_detection=True`, an exact match against one of the known typed-decisions question
    ID sets selects `typed-decisions`.
-4. A recognized `lang=` value selects English or multilingual.
-5. A per-call `lang_guess=` or the router's configured `lang_guess` is consulted.
-6. Built-in script and language analysis selects a checkpoint. If there is no reliable language
+5. A recognized `lang=` value selects English or multilingual.
+6. A per-call `lang_guess=` or the router's configured `lang_guess` is consulted.
+7. Built-in script and language analysis selects a checkpoint. If there is no reliable language
    signal, the router uses its configured `default` (multilingual since 0.4.0).
 
 The first matching rule wins. For example, `model="multilingual"` overrides `lang="en"`. Invalid

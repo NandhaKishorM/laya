@@ -399,6 +399,39 @@ class DownloadTests(unittest.TestCase):
                         ONNXAgent("test/private-model", onnx_path=str(self.repo / "absent.onnx"))
                     self.assertEqual(download.call_args.kwargs["token"], "env-token")
 
+    def test_load_refuses_the_torch_only_options_alongside_backend_onnx(self):
+        # `load()`'s ONNX branch forwards the Hub-side options only, so each of these was
+        # accepted and then dropped: no error, no warning, and for `device` not even an
+        # attribute to read back -- while onnxruntime picks its execution provider from what
+        # it reports available, so `device="cpu"` against a CUDA-enabled onnxruntime ran on
+        # the GPU in silence. Each one is now named in a ValueError. `ONNXAgent` is patched to
+        # raise so an option that stops being refused fails here instead of building an agent.
+        torch_only = {"device": "cuda:99", "fast": True, "compile": True,
+                      "compile_warmup": False, "compile_cache": True, "compile_mode": "nonsense"}
+        for name, value in torch_only.items():
+            with self.subTest(option=name):
+                with patch("laya.onnx_agent.ONNXAgent",
+                           side_effect=AssertionError("ONNXAgent was built")):
+                    with self.assertRaises(ValueError) as caught:
+                        load(str(self.repo), backend="onnx",
+                             onnx_path=str(self.repo / "model.onnx"), **{name: value})
+                self.assertIn(name, str(caught.exception))
+                self.assertIn("backend='onnx'", str(caught.exception))
+        # All of them at once: the message names every offender, not just the first found.
+        with patch("laya.onnx_agent.ONNXAgent", side_effect=AssertionError("ONNXAgent was built")):
+            with self.assertRaises(ValueError) as caught:
+                load(str(self.repo), backend="onnx", **torch_only)
+        for name in torch_only:
+            self.assertIn(name, str(caught.exception))
+        # The defaults are not "passed": spelling one out must still load, since `load()` has
+        # no sentinels and cannot tell a default-valued argument from an omitted one.
+        with patch("laya.onnx_agent.ONNXAgent", return_value="onnx-object"):
+            self.assertEqual(load(str(self.repo), backend="onnx", device=None, fast=False,
+                                  compile=False, compile_warmup=True, compile_cache=False,
+                                  compile_mode="default"), "onnx-object")
+        # And they stay accepted on the torch path, which is what checks or warns about them.
+        self.assertIsInstance(load(str(self.repo), device="cpu", compile_warmup=False), Agent)
+
     def test_load_routes_onnx_to_onnxagent_and_everything_else_to_agent(self):
         # The reference page called `laya.load` "a shortcut for `Agent(...)`" without
         # qualification. It is one for every backend except "onnx", which builds an

@@ -2270,6 +2270,8 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
     `backend` selects "auto", "eager", "compile", "tilelang" or "onnx". ONNX returns
     the existing `ONNXAgent`, with `onnx_path` (default "laya.onnx").
     Other backends use `Agent`; an explicit backend takes precedence over the legacy flags.
+    The PyTorch-only options (`device`, `fast`, `compile`, `compile_warmup`, `compile_cache`,
+    `compile_mode`) are refused with a `ValueError` alongside "onnx" rather than dropped.
 
     `revision`/`expected_sha256` pin and verify the downloaded artifacts; see `Agent`.
     `hooks` / `on_predict_start` / `on_predict_end` observe or shape every prediction; see
@@ -2310,6 +2312,28 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
         from .backends import normalise
         backend = normalise(backend)
     if backend == "onnx":
+        # `ONNXAgent` takes the Hub-side options only, and this branch forwards exactly those, so
+        # every torch-only option used to be accepted here and then dropped -- no error, no
+        # warning, and for `device` not even an attribute to read back. The same values on the
+        # torch path below are checked (`compile_mode` raises, an absent CUDA device warns), and
+        # `device` is the one that can change an answer's cost rather than just being ignored:
+        # the session's execution provider comes from what onnxruntime reports available, so
+        # `device="cpu"` against a CUDA-enabled onnxruntime ran on the GPU in silence. Name the
+        # offenders instead of discarding them. A value equal to the default is not "passed":
+        # `load()` has no sentinels, so only a value the caller can only have chosen counts.
+        torch_only = [name for name, value, default in (("device", device, None),
+                                                        ("fast", fast, False),
+                                                        ("compile", compile, False),
+                                                        ("compile_warmup", compile_warmup, True),
+                                                        ("compile_cache", compile_cache, False),
+                                                        ("compile_mode", compile_mode, "default"))
+                      if value != default]
+        if torch_only:
+            raise ValueError(
+                "backend='onnx' does not accept %s: these configure the PyTorch runtime "
+                "(torch.compile, the TileLang fast path, the torch device) and onnxruntime "
+                "uses none of them -- it picks its own execution provider. Drop them, or load "
+                "this checkpoint without backend='onnx'." % ", ".join(torch_only))
         from .onnx_agent import ONNXAgent
         return ONNXAgent(model_id_or_path, onnx_path=onnx_path or "laya.onnx",
                          token=token, subfolder=subfolder, revision=revision, expected_sha256=expected_sha256,

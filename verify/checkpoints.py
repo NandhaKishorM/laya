@@ -2,6 +2,7 @@
 
     .venv/bin/python verify/checkpoints.py [--models ./models] [--quiet]
     .venv/bin/python verify/checkpoints.py --fetch        # download, then verify
+    .venv/bin/python verify/checkpoints.py --record --revision <sha>   # re-pin and re-record
 
 Checks that every checkpoint in `verify/checkpoints.json` is present and that each of the files
 it needs to load -- weights, `rl_agent_config.json`, tokenizer, encoder -- hashes to the
@@ -13,14 +14,18 @@ The weights' digest is an entry's `bytes`/`sha256`; the files beside them live i
 the presence of the files no checkpoint loads without, and the digests it has no record of are
 reported, so they get recorded on a machine that actually holds the weights.
 
-`--fetch` downloads each checkpoint at the manifest's pinned `revision`, so the hashes keep
-matching when the Hub repo moves on; without it, nothing is downloaded. A file whose size does
-not match the manifest is re-downloaded by `--fetch` (a truncated transfer is repaired, not
-trusted), as is a checkpoint missing any of the other files it needs, while a directory that
-already holds all of them at the right size is left alone.
+`--fetch` downloads each checkpoint at the manifest's pinned `revision` -- or at `--revision`
+when one is given -- so the hashes keep matching when the Hub repo moves on; without it, nothing
+is downloaded. A file whose size does not match the manifest is re-downloaded by `--fetch` (a
+truncated transfer is repaired, not trusted), as is a checkpoint missing any of the other files
+it needs, while a directory that already holds all of them at the right size is left alone.
 
 A mismatch is reported, not hidden: if the weights really did change, the manifest needs
-re-recording (`--record`).
+re-recording *and* re-pinning (`--record --revision <sha>`). The hashes and the pin are one
+fact, not two: recording new hashes under the old pin does not converge, because the next
+`--fetch` on a clean machine downloads that old revision and fails exactly the same way. So
+`--record` refuses when a hash moved and no `--revision` was given, rather than writing a
+manifest no download can satisfy.
 """
 import argparse
 import fnmatch
@@ -161,17 +166,25 @@ def main():
                     help="download each checkpoint at the manifest's pinned revision first")
     ap.add_argument("--record", action="store_true",
                     help="re-record sha256/size for the files on disk (use after a deliberate update)")
+    ap.add_argument("--revision", default=None,
+                    help="the hub revision these files come from: what --fetch downloads, and the "
+                         "pin --record stamps into the manifest alongside the new hashes")
     args = ap.parse_args()
+
+    if args.revision is not None and not args.revision.strip():
+        print("--revision needs a hub revision (a commit sha, tag or branch), not an empty string")
+        return 2
+    revision = args.revision.strip() if args.revision else None
 
     manifest = json.load(open(MANIFEST))
     if args.fetch:
         os.makedirs(args.models, exist_ok=True)
         for entry in manifest["checkpoints"]:
-            dest = fetch_entry(entry, manifest["revision"], args.models)
+            dest = fetch_entry(entry, revision or manifest["revision"], args.models)
             if not args.quiet:
                 print("   fetched %-16s -> %s" % (entry["name"], dest))
 
-    problems, recorded = [], []
+    problems, recorded, moved = [], [], []
     truncated, rewritten, unrecorded = [], [], []
     for entry in manifest["checkpoints"]:
         path = os.path.join(args.models, entry["path"])
@@ -183,6 +196,8 @@ def main():
         digest = sha256(path)
         dirpath = os.path.dirname(path)
         if args.record:
+            if size != entry["bytes"] or digest != entry["sha256"]:
+                moved.append(entry["name"])
             entry["bytes"], entry["sha256"] = size, digest
             entry["files"] = {name: {"bytes": os.path.getsize(os.path.join(dirpath, name)),
                                      "sha256": sha256(os.path.join(dirpath, name))}
@@ -218,9 +233,28 @@ def main():
                      size / 1e6, digest[:16]))
 
     if args.record:
+        # A hash and the pin it was measured at are one fact. `--fetch` always downloads at the
+        # pin, so the only way to hold files that hash differently is a download from somewhere
+        # else -- and recording those hashes under the old pin leaves a manifest that no
+        # `--fetch` can satisfy: the next clean machine downloads the old revision and fails the
+        # same way, which sends the reader back to `--record`. Refusing is the choice rather
+        # than warning because the failure it prevents is both silent and deferred -- it lands
+        # on someone else's machine, long after the line it would have printed scrolled past --
+        # while the cost of refusing is one re-run with one more flag. Passing the current pin
+        # to `--revision` is the escape hatch for the case where the pin really is right and
+        # only the manifest was wrong.
+        if revision:
+            manifest["revision"] = revision
+        elif moved:
+            print("refusing to record %s: the file(s) on disk hash differently than the manifest "
+                  "records, and no --revision was given, so the new hashes would be written under "
+                  "the old pin %s.\n   .venv/bin/python verify/checkpoints.py --record --revision "
+                  "<sha>   # the revision these files came from\n   Pass the current pin to assert "
+                  "it is still right." % (", ".join(moved), manifest["revision"][:12]))
+            return 1
         json.dump(manifest, open(MANIFEST, "w"), indent=2)
         open(MANIFEST, "a").write("\n")
-        print("re-recorded: %s" % ", ".join(recorded))
+        print("re-recorded: %s (hub revision %s)" % (", ".join(recorded), manifest["revision"][:12]))
         return 0
 
     if unrecorded and not args.quiet:
@@ -241,7 +275,8 @@ def main():
                   "# re-downloads at the pinned revision" % ", ".join(truncated))
         if rewritten:
             print("\nIf the upstream hub revision really moved (%s), review the files and "
-                  "re-record with:\n   .venv/bin/python verify/checkpoints.py --record"
+                  "re-record with:\n   .venv/bin/python verify/checkpoints.py --record "
+                  "--revision <sha>   # the revision the files on disk came from"
                   % ", ".join(rewritten))
         return 1
     if not args.quiet:

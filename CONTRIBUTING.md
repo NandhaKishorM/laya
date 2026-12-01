@@ -92,8 +92,8 @@ told to install the extra, the five server tests in `tests/test_audit_regression
 The suites that need hardware, a compiler or local weights are not part of the PR `test` job:
 
 - `tests/test_compile_cuda.py` -- needs CUDA; CI installs CPU-only torch.
-- `tests/test_fast.py` -- needs CUDA and the `tilelang` extra.
-- `tests/test_fast_cpu.py` -- needs the `tilelang` extra and a C++ compiler; its CUDA parity checks skip.
+- `tests/test_fast.py` -- needs CUDA and the `fast` extra.
+- `tests/test_fast_cpu.py` -- needs the `fast` extra and a C++ compiler; its CUDA parity checks skip.
 - `tests/test_local_e2e.py` -- expects checkpoints under `~/laya_models`.
 - `tests/test_mcp_local_e2e.py` -- expects checkpoints under `~/laya_models` and the `mcp` extra.
 - `tests/test_onnx.py` -- needs the `onnx` extra; it runs in the ONNX lane of `evals.yml`, not the PR job.

@@ -840,7 +840,7 @@ class VegaAgent(Agent):
         Heads need ``folds`` rows per option (the widest question decides) and never fewer
         than ``2 * folds``; with ``calibrate`` another quarter is held out for the
         calibration, which needs ten rows of its own. A five-way choice therefore needs 35,
-        a yes/no question 24. These are floors: the example in the README fits twelve rows
+        a yes/no question 20. These are floors: the example in the README fits twelve rows
         per option, and more rows move every number in the right direction.
         """
         widest = max((len(_labels_for(q)) for q in questions.values()), default=2)

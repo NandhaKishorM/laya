@@ -1021,7 +1021,8 @@ def analyse(state: Union[str, bytes, Mapping, list, None], *, explain: bool = Fa
     """Full detection result for a state.
 
     Returns `script`, `script_profile`, `language` (best effort, may be None),
-    `is_english`, `non_latin_fraction` and `mixed_segment`. `mixed_segment` names the line or field
+    `is_english`, `language_undecided`, `diacritic_rate`, `non_latin_fraction` and `mixed_segment`.
+    `mixed_segment` names the line or field
     the segment scan itself singled out, else None: a state flipped non-English by the per-value
     read below is reported with `mixed_segment` still None, because that read keeps the offending
     value in its own local and never writes it back.

@@ -2277,10 +2277,8 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
     """
     if vegaml is not None and vegaml is not False:
         # vega asked for by name: the vega branch below would drop a classic-only option, so refuse it.
-        _refuse_classic_only({"subfolder": subfolder, "fast": fast, "compile": compile, "backend": backend,
-                              "expected_sha256": expected_sha256, "lang_temperatures": lang_temperatures,
-                              "compile_warmup": compile_warmup, "compile_cache": compile_cache,
-                              "compile_mode": compile_mode, "onnx_path": onnx_path})
+        # locals() is still just the arguments here, so every name in _CLASSIC_ONLY is checked.
+        _refuse_classic_only(locals())
     # vega is the default since 0.5.0: no checkpoint named and no classic-only option. Name one
     # ("laya", "multilingual", "typed-decisions", a repo or a directory), or vegaml=False, for the
     # classic encoder.

@@ -2904,6 +2904,31 @@ def test_cli_run_an_unwritable_output_path_is_a_usage_error(monkeypatch, tmp_pat
                 monkeypatch.setattr("builtins.open", real_open)
 
 
+def test_cli_agreement_names_an_unreadable_run_as_the_caller_typed_it(tmp_path, capsys):
+    """`agreement`'s read refusal has to name the path, and `tests/test_evals_agreement.py` never asked.
+
+    `test_cli_refuses_bad_inputs_without_a_report` pins the exit code and the `laya-evals: ` prefix
+    for every bad agreement input, but not the one part of the message the caller steers by -- which
+    of the three runs could not be read. That gap is why `_cmd_agreement` kept formatting its two
+    path messages with `%r` long after `run` and `compare` were tested for it: on Windows `%r`
+    doubles every separator, so a caller who typed a drive-letter path was told about one with
+    each separator doubled -- a path that is not on their disk and that they cannot paste back.
+    A missing run is the cheapest shape of this: the open fails before any run is parsed, so no
+    valid fixture is needed to reach the message.
+    """
+    from laya import evals_cli
+
+    missing = tmp_path / "no-such-run.json"
+    paths = [str(missing), str(tmp_path / "repeat.json"), str(tmp_path / "student.json")]
+    capsys.readouterr()
+    assert evals_cli.main(["agreement", *paths]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err, "an unreadable run is a usage error, not a crash: %r" % err
+    assert err.startswith("laya-evals: ") and "cannot read agreement run" in err, err
+    # The whole point: the path is the one the caller typed, separators and all.
+    assert str(missing) in err, "did not name the run it could not read: %r" % err
+
+
 def test_cli_report_reads_refuse_an_unreadable_report_with_code_2(monkeypatch, tmp_path, capsys):
     """`main` promises an unreadable report is a usage error; only one shape of it kept that promise.
 

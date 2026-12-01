@@ -42,6 +42,30 @@ class _NoRuntime:
     built, so nothing here is ever called."""
 
 
+class _StubRuntime:
+    """A fuller stand-in for onnxruntime: enough module surface for `ONNXAgent.__init__` to
+    build a session object. onnxruntime is optional for a plain checkout, so the real package
+    is not required to pin what the agent does with the session it ends up holding."""
+
+    class GraphOptimizationLevel:
+        ORT_ENABLE_ALL = "all"
+
+    class SessionOptions:
+        graph_optimization_level = None
+
+    class InferenceSession:
+        def __init__(self, path, sess_options=None, providers=None):
+            self.path = path
+            self.providers = list(providers or [])
+
+        def get_providers(self):
+            return self.providers
+
+    @staticmethod
+    def get_available_providers():
+        return ["CPUExecutionProvider"]
+
+
 class DownloadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -361,6 +385,49 @@ class DownloadTests(unittest.TestCase):
         missing = agent_side - onnx_side
         self.assertEqual(missing, set(),
                          "ONNXAgent cannot set: %s" % ", ".join(sorted(missing)))
+
+    def test_onnx_agent_is_a_context_manager_that_releases_the_session(self):
+        # `Agent` is a context manager, so `with laya.load(...) as agent:` is the documented
+        # shape -- `examples/evals/teacher_agreement.py:211` is written that way. `ONNXAgent`
+        # was not one, so swapping the backend raised `TypeError: 'ONNXAgent' object does not
+        # support the context manager protocol` right at the `with`, and the session (whose
+        # CUDA arena is the memory this runtime holds) had no release hook at all.
+        graph = self.repo / "stub.onnx"
+        graph.write_bytes(b"")
+        with patch.dict(sys.modules, {"onnxruntime": _StubRuntime}):
+            with load(str(self.repo), backend="onnx", onnx_path=str(graph)) as entered:
+                self.assertIsInstance(entered, ONNXAgent)
+                self.assertIsNotNone(entered.session)
+            # `Agent.__exit__` drops `self.model`; this drops the session that holds the memory.
+            self.assertIsNone(entered.session)
+            # Idempotent, and -- like `Agent.__exit__`, which also returns False -- it never
+            # swallows the body's exception.
+            self.assertIs(entered.__exit__(None, None, None), False)
+            with self.assertRaises(RuntimeError):
+                with ONNXAgent(str(self.repo), onnx_path=str(graph)) as inner:
+                    raise RuntimeError("from the body")
+            self.assertIsNone(inner.session)
+
+    def test_onnx_agent_repr_names_the_checkpoint_and_the_execution_provider(self):
+        # `Agent.__repr__` names its model id and device; `ONNXAgent` inherited object's, so a
+        # logged or echoed agent read as `<laya.onnx_agent.ONNXAgent object at 0x...>` -- which
+        # identifies neither the checkpoint nor where it runs. The ONNX counterpart of `device=`
+        # is the provider onnxruntime actually chose: there is no `device=` to echo back, and the
+        # provider is what tells a CPU session from a CUDA one.
+        graph = self.repo / "stub.onnx"
+        graph.write_bytes(b"")
+        with patch.dict(sys.modules, {"onnxruntime": _StubRuntime}):
+            agent = ONNXAgent(str(self.repo), onnx_path=str(graph))
+            self.assertEqual(repr(agent),
+                             "ONNXAgent(model_id=%r, provider=CPUExecutionProvider)" % str(self.repo))
+            # Still reprs once `__exit__` has released the session, as `Agent.__repr__` does
+            # without a device.
+            agent.__exit__(None, None, None)
+            self.assertEqual(repr(agent), "ONNXAgent(model_id=%r, provider=None)" % str(self.repo))
+        # The shape it mirrors, read off the PyTorch side rather than restated as a literal.
+        torch_side = repr(load(str(self.repo), device="cpu"))
+        for field in ("Agent(", "model_id=", "device="):
+            self.assertIn(field, torch_side)
 
     def test_onnx_agent_forwards_the_token_to_the_download(self):
         # `token` is only useful if it reaches snapshot_download. Drive the real constructor

@@ -136,6 +136,21 @@ class TrainConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError("%s must be a positive integer, got %r" % (name, value))
+        # `calib_max` is a cap on an item count, and `split_calibration` spends it as a slice
+        # bound: `n_calib = min(calib_max, int(len(items) * calib_frac))`, then
+        # `held = set(order[:n_calib])`. A negative is read from the other end of `order`
+        # instead of rejected -- on 100 items, `calib_max=-1` holds out 99 of them and trains
+        # on 1, the exact inverse of the cap it was given. Nothing downstream can see it: the
+        # split is a legal split, the run reports its own item counts and goes on.
+        # 0 is kept legal. It means "hold nothing out", which `calib_frac` is already allowed
+        # to say (`0.0 <= calib_frac`) for the same empty slice, and which the rest of the
+        # module already handles -- `finetune` falls through its `elif calib_items:` to the
+        # no-calibration warning. Refusing it here would leave the two knobs disagreeing about
+        # a state the code supports. A `bool` is refused with the non-ints because `True` is
+        # read as 1 and silently holds out exactly one item, and a `"400"` out of a config file
+        # reaches `min()` and dies there on a TypeError that names neither field nor caller.
+        if isinstance(self.calib_max, bool) or not isinstance(self.calib_max, int) or self.calib_max < 0:
+            raise ValueError("calib_max must be a non-negative integer, got %r" % (self.calib_max,))
         if not 0.0 <= self.calib_frac < 1.0:
             raise ValueError("calib_frac must be in [0, 1), got %r" % (self.calib_frac,))
         if isinstance(self.label_smoothing, bool) or not (0.0 <= self.label_smoothing < 1.0):

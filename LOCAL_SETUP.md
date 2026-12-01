@@ -149,7 +149,9 @@ questions drops from 489 ms to **331 ms (1.48×)** in fp32, bit-identical to eag
 cannot convert tensors against NumPy 2.
 
 Notes: the first MPS call pays ~13 s of Metal kernel compilation, so warm up before timing;
-everything runs fp32 (bf16 autocast is CUDA-only in Laya).
+everything measured here runs fp32. Laya does offer reduced precision off CUDA: MPS autocasts
+fp16 once a call reaches `mps_amp_min_rows` rows (default 5, `LAYA_MPS_AMP_MIN_ROWS`), and CPU
+bf16 is available with `LAYA_CPU_AMP=bf16`.
 
 ## Independent accuracy check against public data
 
@@ -253,7 +255,10 @@ alternative, not what is installed and verified here.
 
 ## Caveats
 
-* No CUDA: fp16/bf16 mixed precision is unavailable, CPU and MPS both run fp32.
+* No CUDA: the CUDA mixed-precision path is unavailable. CPU and MPS run fp32 by default, but
+  MPS autocasts fp16 from `mps_amp_min_rows` rows up (default 5) and CPU bf16 can be turned on
+  with `LAYA_CPU_AMP=bf16`; a `predict` call is one row per question, so a single question stays
+  fp32 on MPS.
 * MPS is a torch 2.2-era backend on Intel AMD hardware — it works and matches CPU numerics here,
   but it is not an NVIDIA-class path. `--device cpu` is the conservative choice.
 * `models/` is ~2.3 GB and `.venv/` ~1 GB; both live in the repository and are gitignored, so

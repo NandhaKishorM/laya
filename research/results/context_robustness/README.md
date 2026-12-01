@@ -65,16 +65,19 @@ or its runner. All six complete responses exactly matched the corresponding save
 responses, including usage and gate fields. These checks test collection fidelity,
 not correctness of the gold labels.
 
-From the repository root, rebuilding reports requires no model load:
+The manifests pin Laya 0.4.9 and the scoring sources used in October. From the
+repository root, create a worktree containing those sources and the saved runs.
+If your clone lacks the commit, first fetch `refs/pull/1267/head` from upstream.
 
 ~~~bash
+git worktree add --detach ../laya-context-replay c46cf538fea8dcce5036be3943880145118eea98
+cd ../laya-context-replay
 python -m research.eval.context_robustness summarize research/results/context_robustness/english --out english-rebuilt.json
 python -m research.eval.context_robustness summarize research/results/context_robustness/multilingual --out multilingual-rebuilt.json
 ~~~
 
-The output files must not already exist. Compare parsed JSON with the archived
-report.json. Use the recorded evaluator/semantic sources; a later incompatible
-scoring or gating implementation is intentionally refused.
+The rebuild reads the saved observations offline. Use fresh output paths and
+compare each parsed JSON with its archived `report.json`.
 
 To recollect, use new directories and the same pinned model:
 

@@ -823,6 +823,43 @@ check("ref/recursion through Optional is rejected", _ref_error({"$ref": "#/$defs
 check("ref/an object definition is a nested object", _ref_error({"$ref": "#/$defs/Node"}),
       "properties.a: nested objects are not supported; flatten the schema")
 
+# A `$ref` fragment is a JSON Pointer, and RFC 6901 escapes the two characters it reserves inside a
+# reference token: '/' as '~1' and '~' as '~0'. The suffix after `#/$defs/` used to be looked up
+# verbatim, so a definition legitimately named `a/b` and referenced as `#/$defs/a~1b` resolved to
+# nothing and the property was rejected as unresolvable. RFC 6901 section 4 also fixes the decoding
+# order -- '~1' to '/' first, then '~0' to '~' -- so the `ordered` property below is the order's
+# own check: `~01` names the definition `~1`, and the backwards order would re-escape it into `/`,
+# which is why a `/` definition sits next to it with a different option set.
+ESCAPED_REFS = {
+    "type": "object",
+    "$defs": {
+        "a/b": {"enum": ["a", "b"]},
+        "a~b": {"enum": ["c", "d"]},
+        "~1": {"enum": ["tilde-one"]},
+        "/": {"enum": ["slash"]},
+    },
+    "properties": {
+        "slashed": {"$ref": "#/$defs/a~1b"},
+        "tilded": {"$ref": "#/$defs/a~0b"},
+        "ordered": {"$ref": "#/$defs/~01"},
+    },
+}
+eq = questions_from_json_schema(ESCAPED_REFS)
+check("ref/escape '~1' resolves a name holding '/'", eq["slashed"]["type"], "choice")
+check("ref/escape '~1' keeps the definition's options", list(eq["slashed"]["criteria"]), ["a", "b"])
+check("ref/escape '~0' resolves a name holding '~'", list(eq["tilded"]["criteria"]), ["c", "d"])
+check("ref/'~01' decodes to '~1', not to '/'", list(eq["ordered"]["criteria"]), ["tilde-one"])
+check("ref/escapes resolve under #/definitions/ too",
+      list(questions_from_json_schema(
+          {"type": "object", "definitions": {"a/b": {"enum": ["a", "b"]}},
+           "properties": {"a": {"$ref": "#/definitions/a~1b"}}}
+      )["a"]["criteria"]), ["a", "b"])
+# Unescaping is not a second chance at a name that is simply absent, and the rejection still quotes
+# the ref exactly as the schema wrote it.
+check("ref/an escaped name that is absent is still rejected", _ref_error({"$ref": "#/$defs/no~1such"}),
+      "properties.a: $ref '#/$defs/no~1such' does not resolve to an entry of this schema's '$defs' or "
+      "'definitions'")
+
 try:
     import enum
     from typing import Optional

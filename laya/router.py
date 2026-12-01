@@ -1288,6 +1288,22 @@ class Router(HookRegistry):
         model_id = getattr(spec, "model_id", None)
         return model_id if isinstance(model_id, str) else VEGA_REPO
 
+    def _repo_for(self, key: str):
+        """The repo an explicit `model=`/`task=` decision for `key` reports.
+
+        `self.models` holds the encoder checkpoints, and vega is not one of them -- it is reached
+        through `_vega_spec` -- so `Router(vega=...).route(..., model="vega")` reported `repo=None`
+        while the automatic vega routes below report the reader `_vega_repo` names. A registered
+        checkpoint still wins, so a `register("vega", ...)` keeps reporting its own source.
+
+        `.get`, not `[]`: a concurrent `unregister` can remove the name between `resolve` and this
+        lookup, and the decision then reports no repo rather than raising.
+        """
+        spec = self.models.get(key)
+        if spec is None and key == VEGA_MODEL and getattr(self, "_vega_spec", None) is not None:
+            return self._vega_repo()
+        return _repo_str(spec)
+
     # ------------------------------------------------------------------ routing
     def route(
         self,
@@ -1360,16 +1376,16 @@ class Router(HookRegistry):
         which lets a language-identification model abstain. Pass one here, or set
         `Router(lang_guess=...)` to apply it to every request.
         """
-        # `.get`, not `[]`: a concurrent `unregister` can remove the name between `resolve` and this
-        # lookup, and the decision then reports no repo rather than raising.
+        # `_repo_for`, which reads vega's own spec for the vega lane and tolerates a concurrent
+        # `unregister` between `resolve` and the lookup; see there.
         if model is not None:
             key = self.resolve(model)
-            return RouteDecision(model=key, repo=_repo_str(self.models.get(key)), reason="explicit model=%r" % model,
+            return RouteDecision(model=key, repo=self._repo_for(key), reason="explicit model=%r" % model,
                                  detection=None, workflow=None)
 
         if task is not None:
             key = self.resolve("typed-decisions" if str(task).lower().replace("-", "_") == "typed_decisions" else task)
-            return RouteDecision(model=key, repo=_repo_str(self.models.get(key)), reason="explicit task=%r" % task,
+            return RouteDecision(model=key, repo=self._repo_for(key), reason="explicit task=%r" % task,
                                  detection=None, workflow=None)
 
         vega_on = allow_vega and self.vega_enabled

@@ -487,8 +487,11 @@ def _script_counts(text: str) -> Dict[str, int]:
         else:
             # An alphabetic character no range claims used to be counted nowhere, so text
             # written only in an unlisted script produced a total of 0 and was reported as
-            # "unknown" -- and `analyse` treats "unknown" as English, sending it to the
-            # checkpoint that has no tokens for it. 68% of Unicode's alphabetic codepoints
+            # "unknown" -- and `analyse` treats "unknown" as English, while
+            # `laya/router.py::Router._route` answers "unknown" with `self.default`, so the
+            # checkpoint such text reached was whichever one the caller had defaulted to:
+            # `multilingual` as shipped, the one with no tokens for it under
+            # `default="english"`. 68% of Unicode's alphabetic codepoints
             # are outside _SCRIPT_RANGES (the CJK extensions, kana supplements, bopomofo,
             # halfwidth katakana, and dozens of smaller scripts), so enumerating them all is
             # not maintainable. Counting the remainder under "other" keeps them visible and

@@ -136,6 +136,23 @@ class TrainConfig:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError("%s must be a positive integer, got %r" % (name, value))
+        # `grad_clip` goes straight to `clip_grad_norm_` (the training loop below), where
+        # `clip_coef = max_norm / (total_norm + eps)`: at 0.0 every gradient is scaled to ~0, so
+        # the run logs losses, saves a checkpoint and exits 0 with weights that never moved --
+        # measured on a one-parameter model, 4 items, 2 epochs at lr 1.0: `grad_clip=1.0` moves
+        # the weight -8.0, `grad_clip=0.0` moves it 0.0. A negative flips the sign of every
+        # gradient instead (+8.0 on the same run), training away from the objective. 0 is a
+        # plausible thing to type here because several frameworks read it as "clipping off".
+        # The comparison is run rather than replaced by an `isinstance` list so a value that does
+        # compare -- a `Decimal` out of a config file -- keeps working, while a `"1.0"` string or
+        # a `None` from a missing key names itself instead of raising a bare TypeError 700 lines
+        # later, mid-epoch, with a partially trained model in memory.
+        try:
+            positive_clip = self.grad_clip > 0.0
+        except TypeError:
+            positive_clip = False
+        if isinstance(self.grad_clip, bool) or not positive_clip:
+            raise ValueError("grad_clip must be a positive number, got %r" % (self.grad_clip,))
         if not 0.0 <= self.calib_frac < 1.0:
             raise ValueError("calib_frac must be in [0, 1), got %r" % (self.calib_frac,))
         if isinstance(self.label_smoothing, bool) or not (0.0 <= self.label_smoothing < 1.0):

@@ -225,6 +225,25 @@ try:
 except SchemaError as exc:
     check("reject/colliding enum names the field", str(exc),
           "properties.x: enum values produce duplicate choice labels")
+# A repeated value is the same malformed schema whether or not the values are booleans. The two-
+# valued boolean enum was converted to a noul before the duplicate check ran, and `set(values)`
+# cannot see how often each of the two appears, so `[true, false, true]` was accepted as a yes/no
+# while `["a", "b", "a"]` was rejected. Both spellings must now be refused, with the same message.
+for repeated in ([True, False, True], [False, True, False], [True, False, False, True],
+                 [True, True], [False, False], ["a", "b", "a"]):
+    check_raises("reject/repeated enum value %r" % (repeated,), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"enum": repeated}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"enum": [True, False, True]}}})
+except SchemaError as exc:
+    check("reject/repeated boolean enum names the field and the same rule", str(exc),
+          "properties.x: enum values produce duplicate choice labels")
+# Positive control: an honest two-valued boolean enum is still a noul, in either order, and a
+# single boolean stays the one-option choice the `const` form produces (checked above too).
+for honest in ([True, False], [False, True]):
+    check("accept/two-valued boolean enum %r is still a noul" % (honest,),
+          questions_from_json_schema({"type": "object", "properties": {"x": {"enum": honest}}})
+          ["x"]["type"], "noul")
 # A JSON 'enum' is an array. A bare scalar used to leak TypeError from len(), and a bare string
 # silently split into per-character options; both must now raise a SchemaError naming the path.
 for scalar in (5, 1.5, True, None, "abc"):

@@ -745,21 +745,13 @@ check("nullable/oneOf enum is a choice",
 check_raises("nullable/two real branches rejected", SchemaError,
              _bad({"type": "object",
                    "properties": {"a": {"anyOf": [{"type": "boolean"}, {"type": "integer"}]}}}))
-# Dropping the `{"type": "null"}` branch is the one narrowing this unwrapping is allowed. A member
-# that was not a schema object used to be dropped by the same comprehension, so it vanished the way
-# only the null branch may and the survivors passed the one-non-null-branch test on their own:
-# `{"anyOf": [true, {"type": "boolean"}]}` planned as a plain boolean noul. JSON Schema's boolean
-# form is a real schema -- `true` permits any value, `false` permits none -- so a union containing
-# one is not the nullable subset, and a number, string, null or array there is not a schema at all.
-# Such a union is not a recognised optional wrapper and must now be rejected, with the same
-# path-qualified "unsupported schema" message a non-array union gets, which echoes the property so
-# the offending branch is named.
-for nonschema in (True, False, 3, 1.5, "x", None, [{"type": "boolean"}]):
+# Unsupported union members must not be dropped as if they were the null branch.
+for unsupported in (True, False, 3, 1.5, "x", None, [{"type": "boolean"}]):
     for key in ("anyOf", "oneOf"):
-        check_raises("reject/union branch %s %r is not a schema" % (key, nonschema), SchemaError,
+        check_raises("reject/unsupported union branch %s %r" % (key, unsupported), SchemaError,
                      _bad({"type": "object",
-                           "properties": {"a": {key: [nonschema, {"type": "boolean"}]}}}))
-# the position of the offending branch does not matter, and neither does what sits beside it
+                           "properties": {"a": {key: [unsupported, {"type": "boolean"}]}}}))
+# Check the second position and the null branch too.
 check_raises("reject/union branch that is not a schema, in second position", SchemaError,
              _bad({"type": "object", "properties": {"a": {"anyOf": [{"type": "boolean"}, True]}}}))
 check_raises("reject/union of a non-schema and the null branch", SchemaError,
@@ -772,9 +764,7 @@ try:
 except SchemaError as exc:
     check("reject/a non-schema union branch names the path and shows the branch", str(exc),
           "properties.a: unsupported schema {'anyOf': [True, {'type': 'boolean'}]}")
-# Positive control: the shapes this unwrapping exists for are untouched -- a non-array union still
-# reaches the same terminal rejection, a genuine two-branch union still reports its branch count,
-# and a pydantic v2 `Optional[...]` still maps.
+# Existing unsupported cases and supported Optional[...] forms keep their behavior.
 try:
     questions_from_json_schema({"type": "object", "properties": {"a": {"anyOf": True}}})
 except SchemaError as exc:

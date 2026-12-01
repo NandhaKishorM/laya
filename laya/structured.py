@@ -228,16 +228,8 @@ def _field(path: str, name: str, prop: Dict[str, Any], root: Optional[Dict[str, 
         # that is not an array (a JSON number, a boolean -- `bool` subclasses `int` and so is neither
         # `None` nor iterable the way a list is) used to fall straight into the comprehension below
         # and leak `TypeError: 'int' object is not iterable`. A non-array union is not a recognised
-        # optional wrapper, so it is left to the terminal "unsupported schema" rejection, which names
-        # the path exactly like the non-array `enum` case does. An array whose members are not all
-        # schema objects goes the same way, and for the same reason: `isinstance(b, dict)` used to
-        # sit inside the comprehension that drops the `{"type": "null"}` branch, so a member that
-        # was not a dict vanished the way only the null branch may, and the survivors passed a
-        # one-non-null-branch test they had no right to -- `{"anyOf": [true, {"type": "boolean"}]}`
-        # planned as a plain boolean noul. JSON Schema's boolean form is a real schema (`true`
-        # permits any value, `false` permits none), so a union holding one is not the nullable
-        # subset this unwrapping assumes, and a number, string, null or array there is not a schema
-        # at all. The terminal rejection echoes the property verbatim, so it names the branch.
+        # optional wrapper and reaches the path-qualified "unsupported schema" rejection below.
+        # Only arrays of object schemas can use this Optional[...] shortcut.
         if isinstance(union, list) and all(isinstance(b, dict) for b in union):
             branches = [b for b in union if b.get("type") != "null"]
             if len(branches) != 1:

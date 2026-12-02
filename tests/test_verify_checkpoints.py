@@ -292,6 +292,48 @@ class CheckpointsTests(unittest.TestCase):
                          hashlib.sha256(GOOD).hexdigest(),
                          "a refused record must not write the new hash either")
 
+    def test_record_refuses_a_moved_sibling_digest_too(self):
+        """The weights are not the only hash measured at the pin.
+
+        Since every runtime file carries its own digest, an upstream `rl_agent_config.json` can
+        move while `model.safetensors` does not. Recording that under the old pin leaves the
+        same manifest no `--fetch` produces -- and this is the quieter half of the two, because
+        the file it describes sets every confidence number rather than announcing itself as a
+        changed checkpoint.
+        """
+        self.weights.write_bytes(GOOD)
+        self.config.write_bytes(CONFIG.replace(b'"temperature": 1.0', b'"temperature": 9.9'))
+        path = self.write_manifest(files=self.recorded_files)
+        code, out = self.run_script(path, "--record")
+        self.assertEqual(code, 1, out)
+        self.assertIn("refusing to record", out)
+        after = self.read_manifest(path)
+        self.assertEqual(after["revision"], OLD_REVISION, "the pin must not move")
+        self.assertEqual(after["checkpoints"][0]["files"], self.recorded_files,
+                         "a refused record must not write the new sibling digest either")
+
+        # With the pin those hashes were measured at, the same command records both.
+        code, out = self.run_script(path, "--record", "--revision", NEW_REVISION)
+        self.assertEqual(code, 0, out)
+        after = self.read_manifest(path)
+        self.assertEqual(after["revision"], NEW_REVISION)
+        self.assertNotEqual(after["checkpoints"][0]["files"]["rl_agent_config.json"],
+                            self.recorded_files["rl_agent_config.json"])
+
+    def test_record_fills_in_an_unrecorded_sibling_without_a_revision(self):
+        """The #1578 gap stays fillable: a name with no prior digest has not moved.
+
+        Recording the files beside the weights on a machine that holds them is the whole point
+        of that map, and it must not need a pin to state what was never recorded.
+        """
+        self.weights.write_bytes(GOOD)
+        path = self.write_manifest(files={"rl_agent_config.json": digest_of(CONFIG)})
+        code, out = self.run_script(path, "--record")
+        self.assertEqual(code, 0, out)
+        self.assertIn("re-recorded", out)
+        self.assertEqual(self.read_manifest(path)["checkpoints"][0]["files"],
+                         self.recorded_files, "the tokenizer's digest joined the map")
+
     def test_record_with_a_revision_stamps_the_pin_and_the_hashes_together(self):
         self.weights.write_bytes(MOVED)
         path = self.write_manifest()

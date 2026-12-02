@@ -24,8 +24,8 @@ A mismatch is reported, not hidden: if the weights really did change, the manife
 re-recording *and* re-pinning (`--record --revision <sha>`). The hashes and the pin are one
 fact, not two: recording new hashes under the old pin does not converge, because the next
 `--fetch` on a clean machine downloads that old revision and fails exactly the same way. So
-`--record` refuses when a hash moved and no `--revision` was given, rather than writing a
-manifest no download can satisfy.
+`--record` refuses when any recorded hash moved -- the weights' own or one in its `files` map --
+and no `--revision` was given, rather than writing a manifest no download can satisfy.
 """
 import argparse
 import fnmatch
@@ -196,12 +196,22 @@ def main():
         digest = sha256(path)
         dirpath = os.path.dirname(path)
         if args.record:
-            if size != entry["bytes"] or digest != entry["sha256"]:
+            # A sibling's digest is a hash under the pin exactly as the weights' own is, so a
+            # config that changed upstream moves the manifest away from its revision just the
+            # same -- and it is the file whose change is silent, the one an entry records
+            # precisely because editing it moves every confidence number. A name with no prior
+            # digest is not a move: that is the gap `--record` exists to fill on a machine that
+            # holds the weights.
+            was = entry.get("files") or {}
+            files = {name: {"bytes": os.path.getsize(os.path.join(dirpath, name)),
+                            "sha256": sha256(os.path.join(dirpath, name))}
+                     for name in runtime_files(dirpath, skip=(entry["file"],))}
+            if (size != entry["bytes"] or digest != entry["sha256"]
+                    or any(name in files and files[name]["sha256"] != before["sha256"]
+                           for name, before in was.items())):
                 moved.append(entry["name"])
             entry["bytes"], entry["sha256"] = size, digest
-            entry["files"] = {name: {"bytes": os.path.getsize(os.path.join(dirpath, name)),
-                                     "sha256": sha256(os.path.join(dirpath, name))}
-                              for name in runtime_files(dirpath, skip=(entry["file"],))}
+            entry["files"] = files
             recorded.append("%s (%d files)" % (entry["name"], 1 + len(entry["files"])))
             # Recording an incomplete checkpoint writes the damage into the manifest as the new
             # truth, the same trap the failure banner below steers truncated weights away from.

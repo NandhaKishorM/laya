@@ -856,6 +856,6 @@ describe("local $ref, as Python does", () => {
     expect(refError({ $ref: "#/$defs/Node" })).toThrowError("properties.a: nested objects are not supported; flatten the schema");
     // an unsupported definition is reported as resolved, not as the `$ref` that named it
     const nullDef = { type: "object", properties: { a: { $ref: "#/$defs/X" } }, $defs: { X: { type: "null" } } };
-    expect(() => planFromJsonSchema(nullDef)).toThrowError('properties.a: unsupported schema {"type":"null"}');
+    expect(() => planFromJsonSchema(nullDef)).toThrowError("properties.a: unsupported schema {'type': 'null'}");
   });
 });

@@ -23,6 +23,7 @@ import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, Sequ
 import type { Batch, SessionProvider } from "./providers.js";
 import type { OptionStabilityReport } from "./option-stability.js";
 import { predictLong, recordLongResults, finishLongResults, isLongCall, type LongPredictOptions, type LongResult } from "./predict-long.js";
+import { pyRepr, readCalibrationPayload, temperatureRejected, type CalibrationPayload } from "./common.js";
 export type { LongPredictOptions, LongResult, LongUsage, LongAnswer, LongWindow } from "./predict-long.js";
 import { encodeWithData, parseTokenizerJson, type TokenizerLike } from "./tokenizer.js";
 import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
@@ -134,6 +135,16 @@ export interface AgentOptions {
   /** Optional histogram-binning map applied to answer_confidence. */
   binning_map?: BinningMap | null;
   binningMap?: BinningMap | null;
+  /**
+   * A parsed calibration file, as Python's `Agent.save_calibration` writes it (`JSON.parse` the
+   * file and pass the value). Installed last, as Python's `load_calibration` is: its
+   * `temperature`, `temperature_by_options` and `binning_map` replace the checkpoint's and any
+   * given above, a file with no `binning_map` clears the map, and language overrides keep the
+   * checkpoint's temperatures. A bad shape or binning value throws with Python's message; an
+   * unusable temperature is clamped with a warning. The version-2 checkpoint identity check is
+   * not made: this port is not given the model id it compares.
+   */
+  calibration?: unknown;
   /**
    * Per-language temperature overrides, keyed by language code; keys are normalised to
    * their base subtag (`de-AT` -> `de`), matching Python `Agent(lang_temperatures=...)`.
@@ -545,6 +556,33 @@ export class Agent extends HookRegistry {
           Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
         ),
       };
+    }
+    if (opts.calibration !== undefined) this.installCalibration(readCalibrationPayload(opts.calibration));
+  }
+
+  /** Python `calibrate._install_temperatures` plus the binning map, from a validated payload. */
+  private installCalibration(cal: CalibrationPayload): void {
+    this.temperatureRaw = cal.temperature;
+    this.temperature = cal.temperature.map((t) => clampTemperature(t));
+    this.temperatureByOptionsRaw = cal.temperatureByOptions;
+    this.temperatureByOptions = Object.fromEntries(
+      Object.entries(cal.temperatureByOptions).map(([k, v]) => [k, clampTemperature(v)]),
+    );
+    (this as { binningMap: BinningMap | null }).binningMap = cal.binningMap;
+    const entries: Array<[string, unknown, number]> = [
+      ...cal.temperature.map((t, i) => [`temperature[${i}]`, t, this.temperature[i]] as [string, unknown, number]),
+      ...Object.entries(cal.temperatureByOptions).map(
+        ([k, v]) => [k, v, this.temperatureByOptions[k]] as [string, unknown, number],
+      ),
+    ];
+    const rejected = entries
+      .filter(([, raw, applied]) => temperatureRejected(raw, applied))
+      .map(([name, raw, applied]) => `${name}=${pyRepr(raw)} -> ${applied}`);
+    if (rejected.length > 0) {
+      console.warn(
+        `laya: calibration temperatures are invalid or outside [${TEMP_MIN}, ${TEMP_MAX}]; ` +
+          `using ${rejected.join(", ")}. Treat confidence from the affected entries as uncalibrated.`,
+      );
     }
   }
 
@@ -966,6 +1004,8 @@ export class Agent extends HookRegistry {
       numThreads?: number;
       /** Per-language temperature overrides; see AgentOptions.lang_temperatures. */
       lang_temperatures?: AgentOptions["lang_temperatures"];
+      /** A parsed calibration file; see AgentOptions.calibration. */
+      calibration?: unknown;
       /** Optional commit SHA/branch/tag to fetch; omitted uses the Hub default and existing cache. */
       revision?: string | null;
       /**
@@ -1036,6 +1076,8 @@ export class Agent extends HookRegistry {
         `Incompatible model: tokenizer.json is missing or invalid in ${JSON.stringify(dir)}: ${String(error)}`,
       );
     }
-    return new Agent({ provider, tok, cfg, revision, lang_temperatures: opts?.lang_temperatures });
+    return new Agent({
+      provider, tok, cfg, revision, lang_temperatures: opts?.lang_temperatures, calibration: opts?.calibration,
+    });
   }
 }

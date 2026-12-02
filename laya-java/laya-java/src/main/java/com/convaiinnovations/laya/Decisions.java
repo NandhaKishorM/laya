@@ -691,8 +691,10 @@ public final class Decisions {
         for (String[] local : locals) {
             Object defs = root.get(local[1]);
             if (((String) ref).startsWith(local[0]) && defs instanceof Map) {
-                Object target = ((Map<String, Object>) defs)
-                        .get(((String) ref).substring(local[0].length()));
+                // Python's _unescape_pointer_token: '~1' is '/', then '~0' is '~'; the suffix is one key.
+                String name = ((String) ref).substring(local[0].length())
+                        .replace("~1", "/").replace("~0", "~");
+                Object target = ((Map<String, Object>) defs).get(name);
                 if (target instanceof Map) {
                     found = (Map<String, Object>) target;
                 }

@@ -453,6 +453,26 @@ describe("hook registry and normalisation", () => {
     expect(() => normaliseHooks(undefined, 42 as never)).toThrow(/onPredictStart must be callable/);
   });
 
+  // hooks.json `normalise_refusals`: "an event attribute that is not callable" is refused by
+  // Python (`hooks entry _NotCallable.on_predict_start must be callable, got str`), not dropped.
+  it("rejects a hook whose event attribute is not callable, as Python does", () => {
+    const pending = Promise.resolve();
+    expect(() => normaliseHooks({ onPredictStart: () => {}, onPredictEnd: pending } as never)).toThrow(
+      new TypeError("hooks entry Object.onPredictEnd must be callable, got Promise"),
+    );
+    class NotCallable {
+      onPredictStart = "x";
+    }
+    expect(() => normaliseHooks([new NotCallable()] as never)).toThrow(
+      new TypeError("hooks entry NotCallable.onPredictStart must be callable, got string"),
+    );
+    const reg = new HookRegistry();
+    expect(() => reg.addHook({ onError: () => {}, onEvict: 1 } as never)).toThrow(/onEvict must be callable/);
+    expect(reg.hooks).toHaveLength(0);
+    // An absent event is still an absent event.
+    expect(normaliseHooks({ onPredictStart: () => {}, onPredictEnd: undefined } as never)).toHaveLength(1);
+  });
+
   it("addHook/removeHook chain and withHooks scopes async callbacks", async () => {
     const reg = new HookRegistry();
     const hits: string[] = [];

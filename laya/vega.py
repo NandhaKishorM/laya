@@ -1186,11 +1186,13 @@ class Router:
         router.predict(state, questions)            # -> picks, and says which under "routing"
 
     The rule, in order: an ``image``, ``audio`` or ``video`` goes to vega (the encoder has no eyes or
-    ears); a state longer than the fast model's context goes to vega (73k against 512 or
+    ears); a Router with no ``fast`` model attached sends everything to vega (there is nothing
+    else to send it to); a state longer than the fast model's context goes to vega (73k against 512 or
     1,024); non-English or non-Latin text goes to vega (the universal reader is multilingual,
     and laya's own English checkpoint collapses on non-Latin scripts); a question with a
     fitted head on vega goes to vega (that is what the labels bought); everything else goes to
-    the fast model. ``model=`` forces one. The result carries ``routing = {"model", "reason"}``
+    the fast model. ``model=`` forces one, except that ``model="fast"`` with an image, audio or
+    video raises ``ValueError``. The result carries ``routing = {"model", "reason"}``
     in the shape ``laya.Router`` already returns, so a caller switching from that class reads
     nothing new.
     """

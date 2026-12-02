@@ -155,7 +155,7 @@ out = router.predict("मुझसे मार्च में दो बार
 print(out["routing"]["model"])   # vega: non-English goes to the reader
 ```
 
-The rule, in order: an image or audio goes to vega; text longer than the fast model's context goes to vega; non-English or non-Latin text goes to vega; a question with a fitted head goes to vega; everything else goes to the encoder. `model="vega"` or `model="fast"` forces one.
+The rule, in order: an image, audio or video goes to vega; a `Router` with no fast model attached sends everything to vega; text longer than the fast model's context goes to vega; non-English or non-Latin text goes to vega; a question with a fitted head goes to vega; everything else goes to the encoder. `model="vega"` or `model="fast"` forces one, except that `model="fast"` with an image, audio or video raises `ValueError`.
 
 **Images, speech, video, long documents.** The questions and the answer shape do not change with the input:
 

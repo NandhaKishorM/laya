@@ -1521,6 +1521,14 @@ class Router(HookRegistry):
         scan = _SCAN.get()
         if scan is not None:
             _SCAN.set(None)
+
+        def notify_error(exc):
+            ctx.error = exc
+            try:
+                dispatch(active, "on_error", ctx, raise_errors=raise_errors, lock=self._hooks_lock, timeout=timeout)
+            except BaseException as hook_exc:
+                exc.__context__ = hook_exc
+
         try:
             # Per-call hooks apply to the whole call, including on_route inside route().
             decision = self.route(state, questions, model=model, task=task, lang=lang,
@@ -1588,24 +1596,32 @@ class Router(HookRegistry):
                     if isinstance(result, dict):
                         result.setdefault("routing", dict(decision))
         except BaseException as exc:
-            ctx.error = exc
-            try:
-                dispatch(active, "on_error", ctx, raise_errors=raise_errors, lock=self._hooks_lock, timeout=timeout)
-            except BaseException as hook_exc:
-                exc.__context__ = hook_exc
+            notify_error(exc)
             raise
         finally:
             ctx.elapsed_ms = (time.perf_counter() - ctx.started_at) * 1000.0
-            if ctx.results is not None:
-                ctx.usage = aggregate_usage(ctx.results)
-                apply_confidence_gate(ctx.results, mc)
             try:
-                dispatch(active, "on_predict_end", ctx, raise_errors=raise_errors, lock=self._hooks_lock, timeout=timeout)
-            except BaseException as hook_exc:
-                if ctx.error is not None:
-                    ctx.error.__context__ = hook_exc
-                else:
+                if ctx.results is not None:
+                    ctx.usage = aggregate_usage(ctx.results)
+                    apply_confidence_gate(ctx.results, mc)
+            except BaseException as exc:
+                if ctx.error is None:
+                    notify_error(exc)
                     raise
+                # A secondary result error must not replace the prediction failure.
+                if exc is not ctx.error:
+                    if exc.__context__ is ctx.error:
+                        exc.__context__ = None
+                    ctx.error.__context__ = exc
+            finally:
+                try:
+                    dispatch(active, "on_predict_end", ctx, raise_errors=raise_errors,
+                             lock=self._hooks_lock, timeout=timeout)
+                except BaseException as hook_exc:
+                    if ctx.error is not None:
+                        ctx.error.__context__ = hook_exc
+                    else:
+                        raise
         return ctx.results[0]
 
     def predict_long(self, state: Union[str, dict, list], questions: Dict[str, Any],

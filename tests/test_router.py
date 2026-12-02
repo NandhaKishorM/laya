@@ -1180,6 +1180,49 @@ check("run_ids/on_route is not the prediction's run_id",
       {rid for e, rid in _cold if e == "on_route"} == {rid for e, rid in _cold
                                                       if e.startswith("on_predict")}, False)
 
+
+def _check_cached_usage_failure(*, tokens, start_failure=None):
+    events = []
+    end_usage = []
+
+    class Cache:
+        def on_predict_start(self, ctx):
+            events.append(("start", ctx.run_id, None))
+            ctx.skip([{"answers": [], "usage": {"input_tokens": tokens}}])
+            if start_failure is not None:
+                raise start_failure
+
+        def on_error(self, ctx):
+            events.append(("error", ctx.run_id, ctx.error))
+
+        def on_predict_end(self, ctx):
+            events.append(("end", ctx.run_id, ctx.error))
+            end_usage.append(ctx.usage)
+
+    router = Router(hooks=[Cache()], hooks_raise=True)
+    router.attach("english", _Stub("english"))
+    try:
+        router.predict("cached text", Q_GENERIC, model="english")
+    except (ValueError, RuntimeError) as error:
+        if start_failure is None:
+            check("cached usage failure propagates the parse error", type(error), ValueError)
+        else:
+            check("cached result processing preserves the start hook failure", error, start_failure)
+        check("cached usage failure runs error and end", [name for name, _, _ in events],
+              ["start", "error", "end"])
+        check("cached usage failure shares the start run_id", len({run_id for _, run_id, _ in events}), 1)
+        check("cached usage hooks receive the caller's error", [exc for _, _, exc in events],
+              [None, error, error])
+        check("end hook receives valid cached usage even on failure", end_usage,
+              [{"input_tokens": 7, "output_tokens": 0}] if tokens == 7 else [None])
+    else:
+        check("cached usage failure propagates to the caller", False, True)
+
+
+_check_cached_usage_failure(tokens="unknown")
+_check_cached_usage_failure(tokens=7, start_failure=RuntimeError("start hook failed"))
+_check_cached_usage_failure(tokens="unknown", start_failure=RuntimeError("start hook failed"))
+
 with open(os.path.join(_ROOT, "docs", "hooks", "tracing.md"), encoding="utf-8") as _trace_file:
     _trace_page = _trace_file.read()
 check("run_ids/tracing.md keeps the run_id bullet the gate reads",

@@ -800,8 +800,10 @@ class LayaAgnoGuardrail:
             message: A plain string, Agno ``RunResponse``, or dict.
 
         Returns:
-            The original *message* when it passes (``"raise"`` / ``"annotate"``
-            mode), the *rejection_message* string or annotated dict otherwise.
+            The original *message* when it passes (``"raise"`` / ``"filter"``
+            mode), the *rejection_message* string otherwise. ``"annotate"`` mode
+            always returns the annotated dict, pass or fail, with
+            ``guardrail["passed"]`` carrying the verdict.
 
         Raises:
             LayaAgnoGuardrailError: In ``"raise"`` mode when a violation is

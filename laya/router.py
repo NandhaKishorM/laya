@@ -283,6 +283,21 @@ def _english_from_code(value: Any) -> Optional[bool]:
     return primary in _ENGLISH_SUBTAGS
 
 
+def _takes_kwarg(fn, name: str) -> bool:
+    """Whether `fn` can be given `name=` as a keyword, read from its signature.
+
+    The general form of `_takes_lang` below, which is this with `name="lang"`; everything that
+    docstring argues about the parameter kind and about a signature `inspect` cannot read applies
+    here unchanged, because this is the same body.
+    """
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except Exception:                      # see `_takes_lang`: any failure to introspect means "unknown"
+        return True
+    return any((p.name == name and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY))
+               or p.kind is p.VAR_KEYWORD for p in params)
+
+
 def _takes_lang(fn) -> bool:
     """Whether `fn` can be given `lang=` as a keyword, read from its signature.
 
@@ -303,12 +318,7 @@ def _takes_lang(fn) -> bool:
       awkward to introspect. (A `__call__` object is not this case: `inspect` reads its `__call__`
       and it is handled like any other signature.)
     """
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except Exception:                      # see above: any failure to introspect means "unknown"
-        return True
-    return any((p.name == "lang" and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY))
-               or p.kind is p.VAR_KEYWORD for p in params)
+    return _takes_kwarg(fn, "lang")
 
 
 class _ScanLong:
@@ -1571,14 +1581,21 @@ class Router(HookRegistry):
                             result = agent.predict(ctx.states[0], ctx.questions, lang=effective_lang,
                                                    image=image, audio=audio, video=video, **overrides)
                         else:
-                            try:
+                            # `lang` is passed only to a `system_one` whose signature takes it, the
+                            # way `_ScanLong.run` decides it for `predict_long`. This used to retry
+                            # on a `TypeError` whose text mentioned `lang`, and matching the text
+                            # cannot tell `system_one` refusing the keyword from an inner helper
+                            # deeper inside it refusing one: measured, an agent whose helper raised
+                            # `_inner() got an unexpected keyword argument 'lang'` was called twice
+                            # and reported the second call's error, and one that only reached the
+                            # helper when `lang` was set answered the retry with the caller's
+                            # language silently dropped. Nothing is caught now, so the agent's own
+                            # error is the caller's to see.
+                            if _takes_lang(agent.system_one):
                                 result = agent.system_one(ctx.states[0], ctx.questions,
                                                           lang=effective_lang, **overrides)
-                            except TypeError as e:
-                                if "unexpected keyword argument 'lang'" in str(e):
-                                    result = agent.system_one(ctx.states[0], ctx.questions, **overrides)
-                                else:
-                                    raise
+                            else:
+                                result = agent.system_one(ctx.states[0], ctx.questions, **overrides)
                 finally:
                     _SKIP_DEFAULTS.reset(skip)
                 if scan is not None:
@@ -2008,34 +2025,29 @@ class Router(HookRegistry):
                 for group in question_groups:
                     items = group["items"]
                     batch_kwargs = dict(group["overrides"])
-                    if group["lang"] is not None:
+                    # Each optional argument is passed only when on and only to a `predict_batch`
+                    # whose signature takes it -- agents attached via `attach()` may predate either
+                    # knob (#294) -- which is how `_ScanLong.run` decides it for `predict_long`.
+                    # This used to pass both and strip whichever one a `TypeError`'s text named,
+                    # and matching the text cannot tell `predict_batch` refusing the keyword from
+                    # an inner helper deeper inside it refusing one: measured, an agent whose
+                    # helper raised `_inner() got an unexpected keyword argument 'lang'` ran the
+                    # whole batch twice and reported the second run's error, and one that only
+                    # reached the helper when `lang` was set answered the retry with the requests'
+                    # language silently dropped. Nothing is caught now, so the agent's own error is
+                    # the caller's to see.
+                    if group["lang"] is not None and _takes_kwarg(agent.predict_batch, "lang"):
                         batch_kwargs["lang"] = group["lang"]
-                    if sort_by_length:
-                        # Passed only when on, as the token-budget overrides are: agents attached
-                        # via `attach()` may predate the knob (#294).
+                    if sort_by_length and _takes_kwarg(agent.predict_batch, "sort_by_length"):
                         batch_kwargs["sort_by_length"] = True
                     skip = _SKIP_DEFAULTS.set(True)
                     try:
-                        while True:
-                            try:
-                                batch_results = agent.predict_batch(
-                                    [ctx.states[0] for _, ctx in items],
-                                    group["questions"],
-                                    batch_size=batch_size,
-                                    **batch_kwargs,
-                                )
-                                break
-                            except TypeError as e:
-                                # An older agent may predate both optional arguments. Remove
-                                # only the one it refused, preserving any supported argument;
-                                # each removal bounds the retry to at most two extra calls.
-                                for kwarg in ("lang", "sort_by_length"):
-                                    if kwarg in batch_kwargs and \
-                                            "unexpected keyword argument '%s'" % kwarg in str(e):
-                                        batch_kwargs.pop(kwarg)
-                                        break
-                                else:
-                                    raise
+                        batch_results = agent.predict_batch(
+                            [ctx.states[0] for _, ctx in items],
+                            group["questions"],
+                            batch_size=batch_size,
+                            **batch_kwargs,
+                        )
                     finally:
                         _SKIP_DEFAULTS.reset(skip)
 

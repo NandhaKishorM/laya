@@ -468,7 +468,7 @@ These are used internally and are stable, but most users do not need them.
 ```python
 HOOK_EVENTS          # tuple of the six event names; the set hooks= is validated against
 normalise_hooks(hooks=None, on_predict_start=None, on_predict_end=None) -> list
-dispatch(hooks, event, ctx, *, raise_errors=True, lock=None) -> None
+dispatch(hooks, event, ctx, *, raise_errors=True, lock=None, timeout=None) -> None
 aggregate_usage(results) -> {"input_tokens": int, "output_tokens": int}
 ```
 

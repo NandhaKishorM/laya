@@ -121,11 +121,12 @@ def _enum_field(path: str, name: str, values: Sequence[Any], description: Option
         raise SchemaError("%s: %d options exceeds MAX_OPTIONS=%d" % (path, len(values), MAX_OPTIONS))
     if not values:
         raise SchemaError("%s: 'enum' must not be empty" % path)
-    if all(isinstance(v, bool) for v in values) and len(set(values)) == 2:
-        return _noul_field(path, name, description)
+    # Check duplicate labels before collapsing a two-valued boolean enum to a noul.
     options = [(_choice_label(v), v) for v in values]
     if len({label for label, _ in options}) != len(options):
         raise SchemaError("%s: enum values produce duplicate choice labels" % path)
+    if all(isinstance(v, bool) for v in values) and len(set(values)) == 2:
+        return _noul_field(path, name, description)
     criteria = {label: None for label, _ in options}
     question = {
         "type": "choice",

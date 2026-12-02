@@ -269,6 +269,21 @@ try:
 except SchemaError as exc:
     check("reject/colliding enum names the field", str(exc),
           "properties.x: enum values produce duplicate choice labels")
+# Repeated enum values must be rejected for booleans as they are for other labels.
+for repeated in ([True, False, True], [False, True, False], [True, False, False, True],
+                 [True, True], [False, False], ["a", "b", "a"]):
+    check_raises("reject/repeated enum value %r" % (repeated,), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"enum": repeated}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"enum": [True, False, True]}}})
+except SchemaError as exc:
+    check("reject/repeated boolean enum names the field and the same rule", str(exc),
+          "properties.x: enum values produce duplicate choice labels")
+# Distinct two-valued boolean enums still map to a noul in either order.
+for honest in ([True, False], [False, True]):
+    check("accept/two-valued boolean enum %r is still a noul" % (honest,),
+          questions_from_json_schema({"type": "object", "properties": {"x": {"enum": honest}}})
+          ["x"]["type"], "noul")
 # A JSON 'enum' is an array. A bare scalar used to leak TypeError from len(), and a bare string
 # silently split into per-character options; both must now raise a SchemaError naming the path.
 for scalar in (5, 1.5, True, None, "abc"):

@@ -1144,3 +1144,25 @@ def test_vega_agent_installs_the_hook_policies_it_is_given(monkeypatch):
     concurrent = lv.VegaAgent(vegaml=True)
     assert concurrent.hooks_raise is True and concurrent.hooks_timeout is None
     assert concurrent.hooks_concurrent is True and concurrent._hooks_lock is None
+
+
+@pytest.mark.parametrize("option, value", [("compile_warmup", False), ("compile_cache", True),
+                                           ("compile_mode", "reduce-overhead")])
+def test_a_compile_option_keeps_load_on_the_classic_encoder(monkeypatch, option, value):
+    # `load()` decides the engine from its own arguments, and the three compile options are the
+    # `_CLASSIC_ONLY` ones whose default is not falsy. They were filtered by truthiness alone, so
+    # `load(compile_cache=True)` and `load(compile_warmup=False)` returned a VegaAgent -- which
+    # takes none of them -- while the same arguments to `laya.Agent(...)` selected the classic
+    # encoder. Measured before the fix: both came back as VegaAgent.
+    import laya.agent as la
+
+    _vegaml_present(monkeypatch)
+    monkeypatch.setattr(lv.VegaAgent, "__init__", lambda self, *a, **k: None)
+    built = []
+    monkeypatch.setattr(la, "Agent", lambda *a, **k: built.append(k) or "classic")
+    assert la.wants_vega((), {option: value}) is False, "Agent(...) already goes classic"
+    assert laya.load(**{option: value}) == "classic"
+    assert built[0][option] == value
+    # The untouched defaults still reach vega, `compile_mode`'s truthy "default" included.
+    assert isinstance(laya.load(), lv.VegaAgent)
+    assert isinstance(laya.load(compile_mode="default"), lv.VegaAgent)

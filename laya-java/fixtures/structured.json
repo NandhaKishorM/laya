@@ -260,6 +260,80 @@
       ]
     },
     {
+      "case": "const-false-is-a-one-option-choice",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "off": {
+            "const": false
+          }
+        }
+      },
+      "questions": {
+        "off": {
+          "type": "choice",
+          "instructions": "What is `off`?",
+          "criteria": {
+            "false": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "off",
+          "kind": "choice",
+          "options": [
+            [
+              "false",
+              false
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "mixed-enum-labels-a-boolean-as-json",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ans": {
+            "enum": [
+              true,
+              "maybe"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "ans": {
+          "type": "choice",
+          "instructions": "What is `ans`?",
+          "criteria": {
+            "true": null,
+            "maybe": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "ans",
+          "kind": "choice",
+          "options": [
+            [
+              "true",
+              true
+            ],
+            [
+              "maybe",
+              "maybe"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
       "case": "integer-is-a-score",
       "schema": {
         "type": "object",
@@ -2270,6 +2344,66 @@
       "values": {}
     },
     {
+      "case": "const-false-projects-to-false",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "off": {
+            "const": false
+          }
+        }
+      },
+      "answers": {
+        "off": {
+          "type": "choice",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "choice": "false",
+          "probabilities": {
+            "false": 1.0
+          }
+        }
+      },
+      "values": {
+        "off": false
+      }
+    },
+    {
+      "case": "mixed-enum-true-label-projects-to-the-boolean",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ans": {
+            "enum": [
+              true,
+              "maybe"
+            ]
+          }
+        }
+      },
+      "answers": {
+        "ans": {
+          "type": "choice",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "choice": "true",
+          "probabilities": {
+            "true": 0.9,
+            "maybe": 0.1
+          }
+        }
+      },
+      "values": {
+        "ans": true
+      }
+    },
+    {
       "case": "score-is-argmax-plus-minimum",
       "schema": {
         "type": "object",
@@ -2762,6 +2896,21 @@
     }
   ],
   "refusals": [
+    {
+      "case": "enum-of-one-boolean-twice",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "flag": {
+            "enum": [
+              true,
+              true
+            ]
+          }
+        }
+      },
+      "error": "properties.flag: enum values produce duplicate choice labels"
+    },
     {
       "case": "free-string",
       "schema": {

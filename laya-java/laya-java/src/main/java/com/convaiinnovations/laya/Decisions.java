@@ -547,24 +547,23 @@ public final class Decisions {
         if (values.isEmpty()) {
             throw new SchemaException(path + ": 'enum' must not be empty");
         }
-        boolean allBoolean = true;
-        for (Object value : values) {
-            allBoolean &= value instanceof Boolean;
-        }
-        if (allBoolean) {
-            // An enum of nothing but booleans is a noul, not a two-option choice: the labels
-            // would be "True"/"False" and the head would be asked to pick between them.
-            return noulField(name, description);
-        }
         List<Option> options = new ArrayList<>(values.size());
         Set<String> labels = new LinkedHashSet<>();
         for (Object value : values) {
-            String label = value == null ? "null" : pythonStr(value);
+            // As Python's _choice_label: a boolean is "true"/"false", not str(True) "True".
+            String label = value == null ? "null"
+                    : value instanceof Boolean ? value.toString() : pythonStr(value);
             options.add(new Option(label, value));
             labels.add(label);
         }
         if (labels.size() != options.size()) {
             throw new SchemaException(path + ": enum values produce duplicate choice labels");
+        }
+        // Only two distinct booleans are a noul. A const false is a one-option choice: as a noul
+        // its answer could come back true, a value the schema forbids.
+        if (values.size() == 2 && values.get(0) instanceof Boolean
+                && values.get(1) instanceof Boolean) {
+            return noulField(name, description);
         }
         Map<String, Object> criteria = new LinkedHashMap<>();
         for (Option option : options) {

@@ -306,28 +306,24 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
 
+## What's new in 0.5.11
+
+* **`laya.load` refuses options it used to drop in silence**: PyTorch-only options with
+  `backend="onnx"` (#1615), `onnx_path` without `backend="onnx"` (#1616) and classic-encoder options
+  on the vega path (#1619) now raise `ValueError`. The compile options keep `load` on the classic
+  encoder (#1611), and vega gets `hooks_raise`, `hooks_concurrent` and `hooks_timeout` (#1610).
+* **Schema answers stay inside the schema**: a `score` level outside the field, or an answer object
+  without the keys its field reads, is left out instead of projected (#1567, #1568).
+* **`ONNXAgent`** works in a `with` block (#1617) and checks its temperatures and option layout at
+  load (#1569, #1614). Checkpoint configs saved with a UTF-8 BOM load (#1612).
+* **`verify/checkpoints.py`** checks every file a checkpoint needs, not only the weights (#1578).
+* **TypeScript and Java match Python** on rounding (#1580-#1582), the confidence gate (#1556),
+  calibration files (#1557) and out-of-field choices (#1559), plus 23 documentation corrections.
+
 ## What's new in 0.5.7
 
 * Three helpers that loaded a separate package are removed, and laya now needs vegaml 0.20 or later.
   Nothing else changes.
-
-## What's new in 0.5.6
-
-* **Schema answers stay inside the schema** (#1544): a `choice` answer that matches none of a field's
-  options is left out instead of passed through, and booleans are labelled `true`/`false`, the way the
-  TypeScript port already did.
-* **`laya-serve` warns at startup** when it listens beyond loopback with no `LAYA_API_KEY` set (#1542).
-* **TypeScript port matches Python** on pydantic `Enum` fields (#1531), `ctx.skip()` counts (#1532),
-  `onEvict` from `Router.unload` (#1533), lists of predict hooks (#1534) and `withHooks` cleanup (#1540).
-* **Rust:** a caller can pass its own ONNX Runtime environment (#1539). **C++:** ONNX Runtime 1.30.0
-  now comes from Microsoft's NuGet package, checked by SHA-512 (#1541).
-* **Research:** vega's accuracy against where the evidence sits in a long document (#1538).
-
-From 0.5.5: the paper is cited at the top of this README
-([doi:10.20944/preprints202611.0781.v1](https://doi.org/10.20944/preprints202611.0781.v1)).
-
-From 0.5.3: a choice label comes back exactly as you wrote it on the new engine (#1519), and short
-unaccented Spanish and Portuguese route to the multilingual checkpoint (#1526).
 
 ## Where to go next
 

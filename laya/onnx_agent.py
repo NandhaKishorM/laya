@@ -283,6 +283,41 @@ class ONNXAgent(HookRegistry):
         if calibration:
             self.load_calibration(calibration)
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        # `Agent` is a context manager (`agent.py:2077-2094`), so `with laya.load(...) as agent:`
+        # is the documented shape -- `examples/evals/teacher_agreement.py:211` is written that
+        # way -- and it raised `TypeError: 'ONNXAgent' object does not support the context
+        # manager protocol` the moment a caller swapped the backend. Mirror `Agent.__exit__`:
+        # drop the one heavy object this runtime owns, force a collection, swallow anything the
+        # cleanup itself raises, and return False so the `with` body's exception still
+        # propagates. The session is what holds the memory here (its CUDA arena included), and
+        # onnxruntime frees that with the session rather than through a torch allocator, so
+        # there is no `torch.cuda.empty_cache()` equivalent to call for it.
+        if getattr(self, "session", None) is not None:
+            del self.session
+            self.session = None
+        try:
+            import gc
+            gc.collect()
+        except Exception:
+            pass
+        return False
+
+    def __repr__(self) -> str:
+        # `Agent.__repr__` names its model id and the device it runs on. The ONNX equivalent of
+        # the device is the execution provider onnxruntime actually chose -- there is no
+        # `device=` to echo back, and the provider is the one thing that tells a CPU session from
+        # a CUDA one. Read it as defensively as `Agent` reads `device`: a released session (after
+        # `__exit__`) and a hand-built instance both still have to repr.
+        try:
+            provider = self.session.get_providers()[0]
+        except Exception:
+            provider = None
+        return "ONNXAgent(model_id=%r, provider=%s)" % (self.model_id, provider)
+
     def load_calibration(self, path: str) -> None:
         """Read a JSON map written by `save_calibration` onto this agent.
 

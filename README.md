@@ -59,8 +59,6 @@ out = agent.predict("We were billed twice for March. Refund it today or we cance
 out["answers"]["department"]["choice"]     # 'billing', with probabilities, a prediction set and abstain
 ```
 
-**Continuous learning: [embedding.in](https://embedding.in).** vega, our decision engine that keeps learning from your LLM's answers and your people's corrections, and asks the LLM less over time. Use it as a hosted API, or license it to run on your own CPUs.
-
 Python 3.10 or newer. Optional extras (HTTP server, MCP, LangChain, ONNX, images, audio), `uv`, GPU builds and per-platform steps are in [Installation details](#installation-details).
 
 ## What it does
@@ -94,8 +92,6 @@ The input is placed as a particle in a small decision space where every candidat
 **Where it loses.** Zero-shot on generic public suites a large hosted model leads. As a prompt-injection gate on real traffic (ToxicChat, 1.8% attacks), Jev untaught catches 79.1% at 0.3% refused against 73.0% at 0.7% for a fitted head. The benchmarks further down are for the classic encoder checkpoints.
 
 <sub>Under the hood the new engine comes from [vegaml](https://github.com/NandhaKishorM/vegaml), installed with laya. For the classic encoder, name it (`laya.Agent("convaiinnovations/laya")`) or pass `vegaml=False`.</sub>
-
-> **From Embedding Space: [vega, a decision engine that keeps learning](https://embedding.in).** Point your LLM client's base URL at vega: it answers your app's routine decisions, learns from every LLM answer and every correction your people make, and asks the LLM less over time (99% to 40% of calls across 3,000 requests, at the LLM's accuracy). It runs on a small CPU, and banks and regulated teams can license it for their own machines. Also: [team rules for AI coding agents](https://embedding.in/team-rules). [Get a key](https://platform.embedding.in) · [Docs](https://platform.embedding.in/docs) · [Enterprise licence](https://embedding.in/#enterprise)
 
 **Multilingual, non-autoregressive System 1 decision engine.** Typed decisions over 100+ languages in a single forward pass — 33 ms — trained with reinforcement learning against strictly proper scoring rules (RLCD), with a router that picks the right checkpoint per request.
 

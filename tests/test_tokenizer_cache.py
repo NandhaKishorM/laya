@@ -25,6 +25,49 @@ def check(name, got, want):
         FAIL.append("%s: got %r, want %r" % (name, got, want))
 
 
+def _symlinks_available():
+    """Probe `os.symlink` for real: the privilege decides this, not the platform.
+
+    Every check below needs the HuggingFace `blobs/` + `snapshots/` layout, and that layout IS
+    symlinks -- there is nothing left to test without them. Creating one is privileged on Windows
+    (`OSError: [WinError 1314] A required privilege is not held by the client`) unless Developer
+    Mode or an elevated shell is in play, but Windows that HAS the privilege runs this suite
+    correctly, so `sys.platform` would skip machines that work. Making a link and looking is the
+    only honest question, and it is the same call the fixture below makes.
+    """
+    probe = tempfile.mkdtemp(prefix="laya_symlink_probe_")
+    try:
+        target = os.path.join(probe, "target")
+        with open(target, "w") as handle:
+            handle.write("x")
+        os.symlink(target, os.path.join(probe, "link"))
+        return True
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+
+if not _symlinks_available():
+    REASON = ("os.symlink is refused on this platform, and this suite's subject is the HuggingFace "
+              "snapshot symlink itself (on Windows the privilege needs Developer Mode or an "
+              "elevated shell)")
+    if __name__ == "__main__":
+        # Same shape as the other script suites whose prerequisite is missing (`tests/test_mcp.py`,
+        # `tests/test_mcp_device.py`): say what was skipped and exit 0. Without it the bare
+        # `os.symlink` below ended the run on an uncaught OSError traceback and exit 1 -- a missing
+        # privilege reported as a regression, with no PASS/FAIL summary at all.
+        print("SKIP: " + REASON)
+        sys.exit(0)
+    # Imported, not run: `python -m pytest` collects this file, the module-level `os.symlink` raised
+    # during import, and pytest reported a collection ERROR for the whole file. `sys.exit` is not an
+    # option on this path (pytest turns a module-level SystemExit into an INTERNALERROR), so use the
+    # same module-level skip `tests/test_onnx_export_batch.py` uses to stay out of pytest's process.
+    import pytest as _pytest
+
+    _pytest.skip(REASON, allow_module_level=True)
+
+
 root = tempfile.mkdtemp(prefix="laya_cache_")
 blob_dir = os.path.join(root, "models--x", "blobs")
 snap_dir = os.path.join(root, "models--x", "snapshots", "rev1", "tokenizer")

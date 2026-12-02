@@ -707,7 +707,9 @@ fn the_recorded_min_confidence_cases_reproduce() {
             .into_iter()
             .filter(|case| case.name.starts_with("batch_min_confidence_"))
             .collect();
-        if single.is_empty() || batch.is_empty() {
+        // A shard that recorded no batch family (tools/dump_golden.py --family) holds no batch cases
+        // on purpose; the batch shard replays them.
+        if single.is_empty() || (batch.is_empty() && golden.has_family("batch")) {
             eprintln!(
                 "skip: the '{}' goldens hold no min_confidence cases; regenerate them with \
                  tools/regen_golden.py",

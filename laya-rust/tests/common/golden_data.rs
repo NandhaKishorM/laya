@@ -196,6 +196,16 @@ impl CheckpointGoldenData {
         self.load("meta.json")
     }
 
+    /// Whether this directory recorded the case family `"standard"`, `"batch"` or `"long"`. A
+    /// directory written by `tools/dump_golden.py --family ...` (the CI shards) names the families
+    /// it holds in `meta.json`; a full recording names none and holds all three.
+    pub fn has_family(&self, family: &str) -> bool {
+        match self.meta().get("families").and_then(Value::as_array) {
+            Some(families) => families.iter().any(|f| f.as_str() == Some(family)),
+            None => true,
+        }
+    }
+
     /// Every recorded case, in the order the dump script emitted them.
     pub fn index(&self) -> Vec<GoldenCaseInfo> {
         let doc = self.load("index.json");
@@ -289,9 +299,13 @@ impl CheckpointGoldenData {
         if !self.available() {
             return Vec::new();
         }
-        for info in self.index() {
-            if info.name == "lang_replace_de" {
-                return recorded_lang_table(&self.load_case(&info)["lang_temperatures"]);
+        // The same table is recorded in a case of each family, so a directory that holds only some
+        // of them (the CI shards, see `has_family`) still finds it.
+        const CARRIERS: [&str; 3] = ["lang_replace_de", "batch_lang_region_tag", "long_lang_scan"];
+        let index = self.index();
+        for carrier in CARRIERS {
+            if let Some(info) = index.iter().find(|info| info.name == carrier) {
+                return recorded_lang_table(&self.load_case(info)["lang_temperatures"]);
             }
         }
         Vec::new()

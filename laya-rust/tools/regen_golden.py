@@ -7,6 +7,7 @@ goldens are ALWAYS rewritten, never read as an input or cached.
     python laya-rust/tools/regen_golden.py
     python laya-rust/tools/regen_golden.py --checkpoint routing
     python laya-rust/tools/regen_golden.py --checkpoint repr
+    python laya-rust/tools/regen_golden.py --checkpoint english --family batch
     python laya-rust/tools/regen_golden.py --checkpoint english --artifacts-root D:/laya-artifacts
 
 Install requirements-regen.txt and CPU torch first. The tests discover fused
@@ -42,6 +43,11 @@ FUSED_FILES = [
     os.path.join("tokenizer", "tokenizer.json"), "fixtures.npz",
 ]
 SPLIT_FILES = ["encoder.onnx", "head.onnx", "rl_agent_config.json", "tokenizer.json"]
+# Golden case families (dump_golden.FAMILIES). The CI shards each record only what they replay. The
+# selection is not part of the export stamp: the exports do not depend on it, and the shards of one
+# checkpoint share an export cache. It is recorded in the goldens themselves (meta.json "families"),
+# which are always rewritten, so a filtered directory cannot be mistaken for a full one.
+FAMILIES = ["standard", "batch", "long"]
 
 
 def inputs_hash(revision):
@@ -107,7 +113,12 @@ def publish(partial, final, stamp):
     os.replace(partial, final)
 
 
-def regen_checkpoint(name, root, revision, force):
+def family_args(families):
+    """The dump_golden.py arguments that select `families` (none: record all of them)."""
+    return [a for family in FAMILIES if family in (families or ()) for a in ("--family", family)]
+
+
+def regen_checkpoint(name, root, revision, force, families=None):
     stamp = inputs_hash(revision)
     fused = os.path.join(root, "onnx", name)
     split = os.path.join(root, "onnx-split", name)
@@ -130,7 +141,7 @@ def regen_checkpoint(name, root, revision, force):
                  "--out-dir", staging], env)
             publish(staging, split, stamp)
     run([sys.executable, os.path.join(TOOLS, "dump_golden.py"),
-         "--checkpoint", name, "--onnx", fused])
+         "--checkpoint", name, "--onnx", fused] + family_args(families))
 
 
 def main():
@@ -139,6 +150,10 @@ def main():
     ap.add_argument("--artifacts-root", default=REPO)
     ap.add_argument("--revision", default=HF_REVISION)
     ap.add_argument("--force-export", action="store_true")
+    ap.add_argument("--family", action="append", choices=FAMILIES,
+                    help="record only these families of golden cases (repeatable; default: all). "
+                         "batch and long are the success cases of predict_batch and predict_long; "
+                         "standard is everything else, every error case included")
     args = ap.parse_args()
     selected = args.checkpoint or ["all"]
     if "all" in selected:
@@ -148,7 +163,7 @@ def main():
     try:
         for name in CHECKPOINTS:
             if name in selected:
-                regen_checkpoint(name, root, args.revision, args.force_export)
+                regen_checkpoint(name, root, args.revision, args.force_export, args.family)
         if "routing" in selected:
             run([sys.executable, os.path.join(TOOLS, "dump_routing_golden.py"), "--force"])
             run([sys.executable, os.path.join(TOOLS, "dump_differential_golden.py")])

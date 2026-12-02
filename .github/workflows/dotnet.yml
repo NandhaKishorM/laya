@@ -178,11 +178,12 @@ jobs:
       #  * Tests per cell, counted from the theory data with LAYA_TEST_CHECKPOINTS and
       #    LAYA_TEST_LAYOUTS set (all layouts together the english count is 484, the same as the
       #    a478221b log):
-      #      english          fused 222 pass (216 rows + 6 layout independent), split 130
-      #      multilingual     fused 323 pass, split 136
-      #      typed-decisions  fused 228 pass, split 136
-      #    `min-passed` is about 80% of that, rounded down: a floor against a wrong filter or a
-      #    dropped group, with room for the case count to shrink. A layout whose artifacts are
+      #      english          fused 222 pass (216 rows + 6 layout independent), split 34
+      #      multilingual     fused 323 pass, split 34
+      #      typed-decisions  fused 228 pass, split 34
+      #    The split cells replay the named subset in SplitLayoutSubset.cs (34 measured on each
+      #    checkpoint, fork run 46255302554). `min-passed` is about 80% of that, rounded down: a
+      #    floor against a wrong filter or a dropped group, with room for the case count to shrink. A layout whose artifacts are
       #    missing is caught by the skip guard, not by this floor.
       #  * Time. Tests measured on a slow host with both layouts in one cell: english 33.8 min,
       #    typed-decisions about 41 (its cell hit the old 60 minute cap), multilingual 8-16; regen
@@ -192,7 +193,9 @@ jobs:
       #    the pending option-order and lang-temperature cases land. Projected cell: install + regen
       #    + 0.55 x tests x 1.47 + 1 => english about 46, typed-decisions about 54, multilingual
       #    about 17, router 22. `timeout` is that with 1.5x to 2x headroom for a slower host or a
-      #    cold export cache (about 3 minutes per checkpoint): 75 / 90 / 40 / 45.
+      #    cold export cache (about 3 minutes per checkpoint): 75 / 90 / 40. The router cell exports
+      #    two checkpoints; it took 39 min from a cold cache on the fork (run 46255302554) and was
+      #    cancelled at 45 on upstream PRs while saving its cache, so it gets 60 (1.5x).
       matrix:
         include:
           - name: typed-decisions-fused
@@ -207,7 +210,7 @@ jobs:
             checkpoints: typed-decisions
             layouts: split
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 105
+            min-passed: 27
             timeout: 90
           - name: english-fused
             cache: english
@@ -221,7 +224,7 @@ jobs:
             checkpoints: english
             layouts: split
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 100
+            min-passed: 27
             timeout: 75
           # The router end-to-end tests load english and multilingual side by side; they have
           # no layout parameter, so LAYA_TEST_LAYOUTS stays unset.
@@ -231,7 +234,7 @@ jobs:
             layouts: ""
             filter: --filter-class Laya.Tests.RouterEndToEndTests
             min-passed: 1
-            timeout: 45
+            timeout: 60
           - name: multilingual-fused
             cache: multilingual
             checkpoints: multilingual
@@ -244,7 +247,7 @@ jobs:
             checkpoints: multilingual
             layouts: split
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 105
+            min-passed: 27
             timeout: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

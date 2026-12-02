@@ -5,6 +5,10 @@ Capture BOTH stdout and stderr with `cargo test --workspace --locked --
 that as a pass), so their `skip:` diagnostics must also be checked.
 
     python laya-rust/tools/check_test_skips.py cargo-test.log --min-passed 1
+
+A run that selects tests by name (the parity shards) reports the rest as "filtered out", which is
+otherwise rejected as a partial run. --allow-filtered accepts that and nothing else: the shard's
+own --min-passed floor is what says the selected tests ran.
 """
 
 import argparse
@@ -20,7 +24,7 @@ ERROR = re.compile(r"^(?:error:|error\[|error: test failed)", re.MULTILINE)
 RUN = re.compile(r"^\s*(?:Running .+ \(.+\)|Doc-tests .+)$", re.MULTILINE)
 
 
-def check(text, minimum):
+def check(text, minimum, allow_filtered=False):
     summaries = SUMMARY.findall(text)
     passed = sum(int(s[1]) for s in summaries)
     failed = sum(int(s[2]) for s in summaries)
@@ -35,8 +39,8 @@ def check(text, minimum):
     # Filtered or measured tests are not an all-tests parity run either.
     unknown = len(re.findall(r"^test result:", text, re.MULTILINE)) != len(summaries)
     incomplete = len(RUN.findall(text)) > len(summaries)
-    bad = (not summaries or unknown or incomplete or passed < minimum or failed or ignored or measured or filtered
-           or skips or ERROR.search(text) or any(s[0] != "ok" for s in summaries))
+    bad = (not summaries or unknown or incomplete or passed < minimum or failed or ignored or measured
+           or (filtered and not allow_filtered) or skips or ERROR.search(text) or any(s[0] != "ok" for s in summaries))
     return 1 if bad else 0
 
 
@@ -44,6 +48,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("log")
     ap.add_argument("--min-passed", type=int, default=1)
+    ap.add_argument("--allow-filtered", action="store_true",
+                    help="accept tests 'filtered out' by name (a shard that selects its tests)")
     args = ap.parse_args()
     if args.min_passed < 1:
         ap.error("--min-passed must be positive")
@@ -52,7 +58,7 @@ def main():
     except (OSError, UnicodeError) as e:
         print("Cannot read cargo test output: %s" % e)
         return 1
-    return check(text, args.min_passed)
+    return check(text, args.min_passed, args.allow_filtered)
 
 
 if __name__ == "__main__":

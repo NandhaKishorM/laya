@@ -402,15 +402,16 @@ fn router_predict_batch_groups_and_forwards_what_pythons_router_does() {
 /// there is nothing to run for a checkpoint, which this says rather than passes silently.
 #[test]
 fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
-    const NAMES: [&str; 8] = [
-        "lang_replace_de",
-        "lang_region_tag",
-        "lang_clamped",
-        "budget_max_len",
-        "budget_head_negative",
-        "budget_max_len_negative",
-        "batch_lang_region_tag",
-        "long_lang_scan",
+    // Each name with the golden family it is recorded in (`--family` of tools/dump_golden.py).
+    const NAMES: [(&str, &str); 8] = [
+        ("standard", "lang_replace_de"),
+        ("standard", "lang_region_tag"),
+        ("standard", "lang_clamped"),
+        ("standard", "budget_max_len"),
+        ("standard", "budget_head_negative"),
+        ("standard", "budget_max_len_negative"),
+        ("batch", "batch_lang_region_tag"),
+        ("long", "long_lang_scan"),
     ];
     for checkpoint in CHECKPOINTS {
         let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
@@ -419,7 +420,7 @@ fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
             continue;
         }
         let recorded: Vec<String> = golden.index().into_iter().map(|c| c.name).collect();
-        if !recorded.iter().any(|name| name == "lang_replace_de") {
+        if golden.has_family("standard") && !recorded.iter().any(|name| name == "lang_replace_de") {
             eprintln!(
                 "skip: '{}' goldens predate the per-language cases; regenerate with \
                  tools/regen_golden.py --checkpoint {}",
@@ -428,7 +429,10 @@ fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
             );
             continue;
         }
-        for name in NAMES {
+        for (family, name) in NAMES {
+            if !golden.has_family(family) {
+                continue;
+            }
             assert!(
                 recorded.iter().any(|recorded| recorded == name),
                 "{}: golden case {name} is missing",

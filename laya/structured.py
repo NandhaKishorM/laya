@@ -316,6 +316,15 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
                 # out, silently dropping `minimum` from every field whose schema does not start
                 # at 0.
                 idx = int(round(float(answer.get("score", 0.0))))
+            # An index past the field's own levels is no usable answer, exactly as a choice
+            # naming none of the field's options is no usable answer (see the branch below):
+            # omit the field rather than let the value through. `minimum + idx` was returned
+            # unchecked, so `{"score": 99}` on a `{"minimum": 1, "maximum": 3}` field came back
+            # as 100 -- a value the schema this function projects onto forbids, handed to a
+            # caller whose next step is usually to validate against that same schema.
+            levels = len(f.question.get("criteria") or ())
+            if not 0 <= idx < levels:
+                continue
             values[f.name] = int(f.minimum or 0) + idx
         else:  # choice
             # An answer naming none of the field's options is no usable answer: the field is

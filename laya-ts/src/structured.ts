@@ -21,7 +21,7 @@
  */
 import type { QuestionDef } from "./agent.js";
 import type { PredictBatchOptions } from "./router.js";
-import { applyConfidenceGate, checkMinConfidence, pyRepr as pyValueRepr } from "./common.js";
+import { applyConfidenceGate, checkMinConfidence, pyRepr as pyValueRepr, round4 as r4 } from "./common.js";
 import type { MinConfidence } from "./common.js";
 
 export const MAX_PROPERTIES = 32;
@@ -110,7 +110,10 @@ export interface DecideBatchOptions {
   [k: string]: unknown;
 }
 
-const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
+// Python rounds both sides of the noul projection with `round(x, 4)`
+// (`laya/structured.py:383`), which reads the double's own decimal expansion; see `round4`
+// in common.ts. `Math.round(v * 1e4)` disagreed on both fields at once -- at p = 0.24375
+// Python reports false 0.7562 / true 0.2437 and the old formula reported 0.7563 / 0.2438.
 
 function pyType(v: unknown): string {
   if (v === null || v === undefined) return "NoneType";

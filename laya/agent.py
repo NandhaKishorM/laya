@@ -1039,14 +1039,24 @@ class Agent(HookRegistry, metaclass=_AgentMeta):
         be warmed manually. `fast=True` builds its kernels and CUDA graphs per shape bucket on
         first use; calling this before serving moves that cost out of the first requests.
         With the stock forward it is a few ordinary forward passes. `shapes` is a list
-        of (rows, tokens, markers); tokens are capped at the agent's `max_len`. Nothing is
+        of (rows, tokens, markers); tokens are capped at the agent's `max_len`, and markers at
+        the `max_len - 2` positions a row that wide has room for. Nothing is
         returned to or recorded for any caller, and hooks do not run.
         """
         max_len = int(self.cfg.get("max_len", 512))
         fill = self.tok.cls_token_id or 0
         t0 = time.perf_counter()
         for rows, tokens, markers in (self.WARMUP_SHAPES if shapes is None else shapes):
-            tokens = max(markers + 2, min(int(tokens), max_len))
+            # `max_len` is the ceiling this method documents, so it is applied last. `markers + 2`
+            # is a floor, not an override: the marker positions below are 1..markers, so they only
+            # fit a row of at least that width -- and taking the max afterwards let a wide-marker
+            # shape walk straight through the ceiling. Measured on a checkpoint with max_len=64,
+            # `warmup(shapes=[(1, 64, 64)])` submitted 66 tokens and the forward raised
+            # "The expanded size of the tensor (66) must match the existing size (64)".
+            # The markers are narrowed to what the checkpoint can hold first, and the row is then
+            # at least as wide as they need and never wider than `max_len`.
+            markers = max(1, min(int(markers), max_len - 2))
+            tokens = min(max(markers + 2, int(tokens)), max_len)
             self._infer({
                 "input_ids": torch.full((rows, tokens), fill, dtype=torch.long),
                 "attention_mask": torch.ones((rows, tokens), dtype=torch.long),

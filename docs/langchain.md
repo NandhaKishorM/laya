@@ -540,9 +540,10 @@ Install hooks on the process that runs inference.
 ## 9. Which Checkpoint Answers
 
 `Router.route` decides between the three checkpoints on this precedence -- explicit `model` >
-explicit `task` > detected workflow > explicit `lang` > `lang_guess` > detected script/language --
-and until now a chain step could state only `model` of those six. The two that were missing are the
-two that do not name a repository:
+explicit `task` > the vega lane (media input, a fitted vega head, or a state past
+`vega_over_tokens`) > detected workflow, when `auto_task_detection` is on > explicit `lang` >
+`lang_guess` > detected script/language -- and until now a chain step could state only `model` of
+those seven. The two that were missing are the two that do not name a repository:
 
 - **`task`** forces a checkpoint by workflow name, so `task="typed-decisions"` answers on the
   typed-decisions checkpoint without waiting for auto task detection to recognise the question ids.

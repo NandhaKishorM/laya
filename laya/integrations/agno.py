@@ -647,7 +647,7 @@ class LayaAgnoRouter:
     ) -> AgnoRouteDecision:
         """Convenience wrapper: route *message* using members from an ``AgnoTeam``.
 
-        Reads ``team.members`` (the Agno ``Team`` contract, ``agno>=1.1.14,<2``)
+        Reads ``team.members`` (the Agno ``Team`` contract, ``agno>=1.1.14,<4``)
         with a compat fallback to ``team.agents`` for hand-crafted mocks or test
         objects using the old attribute name.  Members may also be a callable factory
         (Agno supports dynamic member lists); it is called with no arguments.

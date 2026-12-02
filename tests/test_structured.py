@@ -150,6 +150,28 @@ check("project/score probabilities within the levels still project",
                                                "3": 0.0, "4": 0.9}}},
                       SEVERITY_SCHEMA), {"x": 7})
 
+# An answer object that carries none of the keys its branch reads gives nothing to project either.
+# The defaults read a missing `noul` as 0.0 and a missing level index as 0.0, so `{}` came back as
+# a decided `False` and as the field's `minimum` -- values a caller cannot tell apart from a decode
+# that really chose them. `choice` already omitted this case, so one field of three was omitted and
+# the other two were invented.
+EMPTY_SCHEMA = {"type": "object", "properties": {"flag": {"type": "boolean"},
+                                                 "level": {"type": "integer", "minimum": 1, "maximum": 3},
+                                                 "kind": {"enum": ["a", "b"]}}}
+check("project/empty answer objects are omitted, not invented",
+      answers_to_json({"flag": {}, "level": {}, "kind": {}}, EMPTY_SCHEMA), {})
+check("project/an empty answer beside real ones omits only itself",
+      answers_to_json({"flag": {}, "level": {"type": "score", "score": 1},
+                       "kind": {"type": "choice", "choice": "b"}}, EMPTY_SCHEMA),
+      {"level": 2, "kind": "b"})
+
+# A value the runner did report is a decision, not an absence, even at the bottom of its range:
+# these must keep projecting, which is why the test is presence (`in`) and not truthiness.
+check("project/a reported noul of 0.0 is still an answer",
+      answers_to_json({"flag": {"type": "noul", "noul": 0.0}}, EMPTY_SCHEMA), {"flag": False})
+check("project/a reported level index of 0 is still an answer",
+      answers_to_json({"level": {"type": "score", "score": 0}}, EMPTY_SCHEMA), {"level": 1})
+
 # A runner that reports a field as something other than an answer object -- a bare string, number
 # or list -- gives nothing to project. `apply_confidence_gate` already skips a non-dict answer
 # (confidence.py:298); the projection read `.get` off one and raised AttributeError, crashing the

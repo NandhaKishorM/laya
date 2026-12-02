@@ -18,6 +18,7 @@ import {
   softmax,
   tempBucket,
   unpermuteProbs,
+  round4 as r4,
 } from "./common.js";
 import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
 import type { Batch, SessionProvider } from "./providers.js";
@@ -448,7 +449,9 @@ function tokenizerFromHF(tokenizerJson: unknown): TokenizerLike | null {
   };
 }
 
-const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
+// Python rounds every reported field with `round(x, 4)` (laya/agent.py:1487-1527), which
+// rounds the double's own decimal expansion and breaks a real tie to even. `Math.round(v * 1e4)`
+// disagrees on 632 of 10,015 sampled values -- see `round4` in common.ts for why.
 
 export class Agent extends HookRegistry {
   hooksRaise: boolean;

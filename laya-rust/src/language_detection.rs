@@ -612,6 +612,20 @@ fn str_is_upper(s: &str) -> bool {
     cased
 }
 
+/// `s.islower()`: at least one lowercase letter and no uppercase or titlecase one.
+pub(crate) fn str_is_lower(s: &str) -> bool {
+    let mut cased = false;
+    for ch in s.chars() {
+        if ch.is_uppercase() || is_titlecase(ch) {
+            return false;
+        }
+        if ch.is_lowercase() {
+            cased = true;
+        }
+    }
+    cased
+}
+
 /// The first `n` characters of `s` (Python's `s[:n]`).
 pub(crate) fn prefix_chars(s: &str, n: usize) -> &str {
     match s.char_indices().nth(n) {

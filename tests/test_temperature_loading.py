@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import warnings
 
 os.environ.setdefault("USE_TF", "0")
@@ -188,6 +188,27 @@ class TemperatureLoadingTests(unittest.TestCase):
         self.assertEqual(agent.temperature_by_options, {})
         self.assertEqual(messages, [])
         self.assert_predictions(agent, choice=1.0, score=1.0, noul=1.0)
+
+    def test_onnx_rejects_invalid_temperature_shapes_like_agent(self):
+        from laya.onnx_agent import ONNXAgent
+
+        graph = self.repo / "stub.onnx"
+        graph.touch()
+        # Exercise both real loaders offline; only the ONNX session is stubbed.
+        with patch.dict(sys.modules, {"onnxruntime": MagicMock()}):
+            for value in ([], [1.0], [1.0, 1.0], [1.0] * 4, "hot", 2.0, None,
+                          {"choice": 1.0, "score": 1.0, "noul": 1.0}):
+                with self.subTest(temperature=value):
+                    with self.assertRaisesRegex(ValueError, "temperature must be a list of 3 floats"):
+                        self.load_config(temperature=value)
+                    with self.assertRaisesRegex(ValueError, "temperature must be a list of 3 floats"):
+                        ONNXAgent(str(self.repo), str(graph))
+
+            for config in ({}, {"temperature": [1.2, 0.9, 1.0]}):
+                with self.subTest(config=config):
+                    reference, _ = self.load_config(**config)
+                    actual = ONNXAgent(str(self.repo), str(graph))
+                    self.assertEqual(actual.temperature, reference.temperature)
 
 
 class TemperatureRejectionPredicateTests(unittest.TestCase):

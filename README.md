@@ -8,6 +8,8 @@
 <p align="center"><b>Typed decisions for agents and workflows, in one forward pass, on your own machine.</b><br/>
 Text, images, audio and video. 73k tokens of context. Calibrated probabilities, and an honest "I should not decide".</p>
 
+<p align="center">From <a href="https://embedding.in">Embedding Space</a>, an AI lab for the world: pushing AI toward accelerated learning, with calibrated decision engines and alignment.</p>
+
 <p align="center">
   <a href="https://pypi.org/project/laya/"><img src="https://img.shields.io/pypi/v/laya.svg" alt="PyPI version" /></a>
   <a href="https://opensource.org/licenses/Apache-2.0"><img src="https://img.shields.io/badge/License-Apache%202.0-green.svg" alt="License: Apache 2.0" /></a>
@@ -301,6 +303,10 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 ## Documentation
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
+
+## What's new in 0.5.12
+
+- One line at the top of the README, the model cards and the PyPI page on the lab behind laya, Embedding Space, with a link to [embedding.in](https://embedding.in). No code changes.
 
 ## What's new in 0.5.11
 

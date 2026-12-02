@@ -804,6 +804,45 @@ check("nullable/oneOf enum is a choice",
 check_raises("nullable/two real branches rejected", SchemaError,
              _bad({"type": "object",
                    "properties": {"a": {"anyOf": [{"type": "boolean"}, {"type": "integer"}]}}}))
+# Unsupported union members must not be dropped as if they were the null branch.
+for unsupported in (True, False, 3, 1.5, "x", None, [{"type": "boolean"}]):
+    for key in ("anyOf", "oneOf"):
+        check_raises("reject/unsupported union branch %s %r" % (key, unsupported), SchemaError,
+                     _bad({"type": "object",
+                           "properties": {"a": {key: [unsupported, {"type": "boolean"}]}}}))
+# Check the second position and the null branch too.
+check_raises("reject/union branch that is not a schema, in second position", SchemaError,
+             _bad({"type": "object", "properties": {"a": {"anyOf": [{"type": "boolean"}, True]}}}))
+check_raises("reject/union of a non-schema and the null branch", SchemaError,
+             _bad({"type": "object", "properties": {"a": {"anyOf": [True, {"type": "null"}]}}}))
+check_raises("reject/union of only a non-schema", SchemaError,
+             _bad({"type": "object", "properties": {"a": {"anyOf": [True]}}}))
+try:
+    questions_from_json_schema(
+        {"type": "object", "properties": {"a": {"anyOf": [True, {"type": "boolean"}]}}})
+except SchemaError as exc:
+    check("reject/a non-schema union branch names the path and shows the branch", str(exc),
+          "properties.a: unsupported schema {'anyOf': [True, {'type': 'boolean'}]}")
+# Existing unsupported cases and supported Optional[...] forms keep their behavior.
+try:
+    questions_from_json_schema({"type": "object", "properties": {"a": {"anyOf": True}}})
+except SchemaError as exc:
+    check("reject/non-array union is still the unsupported-schema rejection", str(exc),
+          "properties.a: unsupported schema {'anyOf': True}")
+try:
+    questions_from_json_schema(
+        {"type": "object", "properties": {"a": {"anyOf": [{"type": "boolean"}, {"type": "integer"}]}}})
+except SchemaError as exc:
+    check("reject/two real branches still report the count", str(exc),
+          "properties.a: only 'Optional[...]' unions (one non-null branch) are supported, got 2")
+check("accept/Optional[bool] still maps after the branch guard", nq["flag"]["type"], "noul")
+check("accept/Optional[Literal] still maps after the branch guard", nq["dept"]["type"], "choice")
+check("accept/Optional[int] still maps after the branch guard", nq["score"]["type"], "score")
+check("accept/Optional[ref] still maps after the branch guard",
+      questions_from_json_schema(
+          {"type": "object", "$defs": {"D": {"enum": ["x", "y"]}},
+           "properties": {"a": {"anyOf": [{"$ref": "#/$defs/D"}, {"type": "null"}]}}}
+      )["a"]["type"], "choice")
 
 
 # --------------------------------------------------------------- local $ref (pydantic Enum)

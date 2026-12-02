@@ -234,10 +234,10 @@ def _field(path: str, name: str, prop: Dict[str, Any], root: Optional[Dict[str, 
         # that is not an array (a JSON number, a boolean -- `bool` subclasses `int` and so is neither
         # `None` nor iterable the way a list is) used to fall straight into the comprehension below
         # and leak `TypeError: 'int' object is not iterable`. A non-array union is not a recognised
-        # optional wrapper, so it is left to the terminal "unsupported schema" rejection, which names
-        # the path exactly like the non-array `enum` case does.
-        if isinstance(union, list):
-            branches = [b for b in union if isinstance(b, dict) and b.get("type") != "null"]
+        # optional wrapper and reaches the path-qualified "unsupported schema" rejection below.
+        # Only arrays of object schemas can use this Optional[...] shortcut.
+        if isinstance(union, list) and all(isinstance(b, dict) for b in union):
+            branches = [b for b in union if b.get("type") != "null"]
             if len(branches) != 1:
                 raise SchemaError(
                     "%s: only 'Optional[...]' unions (one non-null branch) are supported, got %d"

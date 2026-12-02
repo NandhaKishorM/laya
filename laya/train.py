@@ -1149,7 +1149,18 @@ def finetune(data: str, model_dir: str, output_dir: str, config: Optional[TrainC
             target_error=config.target_error,
             min_bucket_n=config.min_abstain_n,
         )
-    except Exception as e:
+    except ValueError as e:
+        # `ValueError` is the only failure `fit_abstention_thresholds` treats as recoverable, and
+        # the only one `laya/calibrate.py` raises at all: `_positive_int` for `min_bucket_n`, the
+        # range check for `target_error` (whose comment says it converts the bare `TypeError` a
+        # `"0.1"` or a `None` used to produce into a `ValueError` naming the parameter), and
+        # `_iter_records` / `_validated_pair` for a malformed record. Those are worth continuing
+        # past: the run has a trained checkpoint in hand, and a checkpoint with no gate is a
+        # usable artifact (`finetune` writes the map only `if abstention_thresholds:`).
+        # `except Exception` also swallowed the failures that are not about input -- a `TypeError`
+        # or `AttributeError` from a defect inside the fitter -- into the same one-line warning
+        # plus an empty map, so a broken fitter was indistinguishable from a calibration set too
+        # small to fill a bucket, and the run still exited 0.
         warnings.warn("laya.train: failed to fit abstention thresholds: %s" % (e,), RuntimeWarning, stacklevel=2)
         abstention_thresholds = {}
 

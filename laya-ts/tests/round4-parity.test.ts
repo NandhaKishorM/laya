@@ -41,6 +41,18 @@ describe("round4 reproduces Python's round(x, 4)", () => {
     for (const v of differs) expect(round4(v)).not.toBe(naive(v));
   });
 
+  // `toFixed` rounds at the digit it stops on, so stopping at 20 hands the tie test a prefix that
+  // has already been rounded into a clean tie. These four are every value on the whole `i / 2e4`
+  // grid (20,001 tie candidates) that `toFixed(20)` got wrong; each expected value is CPython's.
+  it.each([
+    [0.00005, 0.0001],
+    [0.00035, 0.0003],
+    [0.00095, 0.0009],
+    [0.00645, 0.0065],
+  ])("reads the digits past position 20: round4(%f) === %f", (value, expected) => {
+    expect(round4(value)).toBe(expected);
+  });
+
   // The helper is a pure digit reader, so it must not care how the number was produced.
   it("agrees with Python on a dense grid of quarter-ties", () => {
     for (let i = 0; i <= 2000; i += 1) {

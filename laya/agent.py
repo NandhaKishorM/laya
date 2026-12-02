@@ -733,7 +733,12 @@ class Agent(HookRegistry, metaclass=_AgentMeta):
                 f"(e.g. 'convaiinnovations/laya') or a directory your own training run wrote."
             )
 
-        with open(cfg_path) as f:
+        # `utf-8-sig`: a `rl_agent_config.json` written or re-saved by a Windows editor starts with
+        # a UTF-8 BOM, which the locale default keeps as U+FEFF, so the whole checkpoint was
+        # refused with `Unexpected UTF-8 BOM (decode using utf-8-sig)` -- while
+        # `laya/evidence.py:195` reads the very same artifact. Also pins the encoding, which the
+        # bare `open` left to the platform. A file without a BOM reads identically.
+        with open(cfg_path, encoding="utf-8-sig") as f:
             self.cfg = json.load(f)
         self.parallel_options = uses_parallel_layout(self.cfg)
 
@@ -2211,7 +2216,10 @@ class Agent(HookRegistry, metaclass=_AgentMeta):
         not clamped, they are refused with a `ValueError` naming the field, because an
         out-of-range binning value would move a confidence with nothing to fall back to.
         """
-        with open(path) as f:
+        # `utf-8-sig` and an explicit encoding for the same reason as the checkpoint config above:
+        # a calibration file re-saved by a Windows editor carries a BOM and was refused as broken
+        # JSON, and the bare `open` left the encoding to the platform.
+        with open(path, encoding="utf-8-sig") as f:
             payload = json.load(f)
         apply_calibration_payload(self, payload)
 

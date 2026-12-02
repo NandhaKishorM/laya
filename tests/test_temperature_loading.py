@@ -210,6 +210,39 @@ class TemperatureLoadingTests(unittest.TestCase):
                     actual = ONNXAgent(str(self.repo), str(graph))
                     self.assertEqual(actual.temperature, reference.temperature)
 
+    def test_a_bom_prefixed_checkpoint_config_still_loads(self):
+        # A `rl_agent_config.json` written or re-saved by a Windows editor starts with a UTF-8
+        # BOM. Both readers opened without an encoding, so the BOM arrived as U+FEFF and the
+        # whole checkpoint was refused -- measured on main, for this exact fixture:
+        #   laya.load(checkpoint dir): JSONDecodeError: Unexpected UTF-8 BOM
+        #                              (decode using utf-8-sig): line 1 column 1 (char 0)
+        #   Agent.load_calibration:    JSONDecodeError: Unexpected UTF-8 BOM ... (char 0)
+        # while `laya.evidence._read_json_object` accepted the same bytes, so `laya-evals
+        # inspect` reported a healthy checkpoint that `laya.load` would not open.
+        from laya.agent import Agent
+        from laya.evidence import _read_json_object
+
+        cfg = {"encoder": "unused/offline", "head_layers": 0, "act_costs": {"act": 0},
+               "max_len": 64, "head_max_len": 32, "temperature": [2.0, 3.0, 4.0]}
+        path = self.repo / "rl_agent_config.json"
+        path.write_bytes(b"\xef\xbb\xbf" + json.dumps(cfg).encode("utf-8"))
+        self.assertEqual(path.read_bytes()[:3], b"\xef\xbb\xbf", "the fixture really has a BOM")
+        # The artifact the other reader in this repo already accepts.
+        self.assertEqual(_read_json_object(str(path)), cfg)
+
+        with patch("huggingface_hub.snapshot_download", side_effect=AssertionError("unexpected download")):
+            agent = load(str(self.repo), device="cpu")
+        self.assertEqual(json.dumps(agent.cfg), json.dumps(cfg))
+        self.assertEqual(agent.temperature, [2.0, 3.0, 4.0])
+        self.assert_predictions(agent, choice=2.0, score=3.0, noul=4.0)
+
+        # The same for `load_calibration`, the second bare `open` in laya/agent.py.
+        calibration = self.repo / "calibration.json"
+        calibration.write_bytes(b"\xef\xbb\xbf" + json.dumps(
+            {"version": 1, "temperature": [1.5, 1.5, 1.5]}).encode("utf-8"))
+        Agent.load_calibration(agent, str(calibration))
+        self.assertEqual(agent.temperature, [1.5, 1.5, 1.5])
+
 
 class TemperatureRejectionPredicateTests(unittest.TestCase):
     """The diagnostic every loader shares, without a checkpoint to build.

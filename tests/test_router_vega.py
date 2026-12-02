@@ -150,5 +150,29 @@ def test_auto_turns_the_lane_on_when_vegaml_is_present_without_importing_it():
     assert r.route(LONG, {"dept": Q["dept"]}).model == VEGA_MODEL
 
 
+def test_an_explicit_vega_decision_reports_the_reader_the_automatic_one_does():
+    # `_route`'s explicit `model=`/`task=` branches looked the repo up in `self.models`, which
+    # holds the encoder checkpoints only -- the vega lane is reached through `_vega_spec` and is
+    # deliberately not a checkpoint, as the test above pins. So the same Router answered two ways
+    # about the same reader. Measured on main, for `Router(vega="acme/reader")`:
+    #   explicit model='vega' -> repo=None            explicit task='vega' -> repo=None
+    #   automatic media       -> repo='acme/reader'
+    # A caller logging `decision["repo"]` to say which model answered got nothing back exactly
+    # when it had asked for vega by name.
+    for vega, repo in (("acme/reader", "acme/reader"), (_StubVega(), "stub/vega")):
+        r = Router(vega=vega)
+        automatic = r.route(None, Q, media="image")["repo"]
+        assert automatic == repo, "the automatic route already reported this"
+        assert r.route(ENGLISH, {"dept": Q["dept"]}, model="vega")["repo"] == repo
+        assert r.route(ENGLISH, {"dept": Q["dept"]}, task="vega")["repo"] == repo
+    # An encoder asked for by name is unchanged, and so is a name whose source was unregistered
+    # between `resolve` and the lookup (`_repo_for` reports no repo rather than raising).
+    r = Router(vega="acme/reader")
+    assert r.route(ENGLISH, Q, model="english")["repo"] == "convaiinnovations/laya"
+    assert r.route(ENGLISH, Q, task="typed_decisions")["repo"] == "convaiinnovations/laya/typed-decisions"
+    r.models["english"] = None
+    assert r.route(ENGLISH, Q, model="english")["repo"] is None
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

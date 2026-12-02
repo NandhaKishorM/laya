@@ -1158,14 +1158,14 @@ export class Router extends HookRegistry {
         }
       } catch (err) {
         gate(started);
+        // A failed checkpoint returns none of its results, even for a request
+        // that hit the cache or whose question group already finished.
         for (const ctx of started) {
-          if (ctx.results === null) {
-            ctx.error = err;
-            try {
-              dispatch(active, "onError", ctx, { raiseErrors });
-            } catch {
-              // Chained onto the batch failure, which is the one that propagates.
-            }
+          ctx.error = err;
+          try {
+            dispatch(active, "onError", ctx, { raiseErrors });
+          } catch {
+            // The batch failure remains the exception the caller receives.
           }
         }
         try {

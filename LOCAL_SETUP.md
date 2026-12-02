@@ -68,8 +68,9 @@ RuntimeError: User specified an unsupported autocast device_type 'mps'
 ```
 
 Laya selects MPS automatically when it is available, so on this machine every `predict()` raised.
-The forward pass now goes through `_amp_context(device, dtype)`, which returns
-`torch.autocast(..., "cuda")` on CUDA and a `nullcontext()` otherwise.
+The forward pass now goes through `_amp_context(device, dtype, enabled)`, which returns
+`torch.autocast(device_type=device.type, dtype=dtype)` on the caller's own device when
+`enabled` is set, and a `nullcontext()` otherwise.
 
 ### 3. Smaller fixes found while verifying
 

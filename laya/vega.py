@@ -889,7 +889,7 @@ class VegaAgent(Agent):
         What laya's fine-tune does with gradient steps, this does with a small head per
         question over the frozen features: seconds on a GPU for a few hundred rows, and the
         reader is never touched. A head is kept only if it beats chance under cross-validation
-        and SERVED only if it also beats the engine on the same rows, so ``report[qid]
+        and SERVED only if it also beats the engine on the same rows, so ``report["heads"][qid]
         ["used_by_auto"]`` is the fact to read, not ``fitted``. With ``calibrate`` (the
         default) the same rows then refit a temperature and a conformal threshold per
         question and place the band, which is where the automatic ``route`` comes from.

@@ -263,10 +263,10 @@ function fieldFor(
     }
     // Python's `prop.get("anyOf") or prop.get("oneOf")`: an empty or falsy `anyOf` falls through.
     const union = (pyTruthy(p.anyOf) ? p.anyOf : p.oneOf) as unknown[] | undefined;
-    if (union !== undefined && Array.isArray(union)) {
-      const branches = union.filter(
-        (b) => b !== null && typeof b === "object" && !Array.isArray(b) && (b as Record<string, unknown>).type !== "null",
-      ) as Record<string, unknown>[];
+    // Python's `all(isinstance(b, dict) ...)`: a union with a member that is not an object
+    // schema (`true`, `null`) is no Optional[...] wrapper and falls through to "unsupported schema".
+    if (Array.isArray(union) && union.every(isDict)) {
+      const branches = union.filter((b) => b.type !== "null");
       if (branches.length !== 1) {
         throw new SchemaError(
           `${path}: only 'Optional[...]' unions (one non-null branch) are supported, got ${branches.length}`,

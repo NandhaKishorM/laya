@@ -1,7 +1,7 @@
 {
   "repo": "convaiinnovations/laya",
   "revision": "1c5edc17a7acd8701df6fc341c0d179f1c62c982",
-  "note": "Weights the examples and verification scripts expect. Fetch at this revision, then verify: .venv/bin/python verify/checkpoints.py --fetch",
+  "note": "Weights the examples and verification scripts expect. Fetch at this revision, then verify: .venv/bin/python verify/checkpoints.py --fetch. Each entry's bytes/sha256 cover model.safetensors; the digests of the other runtime files (rl_agent_config.json, tokenizer/*, encoder/*) belong in an entry's optional 'files' map and are NOT recorded yet -- run --record on a machine holding the weights to fill them in, and until then those files are only checked for presence.",
   "checkpoints": [
     {
       "name": "english",

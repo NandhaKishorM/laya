@@ -25,7 +25,7 @@ agent = laya.Agent(vegaml=True)                 # the 0.8B universal reader (nan
 #   laya.Agent(vegaml="./my-reader/")                      # a local dir from VegaAgent.attach(...), your own LLM ported in
 #   laya.Agent(vegaml=True, backbone="Qwen/Qwen3.5-0.8B")  # name the reader weights explicitly, e.g. a mirror
 # Without the argument, laya's own encoders, also by Hub name:
-#   laya.Agent("convaiinnovations/laya")                   # English, 33 ms on a T4
+#   laya.Agent("convaiinnovations/laya")                   # English, 39.5 ms on a T4
 #   laya.Agent("convaiinnovations/laya-multilingual")      # 100+ languages, up to 8,192 tokens with max_len=8192
 #   laya.Agent("convaiinnovations/laya-typed-decisions")   # fine-tuned for the typed-decisions workflows
 

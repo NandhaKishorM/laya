@@ -362,6 +362,35 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(missing, set(),
                          "ONNXAgent cannot set: %s" % ", ".join(sorted(missing)))
 
+    def test_onnx_agent_reports_a_misspelled_option_layout_as_a_bad_config(self):
+        # The layout check compared against "sequential" by hand, so a typo got the message
+        # written for the *parallel* layout: it blamed the ONNX runtime and sent the caller to
+        # `laya.Agent`, which refuses the very same config through `uses_parallel_layout`. Pin
+        # both halves -- a typo reads as a typo, and a valid-but-unsupported layout still names
+        # this backend -- and pin that the two runtimes agree about the typo.
+        for layout, expected in (("sequentail", "option_layout must be one of sequential, parallel, "
+                                                "got 'sequentail'"),
+                                 ("", "option_layout must be one of sequential, parallel, got ''"),
+                                 ("parallel", "is not supported by the ONNX runtime")):
+            with self.subTest(layout=layout):
+                with tempfile.TemporaryDirectory() as snapshot:
+                    (Path(snapshot) / "rl_agent_config.json").write_text(json.dumps({
+                        "encoder": "unused/offline", "head_layers": 0, "act_costs": {"act": 0},
+                        "max_len": 64, "head_max_len": 32, "option_layout": layout,
+                    }))
+                    # The layout is read before the graph file is opened, so an absent
+                    # `onnx_path` cannot mask the error under test.
+                    with patch.dict(sys.modules, {"onnxruntime": _NoRuntime}):
+                        with self.assertRaises(ValueError) as caught:
+                            ONNXAgent(snapshot, onnx_path=str(self.repo / "absent.onnx"))
+                    self.assertIn(expected, str(caught.exception))
+                    if layout != "parallel":
+                        # A broken config must not advertise the other runtime as the way out.
+                        self.assertNotIn("laya.Agent", str(caught.exception))
+                        with self.assertRaises(ValueError) as torch_side:
+                            Agent(snapshot, device="cpu")
+                        self.assertEqual(str(torch_side.exception), str(caught.exception))
+
     def test_onnx_agent_forwards_the_token_to_the_download(self):
         # `token` is only useful if it reaches snapshot_download. Drive the real constructor
         # with the transport replaced and read the call it makes: the graph file is absent

@@ -434,6 +434,35 @@ describe("hook registry and normalisation", () => {
     expect(() => normaliseHooks(undefined, [fn], [() => {}, fn])).toThrow(/different callables/);
   });
 
+  // hooks.json `normalise_refusals`: "a class rather than an instance" is refused with
+  // "Instantiate it first". Telling the caller to pass the class as onPredictStart instead
+  // made every prediction fail with "Class constructor ... cannot be invoked without 'new'".
+  it("rejects a hook class passed instead of an instance, as Python does", () => {
+    class MyHook extends BaseHook {}
+    const want = new TypeError("hooks entries must be instances, not classes; got MyHook. Instantiate it first.");
+    expect(() => normaliseHooks(MyHook as never)).toThrow(want);
+    expect(() => normaliseHooks([MyHook] as never)).toThrow(want);
+    expect(() => new HookRegistry().addHook(MyHook as never)).toThrow(want);
+    class Plain {
+      onPredictEnd(): void {}
+    }
+    expect(() => normaliseHooks([Plain] as never)).toThrow(/must be instances, not classes; got Plain/);
+    class Fields {
+      onPredictStart = (): void => {};
+    }
+    class Empty {}
+    expect(() => normaliseHooks([Fields] as never)).toThrow(/must be instances, not classes; got Fields/);
+    expect(() => normaliseHooks([Empty] as never)).toThrow(/must be instances, not classes; got Empty/);
+    function Es5Hook(this: unknown) {}
+    Es5Hook.prototype.onError = function () {};
+    expect(() => normaliseHooks([Es5Hook] as never)).toThrow(/must be instances, not classes; got Es5Hook/);
+    // The instances themselves still install.
+    expect(normaliseHooks([new MyHook(), new Fields(), new Plain()] as never)).toHaveLength(3);
+    // A plain callable is still the ambiguous case.
+    expect(() => normaliseHooks((() => {}) as never)).toThrow(/ambiguous/);
+    expect(() => normaliseHooks(function named() {} as never)).toThrow(/ambiguous/);
+  });
+
   // `PredictHookArg` declares a list, and tests/test_hooks.py ("sequence/runs in order") runs one.
   it("runs a list of onPredictStart/onPredictEnd callables in order, as Python does", async () => {
     const seq: string[] = [];

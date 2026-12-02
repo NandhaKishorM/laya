@@ -157,6 +157,15 @@ export function normaliseHooks(
           "a hook must be a plain callable or implement hook methods, not both",
         );
       }
+      // A class whose instances are hooks (`addHook(MyHook)` without `new`), as Python refuses it.
+      // A native class is caught by its source text, which also covers an empty class or one
+      // whose hooks are instance fields; an ES5 constructor by the hook methods on its prototype.
+      const proto = (item as { prototype?: unknown }).prototype;
+      if (/^class\b/.test(Function.prototype.toString.call(item)) || isHookLike(proto)) {
+        throw new TypeError(
+          `hooks entries must be instances, not classes; got ${item.name}. Instantiate it first.`,
+        );
+      }
       throw new TypeError(
         "a plain callable is ambiguous; pass it as onPredictStart or onPredictEnd",
       );

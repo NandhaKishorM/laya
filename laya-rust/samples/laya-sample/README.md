@@ -263,8 +263,9 @@ and
 [`case_sample_app_hindi.json`](../../tests/golden/multilingual/case_sample_app_hindi.json)
 (one pair per checkpoint, under `golden/<checkpoint>/`).
 
-[`tests/predict_parity_tests.rs`](../../tests/predict_parity_tests.rs) replays every `case_*.json`
-— including these two — through the Rust engine and compares the results, for all three
+[`tests/predict_parity_tests.rs`](../../tests/predict_parity_tests.rs) replays the real-weights
+cases (the list in [`tests/real_weights_subset.json`](../../tests/real_weights_subset.json),
+including these two) through the Rust engine and compares the results, for all three
 checkpoints. The tolerance is **2e-4** on probabilities, confidences and act-probabilities, and
 **2e-3** on scores. Both sides are recorded to four decimal places. So the values printed above are
 not just what the port happens to produce: they are what the shipping Python code produces on the

@@ -1,5 +1,9 @@
-//! The golden cases replayed on the split ONNX layout (`encoder.onnx` + `head.onnx`); the fused
-//! layout still replays every case.
+//! The named subset of golden cases replayed with real weights, on the fused and the split ONNX
+//! layout (`encoder.onnx` + `head.onnx`) alike. Every other case, and every error case, runs on the
+//! model-free stub (see `parity_stub_tests.rs`).
+//!
+//! The names live in `real_weights_subset.json`, the one source this module and
+//! `tools/dump_golden.py` (which records only the subset with real weights) both read.
 //!
 //! Rationale: the split replay re-ran every golden a second time for a property that is about
 //! artifact loading rather than batch semantics (maintainer's remark on PR #1359,
@@ -16,40 +20,35 @@
 //! list in `laya-dotnet/tests/Laya.Tests/SplitLayoutSubset.cs`.
 
 use super::golden_data::GoldenCaseInfo;
+use serde_json::Value;
 
-/// Golden case names (the same in every checkpoint's index), each with the reason it is kept.
-pub const NAMES: [&str; 10] = [
-    // Standard predict cases.
-    // 4 rows, all three question types, different option counts: marker axis padding and masks
-    "quickstart",
-    // single row, score question
-    "dict_state",
-    // single row, noul question
-    "list_state",
-    // single row, choice question, marker axis padded to the graph's minimum of 2
-    "single_option",
-    // single row, 40 markers: the widest marker axis through the head
-    "many_options",
-    // Batch cases.
-    // one state, three question types: the smallest batch shape
-    "batch_one_state",
-    // sort + chunking: a padded run of states of different widths, then a partial run
-    "batch_sort_partial_window",
-    // a state far over max_len truncated to the cap (a max_len-wide run) next to short ones
-    "batch_sorted",
-    // Long-document cases.
-    // non-overlapping windows chunked across runs, with a partial last run
-    "long_punctuation",
-    // overlapping windows (stride < window) aggregated across one run
-    "long_list",
-];
-
-/// Whether `case` is replayed on the split layout.
-pub fn contains(case: &GoldenCaseInfo) -> bool {
-    NAMES.contains(&case.name.as_str())
+/// Every subset case as (golden family, case name), in the file's order. The family is the one the
+/// case is recorded in (`--family` of tools/dump_golden.py).
+pub fn expected() -> Vec<(String, String)> {
+    let doc: Value = serde_json::from_str(include_str!("../real_weights_subset.json"))
+        .expect("real_weights_subset.json is valid JSON");
+    doc["cases"]
+        .as_array()
+        .expect("real_weights_subset.json holds a `cases` array")
+        .iter()
+        .map(|case| {
+            let text = |key: &str| {
+                case[key]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("a subset case without `{key}`"))
+                    .to_string()
+            };
+            (text("family"), text("name"))
+        })
+        .collect()
 }
 
-/// The fused layout replays every case.
-pub fn all(_case: &GoldenCaseInfo) -> bool {
-    true
+/// The subset's case names.
+pub fn names() -> Vec<String> {
+    expected().into_iter().map(|(_, name)| name).collect()
+}
+
+/// Whether `case` is in the subset.
+pub fn contains(case: &GoldenCaseInfo) -> bool {
+    names().contains(&case.name)
 }

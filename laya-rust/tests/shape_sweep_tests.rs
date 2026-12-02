@@ -285,7 +285,11 @@ fn reproduces_the_recorded_graph_outputs() {
 
     let pad_id = golden.meta()["special_tokens"]["pad_id"].as_u64().unwrap() as u32;
 
-    for case in golden.success_cases() {
+    for case in golden
+        .success_cases()
+        .into_iter()
+        .filter(common::split_subset::contains)
+    {
         let root = golden.load_case(&case);
         // Feed the tensors Python recorded rather than ones rebuilt here, so this isolates the
         // ONNX run from tokenization: a mismatch is the graph or the tensor marshalling, nothing

@@ -335,22 +335,20 @@ mod tests {
 
     // ------------------------------------------------------------------ recorded session runs
 
-    /// Where the per-checkpoint goldens live: `LAYA_GOLDEN_DIR`, else `tests/golden`.
+    /// Where the per-checkpoint stub goldens live: `tests/golden-stub`.
+    #[cfg(feature = "parity-stub")]
     fn golden_root() -> std::path::PathBuf {
-        match std::env::var("LAYA_GOLDEN_DIR") {
-            Ok(dir) if !dir.trim().is_empty() => dir.into(),
-            _ => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden"),
-        }
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden-stub")
     }
 
-    /// The fused artifact directory for a checkpoint, found as the integration tests find it:
+    /// The artifact directory for a checkpoint, found as the integration tests find it:
     /// `LAYA_ONNX_DIR` (multilingual only), `LAYA_ONNX_ROOT`, then `onnx/<checkpoint>` up the tree.
+    /// Only the config and the tokenizer are needed, never a graph.
+    #[cfg(feature = "parity-stub")]
     fn artifact_dir(checkpoint: crate::LayaCheckpoint) -> Option<std::path::PathBuf> {
         use std::path::{Path, PathBuf};
         let complete = |dir: &Path| {
             dir.join("rl_agent_config.json").is_file()
-                && dir.join("model.onnx").is_file()
-                && dir.join("model.onnx.data").is_file()
                 && dir.join("tokenizer").join("tokenizer.json").is_file()
         };
         let name = checkpoint.subdir();
@@ -381,6 +379,7 @@ mod tests {
     }
 
     /// The questions of a recorded case, from its `questions` definition (choice, score, noul).
+    #[cfg(feature = "parity-stub")]
     fn recorded_questions(definition: &serde_json::Value) -> crate::QuestionSet {
         use crate::{Question, QuestionSet};
         use serde_json::Value;
@@ -422,6 +421,7 @@ mod tests {
         set
     }
 
+    #[cfg(feature = "parity-stub")]
     fn recorded_options(options: &serde_json::Value) -> BatchOptions {
         BatchOptions {
             // Python treats a batch_size that is zero or negative as unset.
@@ -441,8 +441,9 @@ mod tests {
     /// Python's own session-run shapes against this port's chunk planning, over this port's own
     /// token counts: each state's width (its longest question row) must equal Python's
     /// `state_widths`, and the planned runs, `[rows, width]` per forward pass, must be the ones
-    /// Python made. Needs the tokenizer and the batch goldens, not a forward pass; skips like the
-    /// integration tests when either is missing.
+    /// Python made. Needs the tokenizer and the batch stub goldens, not a forward pass; skips like
+    /// the integration tests when either is missing. Runs with the `parity-stub` feature, in the
+    /// stub job, which regenerates those goldens.
     /// Splits `LAYA_TEST_CHECKPOINTS` as `tests/common/test_artifacts.rs` does and panics on a name
     /// that is not a checkpoint subdirectory.
     fn selected_checkpoint_names(raw: &str) -> Vec<String> {
@@ -478,6 +479,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "parity-stub")]
     fn plans_the_recorded_session_runs() {
         use crate::laya_config::LayaConfig;
         use crate::model_artifacts::ModelArtifacts;
@@ -505,12 +507,11 @@ mod tests {
             };
             let golden_dir = golden_root().join(checkpoint.subdir());
             let Ok(index) = std::fs::read_to_string(golden_dir.join("index.json")) else {
-                eprintln!("skip: no golden data for '{}'", checkpoint.subdir());
+                eprintln!("skip: no stub golden data for '{}'", checkpoint.subdir());
                 continue;
             };
             let index: Value = serde_json::from_str(&index).expect("index.json");
-            let artifacts =
-                ModelArtifacts::from_directory(&dir, Some(checkpoint)).expect("artifacts");
+            let artifacts = ModelArtifacts::for_parity_stub(dir).expect("artifacts");
             let config = LayaConfig::load(&artifacts.config_path).expect("config");
             let tokenizer = HfTokenizer::from_file_with_config(
                 &artifacts.tokenizer_path,
@@ -611,7 +612,7 @@ mod tests {
             }
         }
         if !checked_any {
-            eprintln!("skip: no ONNX tokenizer + batch golden data found for any checkpoint");
+            eprintln!("skip: no tokenizer + batch stub golden data found for any checkpoint");
         }
     }
 }

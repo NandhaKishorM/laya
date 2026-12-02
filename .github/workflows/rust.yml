@@ -28,10 +28,11 @@ jobs:
     name: parity (${{ matrix.name }})
     runs-on: ubuntu-latest
     continue-on-error: true
-    # Sharded per checkpoint, and each checkpoint again into batch, long and rest cells (see the
-    # matrix). The replays are serial only because each one loads models, and that constraint is
-    # per job rather than across them, so each cell has its own budget instead of one pot that the
-    # next parity PR spends.
+    # One cell per checkpoint, plus the router cell. The replays are serial only because each one
+    # loads models, and that constraint is per checkpoint rather than across them, so each cell has
+    # its own budget instead of one pot that the next parity PR spends. Real weights replay only the
+    # named subset (tests/real_weights_subset.json); every other case, and every error case, runs in
+    # the stub job below, which needs no export.
     #
     # The first limits came from the slow-host estimates in the runtime investigation, with
     # headroom: english about 61 min, typed-decisions about 69, multilingual about 21, the router
@@ -47,105 +48,28 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # Three cells per checkpoint (#1359). `batch` and `long` replay the recorded predict_batch
-          # and predict_long goldens, the two slow replays, which a parity PR that adds goldens grows
-          # past one cell's budget; `rest` is everything else. Each cell regenerates from Python at
-          # this commit only the golden families its tests read (`families`, see dump_golden.py
-          # --family: the others are removed from the directory, never read from a committed copy),
-          # runs its own tests, and passes its own --min-passed floor, so a shard that loaded no
-          # checkpoint cannot pass. The cargo test-name filters match the fused and the
-          # split-layout replay. `rest` skips both replays and runs everything else, including every
-          # error case: those are recorded in the `standard` family because they are refused before
-          # any forward pass. The one library unit test that reads batch goldens
-          # (plans_the_recorded_session_runs) runs in the batch cell. Each cell must also finish from
-          # a cold export cache, since the cache is only saved by a job that succeeds, so the cells of
-          # one checkpoint can each start cold.
-          #
-          # min-passed is the executed test count of the cell's own command (the model-free tests
-          # that run in every cell included). Each timeout is at least 1.5x the slowest cell of its
-          # checkpoint measured on the fork, on main and on the stacked PR chain: english 32 min,
-          # multilingual 13, typed-decisions 37, router 35 from a cold cache.
-          - name: english-batch
+          # --workspace: the model-free tests run in every checkpoint cell (seconds). min-passed is the
+          # executed test count of the cell's own command, as the guard counts it: 387 measured
+          # locally on each checkpoint (a test that loops over checkpoints passes having replayed
+          # the selected one).
+          - name: english
             cache: english
             checkpoints: english
-            families: batch
-            test-args: --lib --test predict_batch_tests --test split_subset_tests --test lang_temperatures_golden_tests
-            test-filter: reproduces_the_recorded_batch_predictions every_subset_name_is_a_success_case_in_the_committed_goldens the_model_backed_cases_are_recorded_for_every_checkpoint plans_the_recorded_session_runs
-            guard-args: --allow-filtered
-            timeout: 60
-            min-passed: 5
-          - name: english-long
-            cache: english
-            checkpoints: english
-            families: long
-            test-args: --test predict_long_tests --test split_subset_tests --test lang_temperatures_golden_tests
-            test-filter: reproduces_the_recorded_long_predictions every_subset_name_is_a_success_case_in_the_committed_goldens the_model_backed_cases_are_recorded_for_every_checkpoint
-            guard-args: --allow-filtered
-            timeout: 60
-            min-passed: 4
-          - name: english-rest
-            cache: english
-            checkpoints: english
-            families: standard
             test-args: --workspace
-            test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
-            guard-args: --allow-filtered
             timeout: 60
-            min-passed: 389
-          - name: multilingual-batch
+            min-passed: 387
+          - name: multilingual
             cache: multilingual
             checkpoints: multilingual
-            families: batch
-            test-args: --lib --test predict_batch_tests --test split_subset_tests --test lang_temperatures_golden_tests
-            test-filter: reproduces_the_recorded_batch_predictions every_subset_name_is_a_success_case_in_the_committed_goldens the_model_backed_cases_are_recorded_for_every_checkpoint plans_the_recorded_session_runs
-            guard-args: --allow-filtered
-            timeout: 40
-            min-passed: 5
-          - name: multilingual-long
-            cache: multilingual
-            checkpoints: multilingual
-            families: long
-            test-args: --test predict_long_tests --test split_subset_tests --test lang_temperatures_golden_tests
-            test-filter: reproduces_the_recorded_long_predictions every_subset_name_is_a_success_case_in_the_committed_goldens the_model_backed_cases_are_recorded_for_every_checkpoint
-            guard-args: --allow-filtered
-            timeout: 40
-            min-passed: 4
-          - name: multilingual-rest
-            cache: multilingual
-            checkpoints: multilingual
-            families: standard
             test-args: --workspace
-            test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
-            guard-args: --allow-filtered
             timeout: 40
-            min-passed: 389
-          - name: typed-decisions-batch
+            min-passed: 387
+          - name: typed-decisions
             cache: typed-decisions
             checkpoints: typed-decisions
-            families: batch
-            test-args: --lib --test predict_batch_tests --test split_subset_tests --test lang_temperatures_golden_tests
-            test-filter: reproduces_the_recorded_batch_predictions every_subset_name_is_a_success_case_in_the_committed_goldens the_model_backed_cases_are_recorded_for_every_checkpoint plans_the_recorded_session_runs
-            guard-args: --allow-filtered
-            timeout: 60
-            min-passed: 5
-          - name: typed-decisions-long
-            cache: typed-decisions
-            checkpoints: typed-decisions
-            families: long
-            test-args: --test predict_long_tests --test split_subset_tests --test lang_temperatures_golden_tests
-            test-filter: reproduces_the_recorded_long_predictions every_subset_name_is_a_success_case_in_the_committed_goldens the_model_backed_cases_are_recorded_for_every_checkpoint
-            guard-args: --allow-filtered
-            timeout: 60
-            min-passed: 4
-          - name: typed-decisions-rest
-            cache: typed-decisions
-            checkpoints: typed-decisions
-            families: standard
             test-args: --workspace
-            test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
-            guard-args: --allow-filtered
             timeout: 60
-            min-passed: 389
+            min-passed: 387
           # The router end-to-end tests load english and multilingual side by side, so they run
           # only in a cell that selects both. Only that test binary runs here: the checkpoint
           # cells above own everything else.
@@ -228,8 +152,6 @@ jobs:
         run: |
           args=(--checkpoint routing)
           for c in ${{ matrix.checkpoints }}; do args+=(--checkpoint "$c"); done
-          # Only the golden families this cell replays (empty: all, as for the router cell).
-          for f in ${{ matrix.families }}; do args+=(--family "$f"); done
           python laya-rust/tools/regen_golden.py "${args[@]}"
       - name: Golden drift vs. committed (informational)
         run: |
@@ -259,16 +181,14 @@ jobs:
           LAYA_TEST_CHECKPOINTS: ${{ matrix.checkpoints }}
         run: |
           set -o pipefail
-          cargo test ${{ matrix.test-args }} --locked -- --nocapture --test-threads=1 ${{ matrix.test-filter }} 2>&1 | tee cargo-test.log
+          cargo test ${{ matrix.test-args }} --locked -- --nocapture --test-threads=1 2>&1 | tee cargo-test.log
       # The floor is per cell, not one whole-lane number: a cell that loads no checkpoint would
-      # otherwise pass by scoring nothing while the others make up the count. The shards select
-      # their tests by name, so the guard is told to accept the rest as filtered out and nothing
-      # else; the floor is what says the selected replays ran.
+      # otherwise pass by scoring nothing while the others make up the count.
       - name: No test was skipped
         if: ${{ success() }}
-        run: python laya-rust/tools/check_test_skips.py laya-rust/cargo-test.log --min-passed ${{ matrix.min-passed }} ${{ matrix.guard-args }}
+        run: python laya-rust/tools/check_test_skips.py laya-rust/cargo-test.log --min-passed ${{ matrix.min-passed }}
       - name: Test environment reuse with a dynamically loaded runtime
-        if: matrix.name == 'english-rest'
+        if: matrix.name == 'english'
         working-directory: laya-rust
         shell: bash
         env:
@@ -287,3 +207,76 @@ jobs:
             laya-rust/cargo-test.log
             laya-rust/environment-test.log
             laya-rust/tests/golden
+
+  # Every case on the model-free stub (laya-rust/tests/parity_stub_tests.rs and the files below): plain, shortlist, long
+  # and batch, ok and error. Python runs the real agents with onnxruntime.InferenceSession patched to the stub of
+  # laya-go/scripts/gen_go_fixtures.py (the stub Go and C++ already use), and the Rust engine answers the same cases with
+  # the same formula, so both sides feed identical logits into post-processing. Needs only each checkpoint's
+  # rl_agent_config.json and tokenizer: no export, no weights, no export cache. Its own skip guard and floor: a shared
+  # floor would let this cell pass by running the other cells' tests.
+  parity-stub:
+    name: parity (stub)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: laya-rust/tools/requirements-regen.txt
+      - name: Install regeneration dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
+          pip install -r laya-rust/tools/requirements-regen.txt
+      - name: Test regeneration cache and skip guard
+        run: python laya-rust/tools/test_ci_tools.py
+      # Stages rl_agent_config.json and the tokenizer of each checkpoint under onnx-stub/<checkpoint> and records
+      # laya-rust/tests/golden-stub from them. The goldens are never read from the committed copy.
+      - name: Record the stub goldens from Python (config and tokenizer only)
+        env:
+          # Scoped to this step: only the step that fetches from the hub gets the credential.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python laya-rust/tools/regen_golden.py --stub
+      - name: Golden drift vs. committed (informational)
+        run: |
+          git --no-pager diff --stat -- laya-rust/tests/golden-stub
+          git status --short -- laya-rust/tests/golden-stub
+      - name: Install stable Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Cache Cargo dependencies and build output (not goldens)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            laya-rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('laya-rust/Cargo.lock') }}
+      # The tokenizers sit under onnx-stub/<checkpoint>, where regen_golden.py --stub staged them.
+      # The test files that read the stub goldens run whole, with the library tests: the ones that read them are
+      # parity_stub_tests (the replays of every family), shortlist_end_to_end_tests, min_confidence_tests,
+      # golden_questions_tests, collator_tests, tokenizer_parity_tests, lang_temperatures_golden_tests and the library's
+      # plans_the_recorded_session_runs.
+      - name: Replay the stub goldens
+        working-directory: laya-rust
+        shell: bash
+        env:
+          LAYA_ONNX_ROOT: ${{ github.workspace }}/onnx-stub
+          LAYA_TEST_CHECKPOINTS: english multilingual typed-decisions
+        run: |
+          set -o pipefail
+          cargo test --features parity-stub --locked --lib --test parity_stub_tests --test shortlist_end_to_end_tests --test min_confidence_tests --test golden_questions_tests --test collator_tests --test tokenizer_parity_tests --test lang_temperatures_golden_tests -- --nocapture --test-threads=1 2>&1 | tee cargo-test.log
+      # A missing tokenizer or golden prints `skip:`, which the guard rejects. The floor is this cell's own: the
+      # executed count of the command above.
+      - name: No stub test was skipped
+        if: ${{ success() }}
+        run: python laya-rust/tools/check_test_skips.py laya-rust/cargo-test.log --min-passed 140
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: rust-parity-diagnostics-stub
+          path: |
+            laya-rust/cargo-test.log
+            laya-rust/tests/golden-stub

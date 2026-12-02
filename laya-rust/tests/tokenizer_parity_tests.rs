@@ -204,7 +204,8 @@ fn builds_the_recorded_sequence_for_every_question() {
         let Some(tok) = load_tokenizer(checkpoint) else {
             continue;
         };
-        let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
+        // The stub goldens hold every plain case, and tokenization does not depend on the model.
+        let golden = CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir());
         if !golden.available() {
             continue;
         }
@@ -299,7 +300,7 @@ fn serializes_state_exactly_as_python_does() {
     // exercising it across checkpoints gives coverage over diverse state shapes in the golden
     // corpus of every checkpoint.
     for checkpoint in checkpoints() {
-        let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
+        let golden = CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir());
         if !golden.available() {
             continue;
         }

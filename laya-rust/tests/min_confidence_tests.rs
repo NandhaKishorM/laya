@@ -3,8 +3,8 @@
 //! texts, and the recorded Python results for `confidence_probe.json` and the model cases.
 //!
 //! The probe is model-free: it holds the output of Python's own `confidence.py` functions. The
-//! model-backed cases skip, with a `skip:` line, until the golden files carry them or without
-//! `LAYA_ONNX_ROOT`.
+//! recorded cases run on the stub (`--features parity-stub`) and skip, with a `skip:` line, until the
+//! stub golden files carry them or without a checkpoint tokenizer.
 
 mod common;
 
@@ -678,23 +678,25 @@ fn probe_jev_confidence_matches_python() {
     );
 }
 
-// ---------------------------------------------------------------------- model-backed
+// ---------------------------------------------------------------------- stub
 
-/// The `min_confidence` cases of the checkpoint goldens (`min_confidence_*` for `system_one`,
-/// `batch_min_confidence_*` for `predict_batch`) against the real model. The parity tests
-/// (`predict_parity_tests`, `predict_batch_tests`) run every recorded case with its options; this
-/// is what says the cases exist at all, since goldens recorded before the gate hold none and
-/// would otherwise pass those tests without ever exercising it.
+/// The `min_confidence_*` cases of the stub goldens (`system_one`) on the stub engine. The parity
+/// replay (`parity_stub_tests`) runs every recorded case with its options; this is what says the
+/// cases exist at all, and that the gate was reached, since goldens recorded before the gate hold
+/// none and would otherwise pass that replay without ever exercising it. The
+/// `batch_min_confidence_*` cases of `predict_batch` are replayed there too.
+#[cfg(feature = "parity-stub")]
 #[test]
 fn the_recorded_min_confidence_cases_reproduce() {
     let mut checked_any = false;
     for checkpoint in common::engines::checkpoints() {
-        let Some(engine) = common::engines::load(checkpoint) else {
+        let Some(engine) = common::engines::load_stub(checkpoint) else {
             continue;
         };
-        let golden = common::golden_data::CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
+        let golden =
+            common::golden_data::CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir());
         if !golden.available() {
-            eprintln!("skip: no golden data for '{}'", checkpoint.subdir());
+            eprintln!("skip: no stub golden data for '{}'", checkpoint.subdir());
             continue;
         }
         let single: Vec<_> = golden
@@ -702,17 +704,10 @@ fn the_recorded_min_confidence_cases_reproduce() {
             .into_iter()
             .filter(|case| case.name.starts_with("min_confidence_"))
             .collect();
-        let batch: Vec<_> = golden
-            .batch_cases()
-            .into_iter()
-            .filter(|case| case.name.starts_with("batch_min_confidence_"))
-            .collect();
-        // A shard that recorded no batch family (tools/dump_golden.py --family) holds no batch cases
-        // on purpose; the batch shard replays them.
-        if single.is_empty() || (batch.is_empty() && golden.has_family("batch")) {
+        if single.is_empty() {
             eprintln!(
-                "skip: the '{}' goldens hold no min_confidence cases; regenerate them with \
-                 tools/regen_golden.py",
+                "skip: the '{}' stub goldens hold no min_confidence cases; regenerate them with \
+                 tools/regen_golden.py --stub",
                 checkpoint.subdir()
             );
             continue;
@@ -729,14 +724,13 @@ fn the_recorded_min_confidence_cases_reproduce() {
                 options.min_confidence.is_some(),
                 "{case}: records a threshold"
             );
+            engine.clear_parity_stub_calls();
             let result = engine
                 .predict_with_options(state, &questions, &options)
                 .unwrap_or_else(|e| panic!("{}/{case}: {e}", checkpoint.subdir()));
-            common::result_compare::assert_result_matches(
-                &format!("{}/{case}", checkpoint.subdir()),
-                &root["result"],
-                &result,
-            );
+            let where_case = format!("{}/{case}", checkpoint.subdir());
+            common::result_compare::assert_result_matches(&where_case, &root["result"], &result);
+            common::stub_calls::assert_stub_calls(&engine, &where_case, &root);
             gated_answers += result
                 .iter()
                 .filter(|(_, answer)| answer.abstention().is_some())
@@ -745,6 +739,8 @@ fn the_recorded_min_confidence_cases_reproduce() {
         assert!(gated_answers > 0, "no recorded case reported a gate state");
     }
     if !checked_any {
-        eprintln!("skip: no ONNX artifacts + min_confidence golden cases found for any checkpoint");
+        eprintln!(
+            "skip: no checkpoint tokenizers + min_confidence stub golden cases found for any checkpoint"
+        );
     }
 }

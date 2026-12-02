@@ -1,25 +1,20 @@
-using Laya.Tokenization;
 using System.Text.Json;
 
 namespace Laya.Tests;
 
 public sealed partial class PredictParityTests
 {
+    // Real weights replay only the named subset, on both layouts: every other batch case, errors included,
+    // is replayed on the parity stub (ParityStubTests).
     public static IEnumerable<object[]> BatchSuccessCases() =>
         from checkpoint in TestArtifacts.ParityCheckpoints
         where GoldenData.For(checkpoint).Available
         from info in GoldenData.For(checkpoint).Index.Where(i => i.Kind == "batch" && !i.ExpectsError)
+        where SplitLayoutSubset.Contains(info)
         from split in TestArtifacts.ParitySplitFlags
-        where !split || SplitLayoutSubset.Contains(info) // the split layout replays only the subset
         select new object[] { checkpoint, info, split };
 
-    public static IEnumerable<object[]> BatchErrorCases() =>
-        from checkpoint in TestArtifacts.ParityCheckpoints
-        where GoldenData.For(checkpoint).Available
-        from info in GoldenData.For(checkpoint).Index.Where(i => i.Kind == "batch" && i.ExpectsError)
-        select new object[] { checkpoint, info };
-
-    private static LayaBatchOptions BatchOptions(JsonElement options) => new()
+    internal static LayaBatchOptions BatchOptions(JsonElement options) => new()
     {
         BatchSize = options.TryGetProperty("batch_size", out var size) ? size.GetInt32() : null,
         SortByLength = options.TryGetProperty("sort_by_length", out var sort) && sort.GetBoolean(),
@@ -29,7 +24,7 @@ public sealed partial class PredictParityTests
         HeadMaxLen = CallOptions.Budget(options, "head_max_len"),
     };
 
-    private static List<object?> BatchStates(JsonElement root) =>
+    internal static List<object?> BatchStates(JsonElement root) =>
         [.. root.GetProperty("states").EnumerateArray().Select(GoldenData.ToClr)];
 
     [Theory]
@@ -45,11 +40,20 @@ public sealed partial class PredictParityTests
 
         var got = engine.PredictBatch(states, questions, BatchOptions(root.GetProperty("options")));
 
-        var expected = root.GetProperty("results").EnumerateArray().ToArray();
+        AssertBatchResults(root, got, $"{checkpoint}/{split}/{info.Name}");
+    }
+
+    /// <summary>The recorded <c>results</c> of a batch case against what the engine answered, with the tolerances of every parity replay.</summary>
+    internal static void AssertBatchResults(JsonElement root, IReadOnlyList<LayaResult> got, string label) =>
+        AssertResults(root.GetProperty("results").EnumerateArray().ToArray(), got, label);
+
+    /// <summary>Recorded results (one per state) against what the engine answered.</summary>
+    internal static void AssertResults(JsonElement[] expected, IReadOnlyList<LayaResult> got, string label)
+    {
         Assert.Equal(expected.Length, got.Count);
         for (var s = 0; s < expected.Length; s++)
         {
-            var where = $"{checkpoint}/{split}/{info.Name}[{s}]";
+            var where = $"{label}[{s}]";
             Assert.Equal("laya-rl-agent-onnx", expected[s].GetProperty("model").GetString());
             Assert.Equal("laya-rl-agent", got[s].Model);
             AssertBatchUsage(expected[s].GetProperty("usage"), got[s].Usage);
@@ -79,45 +83,6 @@ public sealed partial class PredictParityTests
         }
     }
 
-    // Python's own session-run shapes against this port's chunk planning, over this port's own
-    // token counts: each state's width (its longest question row) must equal Python's, and the
-    // planned runs must be the ones Python made.
-    [Theory]
-    [MemberData(nameof(BatchSuccessCases))]
-    public void PlansTheRecordedSessionRuns(LayaCheckpoint checkpoint, GoldenCaseInfo info, bool split)
-    {
-        if (split) return; // planning is layout-independent
-        var engine = fixture.Require(checkpoint);
-        using var doc = GoldenData.For(checkpoint).Load(info);
-        var root = doc.RootElement;
-        var states = BatchStates(root);
-        var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-        if (questions.Count == 0 || states.Count == 0) return;
-
-        var options = BatchOptions(root.GetProperty("options"));
-        using var tokenizer = new HfTokenizer(engine.Artifacts.TokenizerPath);
-        var maxLen = options.MaxLen ?? engine.Config.MaxLen;
-        var headMaxLen = options.HeadMaxLen ?? engine.Config.HeadMaxLen;
-        var widths = states.Select(state => questions.Max(q =>
-            SequenceBuilder.Build(tokenizer, state, q.Value, maxLen, headMaxLen,
-                                  PythonJson.IsListState(state)).Ids.Length)).ToArray();
-        Assert.Equal(root.GetProperty("state_widths").EnumerateArray().Select(w => w.GetInt32()), widths);
-
-        var runs = new List<int[]>();
-        BatchPlanning.Execute<int, int>(
-            [.. Enumerable.Range(0, states.Count).Cast<object?>()], options.BatchSize, options.SortByLength,
-            part => [.. part.Select(index => widths[(int)index!])],
-            width => width,
-            chunk =>
-            {
-                runs.Add([chunk.Count * questions.Count, chunk.Max()]);
-                return [.. chunk];
-            });
-        Assert.Equal(
-            root.GetProperty("runs").EnumerateArray().Select(r => r.EnumerateArray().Select(d => d.GetInt32()).ToArray()),
-            runs);
-    }
-
     // system_one is predict_batch([state]): the single-state path agrees with the batch on the
     // two edges that used to differ.
     [Theory]
@@ -132,20 +97,6 @@ public sealed partial class PredictParityTests
         Assert.Equal(new Usage(0, 0), empty.Usage);
         var none = Assert.Throws<ArgumentNullException>(() => engine.Predict(null, new QuestionSet()));
         Assert.Equal("state must not be None; pass a string, dict, or list", none.Message);
-    }
-
-    [Theory]
-    [MemberData(nameof(BatchErrorCases))]
-    public void ReproducesBatchErrors(LayaCheckpoint checkpoint, GoldenCaseInfo info)
-    {
-        var engine = fixture.Require(checkpoint);
-        using var doc = GoldenData.For(checkpoint).Load(info);
-        var root = doc.RootElement;
-        var states = BatchStates(root);
-        var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-        var error = Assert.ThrowsAny<ArgumentException>(
-            () => engine.PredictBatch(states, questions, BatchOptions(root.GetProperty("options"))));
-        Assert.StartsWith(root.GetProperty("error_message").GetString()!, error.Message, StringComparison.Ordinal);
     }
 
     private static void AssertBatchUsage(JsonElement want, Usage got)

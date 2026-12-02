@@ -1,8 +1,9 @@
 namespace Laya.Tests;
 
 /// <summary>
-/// The golden cases replayed on the split ONNX layout (<c>encoder.onnx</c> + <c>head.onnx</c>).
-/// The fused layout still replays every case.
+/// The golden cases replayed through the real ONNX graph, on both layouts (fused, and split:
+/// <c>encoder.onnx</c> + <c>head.onnx</c>). Every other case of every family, the refusals included, is replayed
+/// on the parity stub (<c>ParityStubTests</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,35 +19,34 @@ namespace Laya.Tests;
 /// <para>
 /// Cases outside the subset are left out of the theory data of the split tests, never skipped, so
 /// the skip guard keeps its meaning; a subset case whose split artifacts are missing still skips
-/// in <see cref="AllEnginesFixture.RequireSplit"/> and so still fails the guard. The Rust SDK
-/// keeps the identical list in <c>laya-rust/tests/common/split_subset.rs</c>.
+/// in <see cref="AllEnginesFixture.RequireSplit"/> and so still fails the guard. The names, each with the
+/// reason it is kept, are in <c>tools/parity_subset.json</c>, which <c>tools/dump_golden.py</c> reads too, so the
+/// real-weights regeneration records exactly the batch cases the replay uses. The Rust SDK keeps the identical
+/// list in <c>laya-rust/tests/common/split_subset.rs</c>.
 /// </para>
 /// </remarks>
 internal static class SplitLayoutSubset
 {
-    /// <summary>Golden case names (the same in every checkpoint's index), each with the reason it is kept.</summary>
-    private static readonly HashSet<string> Names = new(StringComparer.Ordinal)
-    {
-        // Standard predict cases.
-        "quickstart",                 // 4 rows, all three question types, different option counts: marker axis padding and masks
-        "dict_state",                 // single row, score question
-        "list_state",                 // single row, noul question
-        "single_option",              // single row, choice question, marker axis padded to the graph's minimum of 2
-        "many_options",               // single row, 40 markers: the widest marker axis through the head
+    private const string FileName = "parity_subset.json";
 
-        // Batch cases.
-        "batch_one_state",            // one state, three question types: the smallest batch shape
-        "batch_sort_partial_window",  // sort + chunking: a padded run of states of different widths, then a partial run
-        "batch_sorted",               // a state far over max_len truncated to the cap (a max_len-wide run) next to short ones
-
-        // Long-document cases.
-        "long_punctuation",           // non-overlapping windows chunked across runs, with a partial last run
-        "long_list",                  // overlapping windows (stride < window) aggregated across one run
-    };
+    private static readonly Lazy<HashSet<string>> NamesLazy = new(Load);
 
     /// <summary>Every name in the subset.</summary>
-    public static IReadOnlyCollection<string> AllNames => Names;
+    public static IReadOnlyCollection<string> AllNames => NamesLazy.Value;
 
-    /// <summary>Whether <paramref name="info"/> is replayed on the split layout.</summary>
-    public static bool Contains(GoldenCaseInfo info) => Names.Contains(info.Name);
+    /// <summary>Whether <paramref name="info"/> is replayed through the real graph.</summary>
+    public static bool Contains(GoldenCaseInfo info) => NamesLazy.Value.Contains(info.Name);
+
+    // tools/parity_subset.json, found by walking up from the test binary to the SDK's tools directory.
+    private static HashSet<string> Load()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "tools", FileName);
+            if (!File.Exists(candidate)) continue;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(candidate));
+            return new(doc.RootElement.GetProperty("cases").EnumerateObject().Select(p => p.Name), StringComparer.Ordinal);
+        }
+        throw new FileNotFoundException($"{FileName} not found in a tools directory above {AppContext.BaseDirectory}");
+    }
 }

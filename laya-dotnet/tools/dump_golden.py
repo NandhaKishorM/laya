@@ -24,6 +24,19 @@ Usage:
     python laya-dotnet/tools/dump_golden.py --checkpoint english
     python laya-dotnet/tools/dump_golden.py --checkpoint typed-decisions
     python laya-dotnet/tools/dump_golden.py --checkpoint all    # runs all three in sequence
+
+    # The model-free goldens (tests/Laya.Tests/golden-stub): needs only the checkpoint's
+    # rl_agent_config.json and tokenizer/, no graph (see "Stub mode" below)
+    python laya-dotnet/tools/dump_golden.py --stub --checkpoint multilingual --onnx onnx/multilingual
+
+Real-weights goldens: only the cases named in tools/parity_subset.json are recorded (the list the test project
+replays on both layouts, tests/Laya.Tests/SplitLayoutSubset.cs). Every case, error cases included, is replayed on
+the stub.
+
+Stub mode: the genuine `ONNXAgent` is built with `onnxruntime.InferenceSession` patched to return the
+stub session of laya-go/scripts/gen_go_fixtures.py (`_plan_session`, imported, not copied), whose outputs
+are a function of the integers it is fed. Every case of every family (plain, shortlist, long, batch; error
+cases included) is recorded with the stub's call log, so the SDK stubs can be compared with it exactly.
 """
 
 import argparse
@@ -73,6 +86,13 @@ from laya.common import (  # noqa: E402
     resolve_lang_temperatures,
     serialize_state,
 )
+
+# The batch cases the real-weights replay keeps (one list for the tests and this script).
+PARITY_SUBSET = os.path.join(TOOLS, "parity_subset.json")
+
+# Where the stub goldens go, beside the real-weights ones.
+STUB_GOLDEN_ROOT = os.path.join(REPO, "laya-dotnet", "tests", "Laya.Tests", "golden-stub")
+GO_SCRIPTS = os.path.join(REPO, "laya-go", "scripts")
 
 NP_DTYPES = {
     "tensor(int64)": np.int64,
@@ -356,6 +376,20 @@ def describe_questions(agent: Agent, state, questions: dict, options: dict = Non
     return out
 
 
+def last_run(agent, per_question: list):
+    """The feeds and outputs of the agent's last forward pass, and whether the marker axis was padded to the minimum.
+
+    The real-weights agent is a `laya.Agent` over `OnnxForward`, which keeps both. The stub agent is the real
+    `ONNXAgent`: its recording session keeps the run and its collation pads the axis, so the flag is recomputed.
+    """
+    if isinstance(agent, Agent):
+        return agent.model.last, agent.model.padded_markers
+    last = agent.session.last
+    if last is None:
+        raise SystemExit("the case made no session run")
+    return last, max(len(q["markers"]) for q in per_question) < OnnxForward.MIN_MARKERS
+
+
 def record_case(agent: Agent, case: dict) -> dict:
     state, questions = case["state"], case["questions"]
     options = case.get("options")
@@ -363,7 +397,7 @@ def record_case(agent: Agent, case: dict) -> dict:
     with_lang_temperatures(agent, case)
     with_calibration(agent, case)
     result = agent.system_one(state, questions, **(options or {}))
-    last = agent.model.last
+    last, padded = last_run(agent, per_question)
     rec = {
         "name": case["name"],
         "state": state,
@@ -377,7 +411,7 @@ def record_case(agent: Agent, case: dict) -> dict:
             "marker_mask": last["feeds"]["marker_mask"].tolist(),
             "qtype": last["feeds"]["qtype"].tolist(),
         },
-        "marker_axis_padded": agent.model.padded_markers,
+        "marker_axis_padded": padded,
         "logits": last["logits"].tolist(),
         "act_logits": last["act_logits"].tolist(),
         "result": result,
@@ -405,6 +439,9 @@ def record_shortlist_case(agent: Agent, case: dict) -> dict:
     from laya.shortlist import _subset_criteria, predict_shortlist
 
     state, questions, k = case["state"], case["questions"], case["k"]
+    # The agent is shared by every case: answer as one built without a language table or a calibration file.
+    with_lang_temperatures(agent, case)
+    with_calibration(agent, case)
     result = predict_shortlist(agent, state, questions, hashing_embedder.embed, k=k)
     shortlist_meta = result["shortlist"]
 
@@ -419,7 +456,7 @@ def record_shortlist_case(agent: Agent, case: dict) -> dict:
             reduced[qid] = qdef
 
     per_question = describe_questions(agent, state, reduced)
-    last = agent.model.last
+    last, padded = last_run(agent, per_question)
     return {
         "name": case["name"],
         "state": state,
@@ -435,7 +472,7 @@ def record_shortlist_case(agent: Agent, case: dict) -> dict:
             "marker_mask": last["feeds"]["marker_mask"].tolist(),
             "qtype": last["feeds"]["qtype"].tolist(),
         },
-        "marker_axis_padded": agent.model.padded_markers,
+        "marker_axis_padded": padded,
         "logits": last["logits"].tolist(),
         "act_logits": last["act_logits"].tolist(),
         "result": result,
@@ -466,15 +503,19 @@ def record_error_case(agent: Agent, case: dict) -> dict:
     raise SystemExit("case %r was expected to raise ValueError but did not" % case["name"])
 
 
-def record_long_case(agent: Agent, case: dict, expects_error: bool = False) -> dict:
-    """Run the genuine ONNXAgent scan, sharing the already verified session/tokenizer."""
+def record_long_case(agent: Agent, case: dict, expects_error: bool = False, onnx=None) -> dict:
+    """Run the genuine ONNXAgent scan, sharing the already verified session/tokenizer.
+
+    `onnx`, when given, is the real ONNXAgent of the stub generator; `agent` is then unused.
+    """
     from laya.common import encode_text, window_budget
     from laya.onnx_agent import ONNXAgent
 
-    onnx = ONNXAgent.__new__(ONNXAgent)
-    onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, agent.model.sess
-    onnx.temperature = agent.temperature
-    onnx.temperature_by_options = agent.temperature_by_options
+    if onnx is None:
+        onnx = ONNXAgent.__new__(ONNXAgent)
+        onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, agent.model.sess
+        onnx.temperature = agent.temperature
+        onnx.temperature_by_options = agent.temperature_by_options
     with_lang_temperatures(onnx, case)
     with_calibration(onnx, case)
     options = case.get("options", {})
@@ -533,25 +574,50 @@ class RecordingSession:
     def __init__(self, session: ort.InferenceSession):
         self.session = session
         self.runs = []
+        self.last = None
 
     def run(self, names, feeds):
         self.runs.append([int(d) for d in feeds["input_ids"].shape])
-        return self.session.run(names, feeds)
+        logits, act_logits = self.session.run(names, feeds)
+        self.last = {"feeds": feeds, "logits": logits, "act_logits": act_logits}
+        return [logits, act_logits]
 
 
-def record_batch_case(agent: Agent, case: dict, expects_error: bool = False) -> dict:
-    """Run the genuine ONNXAgent.predict_batch, sharing the already verified session/tokenizer."""
+def parity_subset() -> set:
+    """The case names the real-weights replay keeps on both layouts (tools/parity_subset.json "cases")."""
+    with open(PARITY_SUBSET, encoding="utf-8") as f:
+        return set(json.load(f)["cases"])
+
+
+def batch_case_groups() -> list:
+    """Every batch case as (cases, expects_error) groups, in the order the real-weights index lists them."""
+    return [
+        (BATCH_CASES, False), (BATCH_ERROR_CASES, True),
+        (LANG_BATCH_CASES, False), (LANG_BATCH_ERROR_CASES, True),
+        (CALIBRATION_BATCH_CASES, False),
+    ]
+
+
+def record_batch_case(agent: Agent, case: dict, expects_error: bool = False, onnx=None) -> dict:
+    """Run the genuine ONNXAgent.predict_batch, sharing the already verified session/tokenizer.
+
+    `onnx`, when given, is the real ONNXAgent of the stub generator, whose session is a RecordingSession around
+    the stub; `agent` is then unused.
+    """
     from laya.onnx_agent import ONNXAgent
 
-    session = RecordingSession(agent.model.sess)
-    onnx = ONNXAgent.__new__(ONNXAgent)
-    onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, session
-    onnx.temperature = agent.temperature
-    onnx.temperature_by_options = agent.temperature_by_options
+    if onnx is None:
+        session = RecordingSession(agent.model.sess)
+        onnx = ONNXAgent.__new__(ONNXAgent)
+        onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, session
+        onnx.temperature = agent.temperature
+        onnx.temperature_by_options = agent.temperature_by_options
+        onnx.hooks = []
+        onnx.model_id = "golden"
+    else:
+        session = onnx.session
     with_lang_temperatures(onnx, case)
     with_calibration(onnx, case)
-    onnx.hooks = []
-    onnx.model_id = "golden"
     states, questions = case["states"], case["questions"]
     options = case.get("options", {})
     rec = {"name": case["name"], "states": states, "questions": questions, "options": options}
@@ -586,6 +652,15 @@ def record_batch_case(agent: Agent, case: dict, expects_error: bool = False) -> 
     rec["results"] = onnx.predict_batch(states, questions, **options)
     rec["runs"] = list(session.runs)
     return rec
+
+
+def record_plain(agent, case: dict, expects_error: bool) -> dict:
+    """One standard `system_one` case, or the error it raises."""
+    return (record_error_case if expects_error else record_case)(agent, case)
+
+
+def record_real_batch(agent, case: dict, expects_error: bool) -> dict:
+    return record_batch_case(agent, case, expects_error)
 
 
 def dump(obj, path: str):
@@ -661,96 +736,184 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
         os.path.join(out_dir, "json_probe.json"),
     )
 
+    # Only the cases the real graph replays, in the order the index always had; every other case, error cases
+    # included, is recorded on the stub (--stub).
+    kept = parity_subset()
     index = []
-    for case in CASES:
-        rec = record_case(agent, case)
-        dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-        index.append({"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": False})
-    for case in ERROR_CASES:
-        rec = record_error_case(agent, case)
-        dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-        index.append({"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": True})
 
+    def record(cases, expects_error, kind, recorder):
+        for case in cases:
+            if case["name"] not in kept:
+                continue
+            rec = recorder(agent, case, expects_error)
+            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
+            entry = {"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": expects_error}
+            if kind:
+                entry["kind"] = kind
+            index.append(entry)
+
+    for cases, expects_error in ((CASES, False), (ERROR_CASES, True)):
+        record(cases, expects_error, None, record_plain)
     # Appended last, after every pre-existing case, so the index entries above keep their
     # exact prior order and index.json's diff is a pure append.
-    for case in SHORTLIST_E2E_CASES:
-        rec = record_shortlist_case(agent, case)
-        dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-        index.append({
-            "name": case["name"], "file": "case_%s.json" % case["name"],
-            "expects_error": False, "kind": "shortlist",
-        })
-
+    record(SHORTLIST_E2E_CASES, False, "shortlist", lambda a, c, e: record_shortlist_case(a, c))
     for cases, expects_error in ((LONG_CASES, False), (LONG_ERROR_CASES, True)):
-        for case in cases:
-            rec = record_long_case(agent, case, expects_error)
-            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-            index.append({
-                "name": case["name"], "file": "case_%s.json" % case["name"],
-                "expects_error": expects_error, "kind": "long",
-            })
-
+        record(cases, expects_error, "long", lambda a, c, e: record_long_case(a, c, e))
     for cases, expects_error in ((BATCH_CASES, False), (BATCH_ERROR_CASES, True)):
-        for case in cases:
-            rec = record_batch_case(agent, case, expects_error)
-            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-            index.append({
-                "name": case["name"], "file": "case_%s.json" % case["name"],
-                "expects_error": expects_error, "kind": "batch",
-            })
+        record(cases, expects_error, "batch", record_real_batch)
 
     # Appended after the batch cases, so index.json's diff stays a pure append. No `kind`: these are
     # standard system_one cases whose recorded `options` the parity tests forward.
     for cases, expects_error in ((MIN_CONFIDENCE_CASES, False), (MIN_CONFIDENCE_ERROR_CASES, True)):
-        for case in cases:
-            rec = (record_error_case if expects_error else record_case)(agent, case)
-            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                          "expects_error": expects_error})
+        record(cases, expects_error, None, record_plain)
 
     # Per-language temperatures and per-call lang / max_len / head_max_len, appended in the same order
     # for the same reason: standard system_one cases first (the recorded `options` and `lang_temperatures`
     # are forwarded by the parity tests), then the batch and long cases with their `kind`.
     for cases, expects_error in ((LANG_CASES, False), (BUDGET_CASES, False), (BUDGET_ERROR_CASES, True)):
-        for case in cases:
-            rec = (record_error_case if expects_error else record_case)(agent, case)
-            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                          "expects_error": expects_error})
+        record(cases, expects_error, None, record_plain)
     for cases, expects_error in ((LANG_BATCH_CASES, False), (LANG_BATCH_ERROR_CASES, True)):
-        for case in cases:
-            rec = record_batch_case(agent, case, expects_error)
-            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                          "expects_error": expects_error, "kind": "batch"})
-    for case in LANG_LONG_CASES:
-        rec = record_long_case(agent, case)
-        dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-        index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                      "expects_error": False, "kind": "long"})
+        record(cases, expects_error, "batch", record_real_batch)
+    record(LANG_LONG_CASES, False, "long", lambda a, c, e: record_long_case(a, c))
 
     # Calibration files and histogram binning, appended last for the same reason. The shared agent and shims have the
     # file reset by the next case; this puts the checkpoint's own temperatures back for whatever runs after.
-    for cases, expects_error in ((CALIBRATION_CASES, False),):
-        for case in cases:
-            rec = (record_error_case if expects_error else record_case)(agent, case)
-            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                          "expects_error": expects_error})
-    for case in CALIBRATION_BATCH_CASES:
-        rec = record_batch_case(agent, case)
-        dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-        index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                      "expects_error": False, "kind": "batch"})
-    for case in CALIBRATION_LONG_CASES:
-        rec = record_long_case(agent, case)
-        dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
-        index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
-                      "expects_error": False, "kind": "long"})
+    record(CALIBRATION_CASES, False, None, record_plain)
+    record(CALIBRATION_BATCH_CASES, False, "batch", record_real_batch)
+    record(CALIBRATION_LONG_CASES, False, "long", lambda a, c, e: record_long_case(a, c))
     with_calibration(agent, {})
 
     dump(index, os.path.join(out_dir, "index.json"))
+    remove_stale_cases(out_dir, index)
     print("done: %d cases -> %s" % (len(index), out_dir))
+    return 0
+
+
+def remove_stale_cases(out_dir: str, index: list) -> None:
+    """Delete case files no index entry names, e.g. the batch cases that left the real-weights subset."""
+    kept = {entry["file"] for entry in index}
+    for name in sorted(os.listdir(out_dir)):
+        if name.startswith("case_") and name.endswith(".json") and name not in kept:
+            os.remove(os.path.join(out_dir, name))
+            print("  removed stale %s" % name)
+
+
+def build_stub_agent(model_dir: str, log: list):
+    """The real ONNXAgent over `model_dir` (rl_agent_config.json + tokenizer/), its session Go's stub.
+
+    `onnxruntime.InferenceSession` is patched only while `__init__` runs; `__init__` merely checks that the
+    `onnx_path` file exists, and `self.session.run` is the one place the agent uses the session. `log` collects
+    the stub's call log (`_plan_session` appends to it). The agent's session is then wrapped so each run's
+    input shape is recorded as in the real-weights batch goldens.
+    """
+    import tempfile
+    from unittest import mock
+
+    from laya.onnx_agent import ONNXAgent
+
+    sys.path.insert(0, GO_SCRIPTS)
+    from gen_go_fixtures import _plan_session
+
+    stub = _plan_session(log)
+    with tempfile.TemporaryDirectory() as tmp:
+        placeholder = os.path.join(tmp, "model.onnx")
+        open(placeholder, "wb").close()
+        with mock.patch.object(ort, "InferenceSession", lambda *args, **kwargs: stub):
+            agent = ONNXAgent(model_dir, onnx_path=placeholder)
+    agent.session = RecordingSession(agent.session)
+    return agent
+
+
+# Fixed feeds for the SDK port tests: (input_ids, attention_mask, marker_pos, marker_mask, qtype).
+STUB_PORT_FEEDS = [
+    # one row, no padding
+    ([[5, 6, 7, 8]], [[1, 1, 1, 1]], [[1, 2]], [[True, True]], [0]),
+    # padded rows, one with a masked marker column
+    ([[101, 2000, 3000, 102, 1, 1], [101, 250001, 102, 1, 1, 1]],
+     [[1, 1, 1, 1, 0, 0], [1, 1, 1, 0, 0, 0]], [[1, 3], [1, 2]], [[True, True], [True, False]], [0, 2]),
+    # sums far past 97, a third marker, every question type
+    ([[250000, 249999, 250001, 3], [123456, 654321, 7, 9], [1, 2, 3, 4]],
+     [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]],
+     [[0, 1, 2], [1, 2, 3], [3, 0, 0]], [[True, True, True], [True, True, True], [True, False, False]], [0, 1, 2]),
+    # a row that attends to nothing: its sum is 0
+    ([[9, 9, 9], [4, 5, 6]], [[0, 0, 0], [1, 1, 0]], [[0, 0], [1, 0]], [[False, False], [True, False]], [1, 0]),
+]
+
+
+def record_stub_port(path: str) -> None:
+    """Feeds and what Go's stub answers for each, for the SDK ports of the stub to be compared with."""
+    import numpy as np
+
+    sys.path.insert(0, GO_SCRIPTS)
+    from gen_go_fixtures import _plan_session
+
+    log = []
+    session = _plan_session(log)
+    vectors = []
+    for ids, mask, pos, pmask, qtype in STUB_PORT_FEEDS:
+        feed = {
+            "input_ids": np.array(ids, dtype=np.int64), "attention_mask": np.array(mask, dtype=np.int64),
+            "marker_pos": np.array(pos, dtype=np.int64), "marker_mask": np.array(pmask, dtype=bool),
+            "qtype": np.array(qtype, dtype=np.int64),
+        }
+        del log[:]
+        logits, acts = session.run(["logits", "act_logits"], feed)
+        vectors.append({
+            "input_ids": ids, "attention_mask": mask, "marker_pos": pos, "marker_mask": pmask, "qtype": qtype,
+            "logits": logits.tolist(), "act_logits": acts.tolist(), "call": dict(log[0]),
+        })
+    dump({"generator": "tools/dump_golden.py --stub", "vectors": vectors}, path)
+
+
+def stub_case_groups() -> list:
+    """Every case of every family as (cases, expects_error, kind, recorder), in the order of the stub index."""
+    def batch(agent, case, expects_error):
+        return record_batch_case(None, case, expects_error, onnx=agent)
+
+    return [
+        (CASES, False, None, record_plain), (ERROR_CASES, True, None, record_plain),
+        (MIN_CONFIDENCE_CASES, False, None, record_plain), (MIN_CONFIDENCE_ERROR_CASES, True, None, record_plain),
+        (LANG_CASES, False, None, record_plain),
+        (BUDGET_CASES, False, None, record_plain), (BUDGET_ERROR_CASES, True, None, record_plain),
+        (CALIBRATION_CASES, False, None, record_plain),
+        (SHORTLIST_E2E_CASES, False, "shortlist", lambda agent, case, expects_error: record_shortlist_case(agent, case)),
+        (LONG_CASES, False, "long", lambda agent, case, expects_error: record_long_case(None, case, onnx=agent)),
+        (LONG_ERROR_CASES, True, "long", lambda agent, case, expects_error: record_long_case(None, case, True, onnx=agent)),
+        (LANG_LONG_CASES, False, "long", lambda agent, case, expects_error: record_long_case(None, case, onnx=agent)),
+        (CALIBRATION_LONG_CASES, False, "long", lambda agent, case, expects_error: record_long_case(None, case, onnx=agent)),
+        *[(cases, expects_error, "batch", batch) for cases, expects_error in batch_case_groups()],
+    ]
+
+
+def run_stub_checkpoint(model_dir: str, out_dir: str) -> int:
+    """Record every case of one checkpoint on the stub. Returns 0 on success."""
+    model_dir = os.path.abspath(model_dir)
+    out_dir = os.path.abspath(out_dir)
+    for needed in ("rl_agent_config.json", os.path.join("tokenizer", "tokenizer.json")):
+        if not os.path.isfile(os.path.join(model_dir, needed)):
+            raise SystemExit("%s has no %s" % (model_dir, needed))
+    os.makedirs(out_dir, exist_ok=True)
+
+    print("loading %s (stub, no graph)" % model_dir)
+    log = []
+    agent = build_stub_agent(model_dir, log)
+    index = []
+    for cases, expects_error, kind, recorder in stub_case_groups():
+        for case in cases:
+            del log[:]
+            agent.session.last = None
+            rec = recorder(agent, case, expects_error)
+            rec["stub_calls"] = [dict(call) for call in log]
+            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
+            entry = {"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": expects_error}
+            if kind:
+                entry["kind"] = kind
+            index.append(entry)
+    with_calibration(agent, {})
+    dump(index, os.path.join(out_dir, "index.json"))
+    remove_stale_cases(out_dir, index)
+    record_stub_port(os.path.join(os.path.dirname(out_dir), "stub_port.json"))
+    print("done: %d stub cases -> %s" % (len(index), out_dir))
     return 0
 
 
@@ -780,9 +943,25 @@ def main() -> int:
             "Pass 'all' to regenerate all three in sequence."
         ),
     )
+    ap.add_argument(
+        "--stub",
+        action="store_true",
+        help="Record the batch cases on the model-free stub (see the module docstring) into "
+             "golden-stub/<checkpoint>. --onnx is a directory holding rl_agent_config.json and tokenizer/; "
+             "no graph is read.",
+    )
     args = ap.parse_args()
 
     golden_root = os.path.join(REPO, "laya-dotnet", "tests", "Laya.Tests", "golden")
+    if args.stub:
+        names = list(CHECKPOINTS) if args.checkpoint in (None, "all") else [args.checkpoint]
+        if args.onnx and len(names) != 1:
+            raise SystemExit("--stub with --onnx needs one --checkpoint")
+        for name in names:
+            print("\n=== stub checkpoint: %s ===" % name)
+            run_stub_checkpoint(args.onnx or os.path.join(REPO, "onnx", name),
+                                args.out or os.path.join(STUB_GOLDEN_ROOT, name))
+        return 0
 
     if args.checkpoint == "all":
         # Regenerate all three checkpoints in sequence.

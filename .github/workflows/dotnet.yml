@@ -35,6 +35,7 @@ env:
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
   GOLDEN: laya-dotnet/tests/Laya.Tests/golden
+  GOLDEN_STUB: laya-dotnet/tests/Laya.Tests/golden-stub
 
 jobs:
   build:
@@ -116,7 +117,7 @@ jobs:
           --filter-not-class Laya.Tests.ShapeSweepTests
           --filter-not-class Laya.Tests.TokenizerParityTests
           --filter-not-class Laya.Tests.RouterEndToEndTests
-          --filter-not-class Laya.Tests.ShortlistEndToEndTests
+          --filter-not-class Laya.Tests.ParityStubTests
       # With the model-backed classes filtered out nothing may be skipped, so every checkpoint
       # is listed as expected to run.
       - name: No test was skipped
@@ -136,119 +137,62 @@ jobs:
     name: parity (${{ matrix.name }})
     runs-on: ubuntu-latest
     continue-on-error: true   # advisory: see the header
-    # Per cell, from the matrix (see the derivation below). The single-cell limit went from 60 to
-    # 120 on main (b9fe351c) because the replays grew: on a478221b, where #1358 added about 50 batch
-    # cases per checkpoint, english took 52m, typed-decisions was killed at 60m mid-test-run and
-    # recorded as CANCELLED (which reads like a superseded run, not a budget failure), multilingual
-    # 13m and router 26m. Splitting each checkpoint by layout halves the replays per cell, so each
-    # cell gets a limit sized from its own measured time instead of one shared headroom number.
+    # Per cell, from the matrix (see the derivation below).
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # FOUR at a time (was two). Every cell that needs weights fetches them from the same Hugging
-      # Face repo, and four in parallel -- alongside `java.yml`'s parity matrix against the same
-      # repo in the same run -- is what once provoked the throttle. Two was the answer then; it is
-      # now the wrong trade, because the matrix is seven cells (a checkpoint x layout pair for each
-      # checkpoint, plus the router) and at two the critical path would be half of the summed cell
-      # time, about 105 minutes on a slow host, no better than the one-cell-per-checkpoint shape
-      # this replaces. What changed since: the exports and the pinned Hub downloads are cached
-      # (keys below), so a warm run fetches nothing; a cold run fetches only for the cells that
-      # miss, `HF_TOKEN` authenticates those fetches, and `regen_golden.py` refuses an incomplete
-      # snapshot at the fetch, naming the file. Four is below the seven concurrent fetches that
-      # provoked the original throttle and gives, on the slow-host estimates below, a critical path
-      # of about 60 minutes (about 45 with seven slots, about 105 with two). The cells are listed
-      # longest first so the long ones start together and the short ones fill the slots as they
-      # free up. If a cold run is throttled, lower this to 2: the cost is wall time only, and this
-      # lane is advisory.
+      # FOUR at a time. Every cell that needs weights fetches them from the same Hugging Face repo, and four
+      # in parallel -- alongside `java.yml`'s parity matrix against the same repo in the same run -- is below the
+      # seven concurrent fetches that once provoked the throttle. The exports and the pinned Hub downloads are
+      # cached (keys below), so a warm run fetches nothing; `HF_TOKEN` authenticates a cold one, and
+      # `regen_golden.py` refuses an incomplete snapshot at the fetch, naming the file. If a cold run is
+      # throttled, lower this to 2: the cost is wall time only, and this lane is advisory.
       max-parallel: 4
-      # One cell per checkpoint x layout. Both cells of a checkpoint regenerate that checkpoint's
-      # goldens from Python at this commit (the recording is layout independent but each cell owns
-      # its copy; nothing is shared between cells and goldens are never cached).
+      # One cell per checkpoint, running both layouts (fused, then split: LAYA_TEST_LAYOUTS unset), plus the
+      # router. Each cell regenerates its checkpoint's goldens from Python at this commit (nothing is shared
+      # between cells and goldens are never cached). Real weights replay only the named subset
+      # (parity_subset.json: 12 cases, the sample app's two states among them); every other case, the
+      # refusals included, runs on the model-free stub (`parity (stub)`, below).
       #
-      # `layouts` is LAYA_TEST_LAYOUTS: it narrows the theory rows that exist for both layouts
-      # (long and batch predictions). The test methods that exercise one layout only carry
-      # `[Trait("Layout", ...)]`: `split-only` for the split-layout theories, `any` for the
-      # layout-parameterised ones. The fused cell therefore runs everything except `split-only`,
-      # including the tokenizer, shortlist, error-case and multilingual-only tests, which do not
-      # depend on the layout and so run once; the split cell runs `split-only` and `any`. A
-      # deselected test is never discovered, so it cannot show up as a skip.
+      # `min-passed` is each cell's executed count: a floor against a wrong filter or a dropped group. A cell
+      # skips the other checkpoints' theory rows, so the count is what `check_test_skips.py` reports as passed
+      # for that cell's own command, not a sum over checkpoints. A layout whose artifacts are missing is caught
+      # by the skip guard. Executed counts, measured locally with each cell's exact test command and only that
+      # checkpoint's fused and split exports visible, as on CI: multilingual 211, english 122, typed-decisions 128
+      # (the other checkpoints' rows and the multilingual-only tests skip, as the guard expects). With every export
+      # visible the same commands pass 213 / 207 / 213.
       #
-      # `min-passed` and `timeout`, from the committed goldens and the lane logs in
-      # researcher-agent/ci-runtime.md (slow-host mode, 4 vCPU, the worse of the two modes seen):
-      #  * Tests per cell, counted from the theory data with LAYA_TEST_CHECKPOINTS and
-      #    LAYA_TEST_LAYOUTS set (all layouts together the english count is 484, the same as the
-      #    a478221b log):
-      #      english          fused 222 pass (216 rows + 6 layout independent), split 34
-      #      multilingual     fused 323 pass, split 34
-      #      typed-decisions  fused 228 pass, split 34
-      #    The split cells replay the named subset in SplitLayoutSubset.cs (34 measured on each
-      #    checkpoint, fork run 46255302554). `min-passed` is about 80% of that, rounded down: a
-      #    floor against a wrong filter or a dropped group, with room for the case count to shrink. A layout whose artifacts are
-      #    missing is caught by the skip guard, not by this floor.
-      #  * Time. Tests measured on a slow host with both layouts in one cell: english 33.8 min,
-      #    typed-decisions about 41 (its cell hit the old 60 minute cap), multilingual 8-16; regen
-      #    17.1 / 19.4 / 4.5 min; the router cell 15-22 in total. A layout cell does about half of
-      #    the forward passes (each success case runs once per layout); take 0.55 for the fused
-      #    cell, which also carries the one-off tests. Volume is expected to grow by about 47% when
-      #    the pending option-order and lang-temperature cases land. Projected cell: install + regen
-      #    + 0.55 x tests x 1.47 + 1 => english about 46, typed-decisions about 54, multilingual
-      #    about 17, router 22. `timeout` is that with 1.5x to 2x headroom for a slower host or a
-      #    cold export cache (about 3 minutes per checkpoint): 75 / 90 / 40. The router cell exports
-      #    two checkpoints; it took 39 min from a cold cache on the fork (run 46255302554) and was
-      #    cancelled at 45 on upstream PRs while saving its cache, so it gets 60 (1.5x).
+      # `timeout`: install + regen (17 / 19 / 4.5 minutes on a slow host for english / typed-decisions /
+      # multilingual, both exports on a cold cache about 3 more per checkpoint) + the replays of both layouts
+      # over the subset (minutes, not the 34 / 41 minutes of the full replay), with about 2x headroom. The router
+      # cell exports two checkpoints and took 39 minutes cold on the fork (run 46255302554), so it keeps 60.
       matrix:
         include:
-          - name: typed-decisions-fused
+          - name: typed-decisions
             cache: typed-decisions
             checkpoints: typed-decisions
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 180
-            timeout: 90
-          - name: typed-decisions-split
-            cache: typed-decisions
-            checkpoints: typed-decisions
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 90
-          - name: english-fused
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests
+            min-passed: 128
+            timeout: 60
+          - name: english
             cache: english
             checkpoints: english
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 175
-            timeout: 75
-          - name: english-split
-            cache: english
-            checkpoints: english
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 75
-          # The router end-to-end tests load english and multilingual side by side; they have
-          # no layout parameter, so LAYA_TEST_LAYOUTS stays unset.
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests
+            min-passed: 122
+            timeout: 60
+          # The router end-to-end tests load english and multilingual side by side.
           - name: router
             cache: router
             checkpoints: english multilingual
-            layouts: ""
             filter: --filter-class Laya.Tests.RouterEndToEndTests
             min-passed: 1
             timeout: 60
-          - name: multilingual-fused
+          - name: multilingual
             cache: multilingual
             checkpoints: multilingual
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 255
-            timeout: 40
-          - name: multilingual-split
-            cache: multilingual
-            checkpoints: multilingual
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 40
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests
+            min-passed: 211
+            timeout: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # So the runner's speed can be read from the log: the same job has run at twice the
@@ -363,7 +307,6 @@ jobs:
         env:
           LAYA_ONNX_ROOT: ${{ github.workspace }}/onnx
           LAYA_TEST_CHECKPOINTS: ${{ matrix.checkpoints }}
-          LAYA_TEST_LAYOUTS: ${{ matrix.layouts }}
         run: >
           dotnet test --solution Laya.slnx -c Release
           --results-directory "$RUNNER_TEMP/trx" --report-xunit-trx --report-xunit-trx-filename parity.trx
@@ -382,3 +325,90 @@ jobs:
           path: |
             ${{ runner.temp }}/trx
             ${{ env.GOLDEN }}
+
+  # Every case of every family on the model-free stub (laya-dotnet/tests/Laya.Tests/ParityStubTests.cs): plain,
+  # shortlist, long and batch, the refusals included. Python runs the real ONNXAgent with
+  # onnxruntime.InferenceSession patched to the stub of laya-go/scripts/gen_go_fixtures.py (the stub Go and C++ already
+  # use), and the .NET engine answers the same cases with the same formula, so both sides feed identical logits into
+  # post-processing. Needs only each checkpoint's rl_agent_config.json and tokenizer: no export, no weights,
+  # no export cache. Its own skip guard and floor: a shared floor would let this cell pass by running the other cells' tests.
+  parity-stub:
+    name: parity (stub)
+    runs-on: ubuntu-latest
+    continue-on-error: true   # advisory: see the header
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: laya-dotnet/tools/requirements-regen.txt
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
+          pip install -r laya-dotnet/tools/requirements-regen.txt
+      - name: Record the stub goldens from Python (config and tokenizer only)
+        env:
+          # Scoped to this step: only the step that fetches from the hub gets the token.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python laya-dotnet/tools/regen_golden.py --stub
+      - name: Golden drift vs. committed (informational)
+        run: |
+          git --no-pager diff --stat -- "$GOLDEN_STUB"
+          git status --short -- "$GOLDEN_STUB"
+      - id: setup_dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        continue-on-error: true
+        with:
+          global-json-file: laya-dotnet/global.json
+      - name: Wait before retrying the .NET SDK download
+        if: ${{ steps.setup_dotnet.outcome == 'failure' }}
+        run: sleep 60
+      - id: setup_dotnet_retry
+        if: ${{ steps.setup_dotnet.outcome == 'failure' }}
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        continue-on-error: true
+        with:
+          global-json-file: laya-dotnet/global.json
+      - name: Fall back to the runner's .NET 10 SDK
+        if: ${{ steps.setup_dotnet.outcome == 'failure' && steps.setup_dotnet_retry.outcome == 'failure' }}
+        working-directory: laya-dotnet
+        run: |
+          echo "::warning::setup-dotnet could not download the SDK twice (Microsoft storage); trying the runner's own SDK"
+          dotnet --list-sdks || true
+          if ! dotnet --version; then
+            echo "::error::No .NET 10 SDK: the download failed twice and the runner's SDK does not satisfy global.json. Re-run the job."
+            exit 1
+          fi
+      - name: .NET SDK in use
+        working-directory: laya-dotnet
+        run: dotnet --version
+      - name: Build (library, samples and tests, warnings are errors)
+        working-directory: laya-dotnet
+        run: dotnet build Laya.slnx -c Release
+      # The tokenizers sit under onnx-stub/<checkpoint>, where regen_golden.py --stub copied them.
+      - name: Replay the stub goldens
+        working-directory: laya-dotnet
+        env:
+          LAYA_ONNX_ROOT: ${{ github.workspace }}/onnx-stub
+          LAYA_TEST_CHECKPOINTS: english multilingual typed-decisions
+        run: >
+          dotnet test --solution Laya.slnx -c Release --no-build
+          --results-directory "$RUNNER_TEMP/trx" --report-xunit-trx --report-xunit-trx-filename stub.trx
+          --filter-class Laya.Tests.ParityStubTests
+      # A missing tokenizer or golden makes a test skip, and a skip is not a failure to `dotnet test`.
+      # The floor is this cell's own: the executed count, 889 (3 checkpoints x 296 tests, and 1 port test).
+      - name: No stub test was skipped
+        if: ${{ !cancelled() }}
+        run: >
+          python laya-dotnet/tools/check_test_skips.py "$RUNNER_TEMP/trx/stub.trx"
+          --have english multilingual typed-decisions --min-passed 889
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: dotnet-parity-diagnostics-stub
+          path: |
+            ${{ runner.temp }}/trx
+            ${{ env.GOLDEN_STUB }}

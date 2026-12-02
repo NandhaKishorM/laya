@@ -2286,7 +2286,8 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
     Anything else (a Hub repo id, a local directory) is passed to `Agent` unchanged.
 
     `backend` selects "auto", "eager", "compile", "tilelang" or "onnx". ONNX returns
-    the existing `ONNXAgent`, with `onnx_path` (default "laya.onnx").
+    the existing `ONNXAgent`, with `onnx_path` (default "laya.onnx"); `onnx_path` selects
+    nothing on its own, so passing it without `backend="onnx"` is a `ValueError`.
     Other backends use `Agent`; an explicit backend takes precedence over the legacy flags.
     The PyTorch-only options (`device`, `fast`, `compile`, `compile_warmup`, `compile_cache`,
     `compile_mode`) are refused with a `ValueError` alongside "onnx" rather than dropped.
@@ -2343,6 +2344,18 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
     if backend is not None:
         from .backends import normalise
         backend = normalise(backend)
+    if onnx_path is not None and backend != "onnx":
+        # `onnx_path` is read inside the ONNX branch only, so without `backend="onnx"` it was
+        # silently discarded and a torch `Agent` was built -- which then failed on the weights
+        # file the caller deliberately does not have:
+        # `FileNotFoundError: Incompatible model: 'model.safetensors' not found in ...`, an error
+        # about a file nobody asked for, with nothing pointing at the argument that was ignored.
+        # It already counts as a classic-only option (it suppresses vega), so the one thing left
+        # is to say that it selects nothing by itself.
+        raise ValueError(
+            "onnx_path=%r needs backend='onnx'; on any other backend load() builds a PyTorch "
+            "Agent from the checkpoint's weights and the graph is never read. Pass "
+            "backend='onnx', or drop onnx_path." % (onnx_path,))
     if backend == "onnx":
         # `ONNXAgent` takes the Hub-side options only, and this branch forwards exactly those, so
         # every torch-only option used to be accepted here and then dropped -- no error, no

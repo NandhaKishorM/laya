@@ -57,6 +57,9 @@ pub mod laya_router;
 pub mod laya_shortlist;
 pub mod long_prediction;
 pub mod model_artifacts;
+#[cfg(feature = "parity-stub")]
+#[doc(hidden)]
+pub mod parity_stub;
 pub mod predict_options;
 pub mod python_json;
 mod python_json_reader;

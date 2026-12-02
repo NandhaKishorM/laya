@@ -680,11 +680,11 @@ fn probe_jev_confidence_matches_python() {
 
 // ---------------------------------------------------------------------- model-backed
 
-/// The `min_confidence` cases of the checkpoint goldens (`min_confidence_*` for `system_one`,
-/// `batch_min_confidence_*` for `predict_batch`) against the real model. The parity tests
-/// (`predict_parity_tests`, `predict_batch_tests`) run every recorded case with its options; this
-/// is what says the cases exist at all, since goldens recorded before the gate hold none and
-/// would otherwise pass those tests without ever exercising it.
+/// The `min_confidence_*` cases of the checkpoint goldens (`system_one`) against the real model.
+/// The parity tests (`predict_parity_tests`) run every recorded case with its options; this is what
+/// says the cases exist at all, since goldens recorded before the gate hold none and would
+/// otherwise pass those tests without ever exercising it. The `batch_min_confidence_*` cases of
+/// `predict_batch` are replayed on the stub (`parity_stub_tests`).
 #[test]
 fn the_recorded_min_confidence_cases_reproduce() {
     let mut checked_any = false;
@@ -702,14 +702,9 @@ fn the_recorded_min_confidence_cases_reproduce() {
             .into_iter()
             .filter(|case| case.name.starts_with("min_confidence_"))
             .collect();
-        let batch: Vec<_> = golden
-            .batch_cases()
-            .into_iter()
-            .filter(|case| case.name.starts_with("batch_min_confidence_"))
-            .collect();
-        // A shard that recorded no batch family (tools/dump_golden.py --family) holds no batch cases
-        // on purpose; the batch shard replays them.
-        if single.is_empty() || (batch.is_empty() && golden.has_family("batch")) {
+        // The `batch_min_confidence_*` cases run on the stub now (`tests/golden-stub`); the real-weights
+        // batch family holds only the named subset.
+        if single.is_empty() {
             eprintln!(
                 "skip: the '{}' goldens hold no min_confidence cases; regenerate them with \
                  tools/regen_golden.py",

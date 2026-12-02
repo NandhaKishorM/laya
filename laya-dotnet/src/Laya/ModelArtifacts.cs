@@ -287,6 +287,23 @@ public sealed class ModelArtifacts
             modelPath);
     }
 
+    /// <summary>
+    /// The artifacts of a directory that holds only <c>rl_agent_config.json</c> and the tokenizer, for the parity stub
+    /// (<c>LayaEngine.CreateWithParityStub</c>), which runs no graph. The layout is nominal and no graph path is set.
+    /// </summary>
+    internal static ModelArtifacts ForParityStub(string directory)
+    {
+        var dir = Path.GetFullPath(directory);
+        if (!System.IO.Directory.Exists(dir))
+            throw new DirectoryNotFoundException($"Laya artifact directory does not exist: {dir}");
+        RequireFile(dir, "rl_agent_config.json");
+        var tokenizerPath = ResolveTokenizerPath(dir) ?? throw MissingTokenizer(dir);
+        return new ModelArtifacts(dir, LayaArtifactLayout.Fused,
+            modelPath: null, encoderPath: null, headPath: null,
+            configPath: Path.Combine(dir, "rl_agent_config.json"),
+            tokenizerPath: tokenizerPath, checkpoint: null);
+    }
+
     private static FileNotFoundException MissingTokenizer(string dir)
     {
         var expected = Path.Combine(dir, "tokenizer", "tokenizer.json");

@@ -73,3 +73,6 @@ load-dynamic = ["ort/load-dynamic"]
 # GPU execution providers, forwarded to `ort`'s own features of the same name.
 cuda = ["ort/cuda"]
 directml = ["ort/directml"]
+# Test seam, not for applications: replaces the ONNX session with the model-free stub Go and C++ use
+# (`parity_stub`), so batch, window and post-processing parity runs without weights.
+parity-stub = []

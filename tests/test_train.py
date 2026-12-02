@@ -674,34 +674,6 @@ class EndToEndTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TrainConfig(eval_data=123).validate()
 
-    def test_evaluate_records_warns_when_it_floors_a_temperature(self):
-        recs = [(0, [2.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3),
-                (0, [0.0, 2.0, 0.0], [1.0, 0.0, 0.0], 3)]
-
-        baseline = evaluate_records(recs, [1.0, 1.0, 1.0])
-        self.assertAlmostEqual(baseline["mean_confidence"], 0.787, places=3)
-
-        for bad in (0.0, -2.0, 1e-5):
-            for label, args in (("temperature", ([bad, 1.0, 1.0], None)),
-                                ("temperature_by_options", ([1.0, 1.0, 1.0], {"choice:3-5": bad})),
-                                ("scalar temperature", (bad, None))):
-                with self.subTest(temperature=bad, via=label):
-                    with warnings.catch_warnings(record=True) as caught:
-                        warnings.simplefilter("always")
-                        metrics = evaluate_records(recs, *args)
-                    floored = [str(w.message) for w in caught
-                               if w.category is RuntimeWarning and "floored temperature" in str(w.message)]
-                    self.assertEqual(len(floored), 1, caught)
-                    self.assertIn("choice", floored[0])
-                    self.assertIn(repr(bad), floored[0])
-                    self.assertEqual(metrics["mean_confidence"], 1.0)
-                    self.assertEqual(metrics["ece"], 0.5)
-
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            evaluate_records(recs, [1.0, 1.0, 1.0])
-        self.assertEqual([str(w.message) for w in caught], [])
-
     def test_evaluate_records(self):
         # Empty records returns default dict
         empty = evaluate_records([])
@@ -1031,6 +1003,35 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("before", report)
         self.assertIn("after", report)
         self.assertIn("comparison", report)
+
+
+    def test_evaluate_records_warns_when_it_floors_a_temperature(self):
+        recs = [(0, [2.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3),
+                (0, [0.0, 2.0, 0.0], [1.0, 0.0, 0.0], 3)]
+
+        baseline = evaluate_records(recs, [1.0, 1.0, 1.0])
+        self.assertAlmostEqual(baseline["mean_confidence"], 0.787, places=3)
+
+        for bad in (0.0, -2.0, 1e-5):
+            for label, args in (("temperature", ([bad, 1.0, 1.0], None)),
+                                ("temperature_by_options", ([1.0, 1.0, 1.0], {"choice:3-5": bad})),
+                                ("scalar temperature", (bad, None))):
+                with self.subTest(temperature=bad, via=label):
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always")
+                        metrics = evaluate_records(recs, *args)
+                    floored = [str(w.message) for w in caught
+                               if w.category is RuntimeWarning and "floored temperature" in str(w.message)]
+                    self.assertEqual(len(floored), 1, caught)
+                    self.assertIn("choice", floored[0])
+                    self.assertIn(repr(bad), floored[0])
+                    self.assertEqual(metrics["mean_confidence"], 1.0)
+                    self.assertEqual(metrics["ece"], 0.5)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            evaluate_records(recs, [1.0, 1.0, 1.0])
+        self.assertEqual([str(w.message) for w in caught], [])
 
 
 class CalibrationReportTests(unittest.TestCase):

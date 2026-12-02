@@ -2208,7 +2208,39 @@
       }
     },
     {
-      "case": "choice-unknown-label-falls-back-to-the-label",
+      "case": "choice-json-null-selects-the-null-option",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "enum": [
+              "gold",
+              null
+            ]
+          }
+        }
+      },
+      "answers": {
+        "tier": {
+          "type": "choice",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "choice": null,
+          "probabilities": {
+            "gold": 0.2,
+            "null": 0.8
+          }
+        }
+      },
+      "values": {
+        "tier": null
+      }
+    },
+    {
+      "case": "choice-unknown-label-is-omitted",
       "schema": {
         "type": "object",
         "properties": {
@@ -2235,9 +2267,7 @@
           }
         }
       },
-      "values": {
-        "code": "99"
-      }
+      "values": {}
     },
     {
       "case": "score-is-argmax-plus-minimum",

@@ -174,6 +174,11 @@ def _score_field(path: str, name: str, prop: Dict[str, Any],
 _LOCAL_REFS = (("#/$defs/", "$defs"), ("#/definitions/", "definitions"))
 
 
+def _unescape_pointer_token(token: str) -> str:
+    # RFC 6901 requires this order: decoding `~0` first would turn `~01` into `/`.
+    return token.replace("~1", "/").replace("~0", "~")
+
+
 def _inline_ref(path: str, prop: Dict[str, Any], root: Dict[str, Any],
                 seen: Tuple[str, ...]) -> Tuple[Dict[str, Any], Tuple[str, ...]]:
     """Replace a local `$ref` with the definition it names, the property's own keys on top.
@@ -193,7 +198,7 @@ def _inline_ref(path: str, prop: Dict[str, Any], root: Dict[str, Any],
     for prefix, key in _LOCAL_REFS:
         defs = root.get(key)
         if isinstance(ref, str) and ref.startswith(prefix) and isinstance(defs, dict):
-            target = defs.get(ref[len(prefix):])
+            target = defs.get(_unescape_pointer_token(ref[len(prefix):]))
     if not isinstance(target, dict):
         raise SchemaError("%s: $ref %r does not resolve to an entry of this schema's '$defs' or "
                           "'definitions'" % (path, ref))

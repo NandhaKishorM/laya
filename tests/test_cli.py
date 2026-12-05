@@ -938,6 +938,20 @@ code, out, err, stub = run_batch_cli(["--batch", path, "--min-confidence", "0.5"
 check("threshold: batch routing refuses it too", code == 2 and stub.predict_batch_calls == [],
       "code %r, calls %r" % (code, stub.predict_batch_calls))
 
+# `--batch` reads text lines and never inspects media flags, so combining them used to silently
+# drop `--image`/`--audio`/`--video` (and even bypass the `--min-confidence` routing refusal).
+for flag in ("--image", "--audio", "--video"):
+    for extra, label in (([], ""), (["--min-confidence", "0.5"], " with --min-confidence"),
+                         (["--predict"], " with --predict")):
+        code, out, err, stub = run_batch_cli(["--batch", path, flag, "sample.bin"] + extra)
+        check("batch + %s%s: refused with exit 2" % (flag, label), code == 2,
+              "got %r, out %r, err %r" % (code, out, err))
+        check("batch + %s%s: error names --batch and media flag" % (flag, label),
+              "--batch" in err and flag in err, err)
+        check("batch + %s%s: makes no router calls" % (flag, label),
+              stub.route_batch_calls == [] and stub.predict_batch_calls == [],
+              "route=%r predict=%r" % (stub.route_batch_calls, stub.predict_batch_calls))
+
 
 class ThresholdBatchRouter(BatchRouter):
     """Records the call-level keyword arguments of `predict_batch` separately from the requests."""

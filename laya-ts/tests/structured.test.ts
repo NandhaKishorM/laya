@@ -878,3 +878,65 @@ describe("local $ref, as Python does", () => {
     expect(() => planFromJsonSchema(nullDef)).toThrowError("properties.a: unsupported schema {'type': 'null'}");
   });
 });
+
+describe("projection omits missing and out-of-range answers, as Python does", () => {
+  const severitySchema = {
+    type: "object",
+    properties: { x: { type: "integer", minimum: 3, maximum: 7 } },
+  };
+  const emptySchema = {
+    type: "object",
+    properties: {
+      flag: { type: "boolean" },
+      level: { type: "integer", minimum: 1, maximum: 3 },
+      kind: { enum: ["a", "b"] },
+    },
+  };
+
+  it("omits scores outside the field's planned levels", () => {
+    for (const score of [5, 99, -1, -0.6, 4.6, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(answersToJson({ x: { type: "score", score } }, severitySchema)).toEqual({});
+    }
+    expect(
+      answersToJson(
+        {
+          x: {
+            type: "score",
+            probabilities: { "0": 0.0, "1": 0.0, "2": 0.0, "3": 0.0, "4": 0.1, "5": 0.9 },
+          },
+        },
+        severitySchema,
+      ),
+    ).toEqual({});
+    expect(
+      answersToJson(
+        {
+          x: {
+            type: "score",
+            probabilities: { "0": 0.0, "1": 0.0, "2": 0.1, "3": 0.0, "4": 0.9 },
+          },
+        },
+        severitySchema,
+      ),
+    ).toEqual({ x: 7 });
+  });
+
+  it("omits empty noul/score/choice answer objects instead of inventing defaults", () => {
+    expect(answersToJson({ flag: {}, level: {}, kind: {} }, emptySchema)).toEqual({});
+    expect(
+      answersToJson(
+        {
+          flag: {},
+          level: { type: "score", score: 1 },
+          kind: { type: "choice", choice: "b" },
+        },
+        emptySchema,
+      ),
+    ).toEqual({ level: 2, kind: "b" });
+  });
+
+  it("still projects explicit zero-valued noul and score answers", () => {
+    expect(answersToJson({ flag: { type: "noul", noul: 0.0 } }, emptySchema)).toEqual({ flag: false });
+    expect(answersToJson({ level: { type: "score", score: 0 } }, emptySchema)).toEqual({ level: 1 });
+  });
+});

@@ -360,9 +360,13 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
       continue;
     }
     if (f.kind === "noul") {
-      values[f.name] = Number(answer.noul ?? 0.0) >= 0.5;
+      // Missing `noul` is no usable answer: omit the field (Python parity, laya/structured.py::_project).
+      if (!("noul" in answer) || answer.noul === undefined) continue;
+      values[f.name] = Number(answer.noul) >= 0.5;
     } else if (f.kind === "score") {
-      const probs: Record<string, unknown> = answer.probabilities ?? {};
+      const probs: Record<string, unknown> = isAnswerObject(answer.probabilities)
+        ? answer.probabilities
+        : {};
       const n = Object.keys(probs).length;
       let idx: number;
       if (n > 0) {
@@ -372,16 +376,25 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
           const v = Number(probs[String(i)] ?? 0.0);
           if (v > best) { best = v; idx = i; }
         }
+      } else if (!("score" in answer) || answer.score === undefined) {
+        continue;
       } else {
         // `score` is always the probability-weighted 0-based level index,
         // the same space `idx` is in above -- not an absolute field value --
         // so it is rounded on its own, with no `minimum` subtracted first.
         // Python's `round()` breaks a tie to the even level (2.5 -> 2), Math.round upward.
-        const score = Number(answer.score ?? 0.0);
+        const score = Number(answer.score);
         idx = Math.round(score);
         if (Math.abs(score % 1) === 0.5 && idx % 2 !== 0) idx -= 1;
       }
-      values[f.name] = (f.minimum ?? 0) + idx;
+      const criteria = f.question.criteria;
+      const levels = Array.isArray(criteria)
+        ? criteria.length
+        : criteria && typeof criteria === "object"
+          ? Object.keys(criteria).length
+          : 0;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= levels) continue;
+      values[f.name] = (f.minimum ?? 0) + (idx === 0 ? 0 : idx);
     } else {
       // A choice naming none of the field's options is no usable answer: omit the field, as a
       // non-object answer is omitted (Python parity, laya/structured.py::_project), instead of

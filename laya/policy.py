@@ -144,7 +144,10 @@ def verify(files: Mapping[str, bytes], trusted: Optional[Mapping[str, str]] = No
     except (InvalidSignature, ValueError) as e:
         raise PolicyError("the signature does not match the manifest: the policy was altered "
                           "after Embedding Space signed it, or it was signed by someone else") from e
-    return {"status": "signed", "signed_by": "Embedding Space (key %s)" % kid, "manifest": manifest}
+    # Embedding Space only for the key this release ships; a key the caller trusted is named by its id
+    signed_by = ("Embedding Space (key %s)" % kid if TRUSTED_KEYS.get(kid) == pub
+                 else "trusted key %s" % kid)
+    return {"status": "signed", "signed_by": signed_by, "manifest": manifest}
 
 
 def expected_engine(files: Mapping[str, bytes], report: Mapping[str, Any]) -> Optional[str]:

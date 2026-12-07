@@ -3912,10 +3912,18 @@ STRUCTURED_SCHEMAS = [
      {"type": "object", "properties": {"kind": {"const": None}}}),
     ("boolean-is-a-noul",
      {"type": "object", "properties": {"needs_human": {"type": "boolean"}}}),
-    # An enum whose values are ALL bools is a noul, not a two-option choice: the labels would be
-    # "True"/"False" and the head would be asked a choice question about a boolean.
+    # An enum of the two booleans is a noul, not a two-option choice: the head would be asked a
+    # choice question about a boolean.
     ("enum-of-booleans-is-a-noul",
      {"type": "object", "properties": {"flag": _sd_enum([True, False])}}),
+    # Only a two-valued boolean enum is a noul. A const false has one value and is a one-option
+    # choice: planned as a noul, its answer could come back true, a value the schema forbids.
+    ("const-false-is-a-one-option-choice",
+     {"type": "object", "properties": {"off": {"const": False}}}),
+    # A boolean inside a mixed enum is labelled with its JSON spelling, "true", not Python's
+    # str(True), so a label is the same string in every port.
+    ("mixed-enum-labels-a-boolean-as-json",
+     {"type": "object", "properties": {"ans": _sd_enum([True, "maybe"])}}),
     ("integer-is-a-score",
      {"type": "object", "properties": {"urgency": {"type": "integer",
                                                    "minimum": 1, "maximum": 5}}}),
@@ -4058,6 +4066,12 @@ STRUCTURED_PROJECTIONS = [
     ("choice-unknown-label-is-omitted",
      {"type": "object", "properties": {"code": _sd_enum([10, 20])}},
      {"code": _sd_answer("choice", choice="99", probabilities={"10": 0.5, "20": 0.5})}),
+    ("const-false-projects-to-false",
+     {"type": "object", "properties": {"off": {"const": False}}},
+     {"off": _sd_answer("choice", choice="false", probabilities={"false": 1.0})}),
+    ("mixed-enum-true-label-projects-to-the-boolean",
+     {"type": "object", "properties": {"ans": _sd_enum([True, "maybe"])}},
+     {"ans": _sd_answer("choice", choice="true", probabilities={"true": 0.9, "maybe": 0.1})}),
     # argmax over the probabilities, plus `minimum`. `score` itself is ignored when they exist,
     # and it is set here to a level that disagrees so a port reading it is caught.
     ("score-is-argmax-plus-minimum",
@@ -4133,6 +4147,9 @@ STRUCTURED_PROJECTIONS = [
 #: Every schema the mapping refuses, and the message a caller reads. The message is the contract
 #: here: it names the path, which is the only thing that makes a 32-field schema debuggable.
 STRUCTURED_REFUSALS = [
+    # A boolean repeated is a duplicate label, not a noul: only two distinct booleans are one.
+    ("enum-of-one-boolean-twice",
+     {"type": "object", "properties": {"flag": _sd_enum([True, True])}}),
     ("free-string", {"type": "object", "properties": {"note": {"type": "string"}}}),
     ("array", {"type": "object",
                "properties": {"tags": {"type": "array", "items": {"type": "string"}}}}),

@@ -150,7 +150,7 @@ def _to_vega_questions(questions: Mapping[str, Mapping]) -> Dict[str, Dict]:
 def _labels_for(q: Mapping) -> List[str]:
     """The option ids a question's answer spans, in laya's own spelling."""
     t = q["type"]
-    if t == "noul":
+    if t in ("noul", "boolean"):  # "boolean" is the translated spelling, which `fit` counts options on
         return ["false", "true"]
     if t == "score":
         return [str(i) for i in range(len(q["criteria"]))]

@@ -17,6 +17,7 @@ Run: python -m pytest tests/test_vega.py -q
 import os
 import sys
 import tempfile
+import threading
 
 import pytest
 
@@ -1007,6 +1008,26 @@ def test_fit_refuses_fewer_rows_than_the_minimum():
         a.fit(rows, questions=ROUTING_Q)
     with pytest.raises(ValueError, match="at least 25 labelled rows"):
         a.fit(rows[:20], questions=ROUTING_Q, calibrate=False)
+
+
+def test_fit_takes_a_bare_yes_no_question_carried_by_its_rows():
+    q = {"ok": {"type": "noul", "instructions": "Did it succeed?"}}
+    rows = [{"state": "s%d" % i, "questions": q, "expected": {"ok": bool(i % 2)}} for i in range(20)]
+    a = object.__new__(lv.VegaAgent)
+    a.folds = 5
+    a._lock = threading.Lock()
+    seen = []
+
+    class Engine:
+        def fit(self, examples, sheet, folds):
+            seen.append((len(examples), folds))
+            return {"ok": {"fitted": True, "used_by_auto": True}}
+
+    a.vega = Engine()
+    assert a.fit(rows, calibrate=False)["n_rows"] == 20
+    assert seen == [(20, 5)]
+    with pytest.raises(ValueError, match="at least 20 labelled rows"):
+        a.fit(rows[:19])
 
 
 def test_an_unreachable_band_hands_the_route_to_the_conformal_rule():

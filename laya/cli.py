@@ -543,9 +543,14 @@ def main(argv=None):
         print("laya: --min-confidence gates answers, so it needs --predict, --preset or --questions.",
               file=sys.stderr)
         return 2
+    has_media = any(getattr(args, key, None) for key in ("image", "audio", "video"))
     if args.batch:
         if text:
             print("laya: pass either a text or --batch FILE, not both.", file=sys.stderr)
+            return 2
+        if has_media:
+            print("laya: pass either --batch FILE or one of --image, --audio, --video, not both.",
+                  file=sys.stderr)
             return 2
         try:
             lines = read_batch_lines(args.batch)
@@ -556,7 +561,7 @@ def main(argv=None):
             print("laya: no requests found in %s." % args.batch, file=sys.stderr)
             return 2
         return run_batch(lines, args)
-    if any(getattr(args, key, None) for key in ("image", "audio", "video")):
+    if has_media:
         if text:
             print("laya: pass either a text or one of --image, --audio, --video, not both.", file=sys.stderr)
             return 2

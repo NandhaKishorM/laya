@@ -4161,6 +4161,12 @@ STRUCTURED_REFUSALS = [
     # A boolean repeated is a duplicate label, not a noul: only two distinct booleans are one.
     ("enum-of-one-boolean-twice",
      {"type": "object", "properties": {"flag": _sd_enum([True, True])}}),
+    # Only an array of object schemas is an Optional[...] wrapper. A boolean schema or a null
+    # branch is not dropped to leave one real branch: the whole union is unsupported.
+    ("anyof-with-a-boolean-schema-branch",
+     {"type": "object", "properties": {"x": {"anyOf": [_sd_enum(["a", "b"]), True]}}}),
+    ("oneof-with-a-null-literal-branch",
+     {"type": "object", "properties": {"x": {"oneOf": [_sd_enum(["a", "b"]), None]}}}),
     ("free-string", {"type": "object", "properties": {"note": {"type": "string"}}}),
     ("array", {"type": "object",
                "properties": {"tags": {"type": "array", "items": {"type": "string"}}}}),

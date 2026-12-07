@@ -88,13 +88,6 @@ import java.util.Set;
  *       {@code int()} refuses it too — {@code ValueError} for a NaN, {@code OverflowError} for
  *       an infinity — so the verdict matches and only the wording differs: this one names the
  *       field, as the rest of the answer-shape refusals do.</li>
- *   <li>An {@code anyOf}/{@code oneOf} that is neither falsy nor iterable — a number, or
- *       {@code true} — is a {@link SchemaException} naming the key, where the reference raises
- *       {@code TypeError: 'int' object is not iterable} from inside its own comprehension. The
- *       truthiness itself is reproduced: a falsy {@code anyOf} falls through to {@code oneOf}
- *       and a truthy non-array reaches the same "got 0" refusal the reference raises. This is
- *       the <b>one</b> exception to the rule that a refusal message matches character for
- *       character.</li>
  *   <li>A top level that is not an object is a <b>compile error</b>, not a refusal:
  *       {@link #plan} takes a {@link Map}, where the reference raises
  *       {@code expected a JSON schema object, got list}. A caller who reaches it through an
@@ -460,11 +453,13 @@ public final class Decisions {
             if (!truthy(union)) {
                 union = prop.get("oneOf");
             }
-            if (union instanceof List) {
+            // The reference also requires every member to be an object schema (`all(isinstance(b,
+            // dict) ...)`): a union with `true` or `null` in it is no Optional[...] wrapper and
+            // falls through to "unsupported schema", rather than having that member dropped.
+            if (union instanceof List && ((List<?>) union).stream().allMatch(b -> b instanceof Map)) {
                 List<Map<String, Object>> branches = new ArrayList<>();
                 for (Object candidate : (List<?>) union) {
-                    if (candidate instanceof Map
-                            && !"null".equals(((Map<?, ?>) candidate).get("type"))) {
+                    if (!"null".equals(((Map<?, ?>) candidate).get("type"))) {
                         branches.add((Map<String, Object>) candidate);
                     }
                 }

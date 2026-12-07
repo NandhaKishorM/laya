@@ -3056,6 +3056,46 @@
       "error": "properties.flag: enum values produce duplicate choice labels"
     },
     {
+      "case": "anyof-with-a-boolean-schema-branch",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "anyOf": [
+              {
+                "enum": [
+                  "a",
+                  "b"
+                ]
+              },
+              true
+            ]
+          }
+        }
+      },
+      "error": "properties.x: unsupported schema {'anyOf': [{'enum': ['a', 'b']}, True]}"
+    },
+    {
+      "case": "oneof-with-a-null-literal-branch",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "oneOf": [
+              {
+                "enum": [
+                  "a",
+                  "b"
+                ]
+              },
+              null
+            ]
+          }
+        }
+      },
+      "error": "properties.x: unsupported schema {'oneOf': [{'enum': ['a', 'b']}, None]}"
+    },
+    {
       "case": "free-string",
       "schema": {
         "type": "object",

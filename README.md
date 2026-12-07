@@ -304,6 +304,18 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
 
+## What's new in 0.5.13
+
+* **vega:** a bare `noul` question carried by its rows now counts its two options when fitting (#1627),
+  and `OptionStabilityHook` reads the single answer `VegaAgent.predict` hands it (#1628).
+* **CLI:** `--batch` with `--image`, `--audio` or `--video` is refused instead of ignoring the media (#1632).
+* **Policies:** `verify` names the key that signed: "Embedding Space" only for the key this release ships,
+  "trusted key <id>" for a key you passed in yourself (#1633).
+* **`verify/checkpoints.py --record`** refuses when a sibling file's digest moved, not only the weights (#1620).
+* **TypeScript and Java match Python** on boolean enums (#1621), escaped `$ref` pointers (#1623),
+  `anyOf`/`oneOf` with a non-object member (#1624) and empty or out-of-range answers in
+  `answersToJson` (#1631). Dependency bumps: `@types/node` (#1629), `actions/setup-node` (#1630).
+
 ## What's new in 0.5.12
 
 - One line at the top of the README, the model cards and the PyPI page on the lab behind laya, Embedding Space, with a link to [embedding.in](https://embedding.in). No code changes.

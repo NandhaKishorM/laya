@@ -42,6 +42,13 @@ corpus from `laya-dotnet/tools/routing_cases.py` and writes one JSON file per pr
                                   token budgets, the batch grouping), from tools/lang_temperature_cases.py. No model.
     hashing_embedder_probe.json  Exact laya-dotnet/tools/hashing_embedder.embed() vectors for a fixed probe
                                   list of strings, including non-ASCII and astral input.
+    lang_explain_probe.json      lang.analyse(state, explain=True) for every lang_probe state and the cases of
+                                  tools/explain_cases.py that pin one reason, stage or path rule each. Dicts with a
+                                  non-string key are written as {"$map": [[key, value], ...]} (see explain_cases.py).
+    route_explain_probe.json     Router.route(..., explain=True): the diagnostic appears only when built-in detection ran.
+    route_batch_explain_probe.json  Router.route_batch(requests, explain=True), one batch-wide switch, input order kept.
+    predict_batch_diagnostics_probe.json  Router.predict_batch(diagnostics=sink): the sort_by_length report (groups,
+                                  reordered, smallest, largest) over stub agents, or the untouched sink. No model.
     sample_inputs.json           The combined routing sample's fixed inputs (detection states,
                                   routing-decision examples, support questions/emails, a raw
                                   email, and the banking shortlist demo), plus the
@@ -97,6 +104,7 @@ import calibration_cases as calc  # noqa: E402
 import confidence_cases as cc  # noqa: E402
 import lang_temperature_cases as ltc  # noqa: E402
 import hashing_embedder  # noqa: E402
+import explain_cases as ec  # noqa: E402
 
 from laya import confidence  # noqa: E402
 from laya.calibrate import CALIBRATION_VERSION, apply_binning_map, apply_calibration_payload  # noqa: E402
@@ -245,6 +253,114 @@ def build_route_batch_probe():
         else:
             raise SystemExit("route_batch case %r was expected to raise but did not" % label)
     return {"cases": cases, "errors": errors}
+
+
+# ============================================================================ explain probes
+def build_lang_explain_probe():
+    out = []
+    for label, state in ec.EXPLAIN_LANG_STATES:
+        out.append({
+            "label": label,
+            "state": ec.encode_state(state),
+            "analyse": analyse(state, explain=True),
+        })
+    return out
+
+
+def build_route_explain_probe():
+    out = []
+    for label, router_kwargs, route_kwargs in ec.EXPLAIN_ROUTE_CASES:
+        decision = Router(**router_kwargs).route(**route_kwargs, explain=True)
+        out.append({
+            "label": label,
+            "router_kwargs": router_kwargs,
+            "route_kwargs": {k: ec.encode_state(v) if k == "state" else v for k, v in route_kwargs.items()},
+            "decision": _decision_payload(decision),
+        })
+    return out
+
+
+def build_route_batch_explain_probe():
+    out = []
+    for label, router_kwargs, requests in ec.EXPLAIN_ROUTE_BATCH_CASES:
+        decisions = Router(**router_kwargs).route_batch(requests, explain=True)
+        out.append({
+            "label": label,
+            "router_kwargs": router_kwargs,
+            "requests": requests,
+            "decisions": [_decision_payload(d) for d in decisions],
+        })
+    return out
+
+
+def _check_explain_coverage(lang_explain_probe):
+    """Fail the recording if a stage, a reason or a path rule the port must match is missing from the corpus."""
+    diagnostics = [e["analyse"]["diagnostic"] for e in lang_explain_probe]
+    reasons = {d["reason"] for d in diagnostics}
+    wanted = {"short_swedish", "insufficient_words", "language_evidence", "no_language_evidence", "no_letters",
+              "non_latin_script", "caps_veto", "caps_filtered", "non_english_markers", "named_segment",
+              "named_value", "non_latin_value", "diacritic_value"}
+    if wanted - reasons:
+        raise SystemExit("explain corpus never records the reasons %s" % sorted(wanted - reasons))
+    stages = {d["stage"] for d in diagnostics}
+    if stages != {"whole_state", "segment", "value"}:
+        raise SystemExit("explain corpus records the stages %s, not all three" % sorted(stages))
+    sources = [d["source"] for d in diagnostics if d["source"] is not None]
+    if not any(s["path"] is None for s in sources):
+        raise SystemExit("explain corpus never records a source whose path is None")
+    if not any(s["path"] == [] for s in sources):
+        raise SystemExit("explain corpus never records a root string source")
+    if not any(s["line"] > 1 for s in sources):
+        raise SystemExit("explain corpus never records a line past the first")
+
+
+# ============================================================================ predict_batch_diagnostics_probe
+class _SortStubAgent:
+    """The sort report's stub (tests/test_router.py `_SortAgent`): answers nothing, records what it was handed."""
+
+    def __init__(self, name, calls, fails=False):
+        self.name, self.calls, self.fails = name, calls, fails
+
+    def predict_batch(self, states, questions, batch_size=None, sort_by_length=False):
+        self.calls.setdefault(self.name, []).append(
+            {"states": len(states), "batch_size": batch_size, "sort_by_length": sort_by_length})
+        if self.fails:
+            raise RuntimeError("stub agent %s failed" % self.name)
+        return [{"model": self.name, "answers": {}, "usage": {}} for _ in states]
+
+
+def build_predict_batch_diagnostics_probe():
+    out = []
+    for label, requests, call_kwargs, failing in ec.PREDICT_BATCH_DIAGNOSTICS_CASES:
+        calls = {}
+        agents = {}
+        router = Router()
+
+        def load(name, _router=router, _agents=agents, _calls=calls, _failing=failing):
+            key = _router.resolve(name)
+            if key not in _agents:
+                _agents[key] = _SortStubAgent(key, _calls, key == _failing)
+            return _agents[key]
+
+        router.load = load
+        sink = {}
+        error = None
+        results = None
+        try:
+            results = router.predict_batch(copy.deepcopy(requests), diagnostics=sink, **call_kwargs)
+        except RuntimeError as e:
+            error = {"type": type(e).__name__, "message": str(e)}
+        out.append({
+            "label": label,
+            "requests": requests,
+            "call_kwargs": call_kwargs,
+            "failing_model": failing,
+            "models": None if results is None else [r["routing"]["model"] for r in results],
+            "error": error,
+            "diagnostics": sink,
+            "calls": calls,
+        })
+    return out
 
 
 # ============================================================================ confidence_probe
@@ -655,6 +771,11 @@ def main() -> int:
     email_probe = build_email_probe()
     shortlist_probe = build_shortlist_probe()
     hashing_probe = build_hashing_embedder_probe()
+    lang_explain_probe = build_lang_explain_probe()
+    _check_explain_coverage(lang_explain_probe)
+    route_explain_probe = build_route_explain_probe()
+    route_batch_explain_probe = build_route_batch_explain_probe()
+    predict_batch_diagnostics_probe = build_predict_batch_diagnostics_probe()
     sample_inputs = build_sample_inputs()
 
     meta = {
@@ -691,6 +812,10 @@ def main() -> int:
             "email_probe_state": len(email_probe["state"]),
             "shortlist_probe": len(shortlist_probe),
             "hashing_embedder_probe": len(hashing_probe),
+            "lang_explain_probe": len(lang_explain_probe),
+            "route_explain_probe": len(route_explain_probe),
+            "route_batch_explain_probe": len(route_batch_explain_probe),
+            "predict_batch_diagnostics_probe": len(predict_batch_diagnostics_probe),
         },
     }
 
@@ -716,6 +841,18 @@ def main() -> int:
     results["shortlist_probe.json"] = dump(shortlist_probe, os.path.join(out_dir, "shortlist_probe.json"), args.force)
     results["hashing_embedder_probe.json"] = dump(
         hashing_probe, os.path.join(out_dir, "hashing_embedder_probe.json"), args.force
+    )
+    results["lang_explain_probe.json"] = dump(
+        lang_explain_probe, os.path.join(out_dir, "lang_explain_probe.json"), args.force
+    )
+    results["route_explain_probe.json"] = dump(
+        route_explain_probe, os.path.join(out_dir, "route_explain_probe.json"), args.force
+    )
+    results["route_batch_explain_probe.json"] = dump(
+        route_batch_explain_probe, os.path.join(out_dir, "route_batch_explain_probe.json"), args.force
+    )
+    results["predict_batch_diagnostics_probe.json"] = dump(
+        predict_batch_diagnostics_probe, os.path.join(out_dir, "predict_batch_diagnostics_probe.json"), args.force
     )
     results["sample_inputs.json"] = dump(sample_inputs, os.path.join(out_dir, "sample_inputs.json"), args.force)
     results["meta.json"] = dump(meta, os.path.join(out_dir, "meta.json"), args.force)

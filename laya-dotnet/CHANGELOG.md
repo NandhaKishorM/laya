@@ -7,7 +7,7 @@ All notable changes to the `Laya.Onnx` NuGet package are documented here. The fo
 ## [0.1.0] - unreleased
 
 First release: a port of the Laya Python SDK, tested against laya (Python) 0.4.11 (routing
-goldens: 0.4.12).
+goldens: 0.5.12).
 
 ### Added
 
@@ -16,7 +16,17 @@ goldens: 0.4.12).
   `ONNXAgent.predict_batch` and `Router.predict_batch` / `route_batch`: shared forward passes, `batch_size`
   chunking, `sort_by_length` inside windows of eight batches (effective only for `1 < batch_size < len(states)`),
   routing grouped by checkpoint then question schema with input order restored, and per-request `lang_guess`.
-  Hooks and the router `diagnostics` dictionary are not ported yet. Existing signatures are unchanged.
+  Hooks are not ported yet. Existing signatures are unchanged.
+- Language-detection diagnostics, ported from Python `analyse(explain=True)`, `route(explain=True)` and
+  `route_batch(explain=True)`: `LanguageDetection.Analyse(state, explain)` fills `LanguageAnalysis.Diagnostic`
+  (`LanguageDiagnostic`: `Stage`, `Reason`, `Source`) with the stage that decided, its reason and, for a segment or value
+  override, the leaf index, path and 1-based line. Path keys keep integers and strings distinct (`string` or `long`) and
+  are `null` past a 128-code-point key or a 63-bit integer key. `LayaRouter.Route` and `RouteBatch` gain overloads that take `explain` (the existing ones are unchanged); the
+  diagnostic appears only when built-in detection ran, and an explicit model, task, language, hint or workflow still skips
+  it. With `explain` off the output is unchanged.
+- `LayaRouter.PredictBatch(requests, options, diagnostics)` with `LayaBatchDiagnostics`, ported from Python
+  `Router.predict_batch(diagnostics=...)`: the `sort_by_length` report (`SortByLengthReport`: groups, reordered, smallest,
+  largest), written only after every group has answered and only when `SortByLength` is on.
 - Per-language temperatures and per-call overrides, ported from Python `lang_temperatures` /
   `resolve_lang_temperatures` and the `lang`, `max_len` and `head_max_len` arguments: `LayaOptions.LangTemperatures`
   (a table of `LayaLangTemperature`, resolved when the engine is created, with Python's key normalisation, clamping,

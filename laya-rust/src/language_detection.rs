@@ -61,6 +61,49 @@ pub struct LanguageAnalysis {
     /// English as a whole, else `None`. A state flipped non-English by the per-value read that
     /// follows the segment scan is reported with this still `None`, exactly as Python does.
     pub mixed_segment: Option<String>,
+    /// Why this verdict was reached, set only by [`LanguageDetection::analyse_explained`] (and
+    /// the router's `explain` option); `None` otherwise, as Python's absent `diagnostic` key.
+    pub diagnostic: Option<LanguageDiagnostic>,
+}
+
+/// One element of a [`DiagnosticSource::path`]: a mapping key or a sequence index. Python's path
+/// is a list that keeps the two apart (`["items", 1, "body"]`), so this does too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathKey {
+    /// A mapping key (at most 128 characters, else the whole path is `None`).
+    Key(String),
+    /// A sequence index.
+    Index(i64),
+}
+
+/// A leaf's path while it is being collected: `None` once a key was too long.
+type LeafPath = Option<Vec<PathKey>>;
+
+/// Where in the state a segment or value verdict came from. Carries no input text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DiagnosticSource {
+    /// Index of the string leaf, in the order detection reads them.
+    pub leaf_index: usize,
+    /// Keys and indices from the root to the leaf; `None` when a key on the way is longer than
+    /// 128 characters (the leaf index remains). A root string has an empty path.
+    pub path: Option<Vec<PathKey>>,
+    /// 1-based line within the leaf.
+    pub line: usize,
+}
+
+/// The analysis stage that decided a verdict, its reason and, for a segment or value stage, its
+/// source. Ports the `diagnostic` key of Python's `lang.analyse(state, explain=True)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LanguageDiagnostic {
+    /// `"whole_state"`, `"segment"` or `"value"`.
+    pub stage: String,
+    /// The last reason written, such as `"language_evidence"` or `"named_value"`; `None` when
+    /// the state had no text to read.
+    pub reason: Option<String>,
+    /// The leaf, path and line of a segment or value override; `None` for `"whole_state"`.
+    pub source: Option<DiagnosticSource>,
 }
 
 // Unicode blocks that the English (ModernBERT-large, 50k English BPE) checkpoint cannot read.
@@ -802,6 +845,53 @@ impl LanguageDetection {
         out
     }
 
+    /// [`Self::iter_text`] that also records each leaf's path, for `explain` only (Python's
+    /// `_iter_text(_paths=...)`). A key longer than 128 characters makes its path, and every path
+    /// beneath it, `None`.
+    fn iter_text_paths<'a>(
+        state: &'a serde_json::Value,
+        depth: u32,
+        path: LeafPath,
+        out: &mut Vec<(&'a str, LeafPath)>,
+    ) {
+        if depth > 6 {
+            return;
+        }
+        match state {
+            serde_json::Value::String(s) => out.push((s, path)),
+            serde_json::Value::Object(map) => {
+                for (key, v) in map {
+                    let child = path.as_ref().and_then(|p| {
+                        (key.chars().count() <= 128).then(|| {
+                            let mut next = p.clone();
+                            next.push(PathKey::Key(key.clone()));
+                            next
+                        })
+                    });
+                    Self::iter_text_paths(v, depth + 1, child, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (i, v) in items.iter().enumerate() {
+                    let child = path.as_ref().map(|p| {
+                        let mut next = p.clone();
+                        next.push(PathKey::Index(i as i64));
+                        next
+                    });
+                    Self::iter_text_paths(v, depth + 1, child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The string leaves of a state with their paths, for `explain`.
+    fn leaves_with_paths(state: &serde_json::Value) -> Vec<(&str, LeafPath)> {
+        let mut out = Vec::new();
+        Self::iter_text_paths(state, 0, Some(Vec::new()), &mut out);
+        out
+    }
+
     /// Flatten a state into the text used for detection (keys are ignored: they are usually
     /// English). `max_chars` truncates by Unicode scalar value, matching Python's `[:max_chars]`
     /// string slice.
@@ -904,18 +994,52 @@ impl LanguageDetection {
     /// outvotes a short message in another language (a Portuguese ticket with an English stack
     /// trace); one non-English value is enough to move the state to the multilingual checkpoint.
     pub fn analyse(state: &serde_json::Value) -> LanguageAnalysis {
-        let leaves = Self::leaves(state);
-        let mut result = analyse_text(&Self::state_text_default(state));
+        Self::analyse_with(state, false)
+    }
+
+    /// [`Self::analyse`] with Python's `explain=True`: the result's
+    /// [`LanguageAnalysis::diagnostic`] says which stage decided it (`whole_state`, `segment` or
+    /// `value`), why, and for the last two where (leaf index, path, 1-based line). Every other
+    /// field is exactly what [`Self::analyse`] returns. No input text is added to the diagnostic.
+    pub fn analyse_explained(state: &serde_json::Value) -> LanguageAnalysis {
+        Self::analyse_with(state, true)
+    }
+
+    pub(crate) fn analyse_with(state: &serde_json::Value, explain: bool) -> LanguageAnalysis {
+        // Paths are only collected for `explain`, so the default read allocates what it always did.
+        let (leaves, paths): (Vec<&str>, Option<Vec<LeafPath>>) = if explain {
+            let (leaves, paths) = Self::leaves_with_paths(state).into_iter().unzip();
+            (leaves, Some(paths))
+        } else {
+            (Self::leaves(state), None)
+        };
+        let source = |index: usize, line: usize| DiagnosticSource {
+            leaf_index: index,
+            path: paths.as_ref().and_then(|p| p[index].clone()),
+            line,
+        };
+        let mut reason: Option<&'static str> = None;
+        let mut result = analyse_text(&Self::state_text_default(state), &mut reason);
+        let mut diagnostic = explain.then(|| LanguageDiagnostic {
+            stage: "whole_state".to_string(),
+            reason: reason.map(str::to_string),
+            source: None,
+        });
         // a single line has no other part to be outvoted by, and was just read whole
         if result.script == "latin"
             && result.is_english
             && (leaves.len() > 1 || leaves.iter().any(|leaf| leaf.contains('\n')))
-            && let Some((lang, mixed)) = non_english_segment(&leaves, 4000)
+            && let Some(found) = non_english_segment(&leaves, 4000)
         {
-            result.language = Some(lang.to_string());
+            result.language = Some(found.language.to_string());
             result.is_english = false;
             result.language_undecided = false;
-            result.mixed_segment = Some(mixed);
+            result.mixed_segment = Some(found.segment);
+            if let Some(diagnostic) = diagnostic.as_mut() {
+                diagnostic.stage = "segment".to_string();
+                diagnostic.reason = Some("named_segment".to_string());
+                diagnostic.source = Some(source(found.leaf, found.line));
+            }
         }
         // A plain string was just read whole. A structured state can still hide a message past
         // the segment cap, or in a script `latin_profile` does not name.
@@ -924,12 +1048,13 @@ impl LanguageDetection {
             serde_json::Value::String(_) | serde_json::Value::Null
         ) || !result.is_english
         {
+            result.diagnostic = diagnostic;
             return result;
         }
         let mut best_n: i64 = -1;
-        let mut best: Option<LanguageAnalysis> = None;
-        for leaf in &leaves {
-            let Some(det) = leaf_non_english(leaf) else {
+        let mut best: Option<(LanguageAnalysis, usize, usize, &'static str)> = None;
+        for (index, leaf) in leaves.iter().enumerate() {
+            let Some((det, line, why)) = leaf_non_english(leaf) else {
                 continue;
             };
             let n_alpha = prefix_chars(leaf, 4000)
@@ -938,14 +1063,20 @@ impl LanguageDetection {
                 .count() as i64;
             if n_alpha > best_n {
                 best_n = n_alpha;
-                best = Some(det);
+                best = Some((det, index, line, why));
             }
         }
-        if let Some(best) = best {
+        if let Some((best, index, line, why)) = best {
             result.language = best.language;
             result.is_english = false;
             result.language_undecided = best.language_undecided;
+            if let Some(diagnostic) = diagnostic.as_mut() {
+                diagnostic.stage = "value".to_string();
+                diagnostic.reason = Some(why.to_string());
+                diagnostic.source = Some(source(index, line));
+            }
         }
+        result.diagnostic = diagnostic;
         result
     }
 
@@ -1137,6 +1268,12 @@ fn english_rescued_by_words(word_set: &HashSet<&str>, diac_rate: f64) -> bool {
 }
 
 fn latin_profile_inner(text: &str) -> LatinProfileInner {
+    latin_profile_traced(text, &mut None)
+}
+
+/// `_latin_profile`: [`latin_profile_inner`] that also records, in `reason`, the diagnostic reason
+/// Python's `_latin_profile(text, diagnostic)` writes on the way out.
+fn latin_profile_traced(text: &str, reason: &mut Option<&'static str>) -> LatinProfileInner {
     // 'İ'.lower() is 'i' + a combining dot, which matches no word list.
     let cleaned = replace_identifiers(text).replace('İ', "i").to_lowercase();
     let words = word_runs(&cleaned);
@@ -1152,6 +1289,7 @@ fn latin_profile_inner(text: &str) -> LatinProfileInner {
     let nordic_overlap =
         !word_set.is_disjoint(&tables.nordic_overlap) && word_set.is_disjoint(&tables.en_only);
     if words.len() > 1 && words.len() < 4 && !word_set.is_disjoint(&tables.short_swedish) {
+        *reason = Some("short_swedish");
         return LatinProfileInner {
             language: Some("sv"),
             english_hits: 0,
@@ -1160,6 +1298,7 @@ fn latin_profile_inner(text: &str) -> LatinProfileInner {
         };
     }
     if words.len() < 4 {
+        *reason = Some("insufficient_words");
         return LatinProfileInner {
             language: None,
             english_hits: 0,
@@ -1225,6 +1364,11 @@ fn latin_profile_inner(text: &str) -> LatinProfileInner {
     } else if en > 0 && (!non_english || english_rescued_by_words(&word_set, diac_rate)) {
         language = Some("en");
     }
+    *reason = Some(if language.is_some() {
+        "language_evidence"
+    } else {
+        "no_language_evidence"
+    });
     LatinProfileInner {
         language,
         english_hits: en,
@@ -1300,19 +1444,34 @@ fn named_prose_language(segment: &str) -> Option<&'static str> {
     Some(lang)
 }
 
+/// What [`non_english_segment`] found, and where.
+struct NamedSegment {
+    language: &'static str,
+    segment: String,
+    /// Index of the leaf in `leaves`.
+    leaf: usize,
+    /// 1-based line within that leaf.
+    line: usize,
+}
+
 /// `_non_english_segment`: the first line or field that, read on its own, is named a non-English
-/// language -- `(language, segment)`. Reads at most `max_chars` characters in all.
-fn non_english_segment(leaves: &[&str], max_chars: usize) -> Option<(&'static str, String)> {
+/// language. Reads at most `max_chars` characters in all.
+fn non_english_segment(leaves: &[&str], max_chars: usize) -> Option<NamedSegment> {
     let mut seen = 0usize;
-    for leaf in leaves {
-        for seg in leaf.split('\n') {
+    for (index, leaf) in leaves.iter().enumerate() {
+        for (line, seg) in leaf.split('\n').enumerate() {
             if seen >= max_chars {
                 return None;
             }
             let seg = prefix_chars(seg, max_chars - seen);
             seen += seg.chars().count();
-            if let Some(lang) = named_prose_language(seg) {
-                return Some((lang, py_strip(seg).to_string()));
+            if let Some(language) = named_prose_language(seg) {
+                return Some(NamedSegment {
+                    language,
+                    segment: py_strip(seg).to_string(),
+                    leaf: index,
+                    line: line + 1,
+                });
             }
         }
     }
@@ -1321,7 +1480,10 @@ fn non_english_segment(leaves: &[&str], max_chars: usize) -> Option<(&'static st
 
 /// `_analyse_text`: the detection result for one already-flattened string. Does not look for a
 /// foreign line inside mostly-English text; [`LanguageDetection::analyse`] does that.
-fn analyse_text(text: &str) -> LanguageAnalysis {
+///
+/// `reason` receives the diagnostic reason Python's `_analyse_text(text, diagnostic)` writes; a
+/// later write replaces an earlier one, in the same order.
+fn analyse_text(text: &str, reason: &mut Option<&'static str>) -> LanguageAnalysis {
     let counts = ScriptCounts::of(text);
     let total = counts.total();
     let prof = counts.profile();
@@ -1340,6 +1502,7 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
         script = promoted;
     }
     if script == "unknown" {
+        *reason = Some("no_letters");
         return LanguageAnalysis {
             script: "unknown".to_string(),
             script_profile: prof,
@@ -1349,9 +1512,11 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
             diacritic_rate: 0.0,
             non_latin_fraction: 0.0,
             mixed_segment: None,
+            diagnostic: None,
         };
     }
     if script != "latin" {
+        *reason = Some("non_latin_script");
         return LanguageAnalysis {
             script: script.to_string(),
             script_profile: prof,
@@ -1361,9 +1526,10 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
             diacritic_rate: 0.0,
             non_latin_fraction: non_latin,
             mixed_segment: None,
+            diagnostic: None,
         };
     }
-    let prof_lat = latin_profile_inner(text);
+    let prof_lat = latin_profile_traced(text, reason);
     let mut lang = prof_lat.language;
     // The acronym bar belongs here too, not only in the segment scan: a state that is nothing
     // but an acronym line (`MON DES EST LA`) must not be named foreign outright. Vetoing leaves
@@ -1377,6 +1543,7 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
         if shouted(text) {
             if !shouted_evidence(&word_runs(text), named, prof_lat.diacritic_rate) {
                 lang = None;
+                *reason = Some("caps_veto");
             }
         } else {
             // Mixed-case text: re-take the verdict without the all-caps runs, but only while
@@ -1393,6 +1560,7 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
                 let blanked = blank_upper_runs(text);
                 if blanked != text {
                     lang = latin_profile_inner(&blanked).language;
+                    *reason = Some("caps_filtered");
                 }
             }
         }
@@ -1403,6 +1571,9 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
     // prefer the multilingual checkpoint; text with neither signal goes to the English one.
     let undecided = lang.is_none();
     let english = lang == Some("en") || (undecided && !prof_lat.looks_non_english);
+    if undecided && !english {
+        *reason = Some("non_english_markers");
+    }
     LanguageAnalysis {
         script: "latin".to_string(),
         script_profile: prof,
@@ -1412,17 +1583,19 @@ fn analyse_text(text: &str) -> LanguageAnalysis {
         diacritic_rate: round4(prof_lat.diacritic_rate),
         non_latin_fraction: non_latin,
         mixed_segment: None,
+        diagnostic: None,
     }
 }
 
 /// `_leaf_non_english`: a string value that is itself not safe for the English checkpoint, else
 /// `None`. A one-word name and a capitalised non-Latin name stay out, as do code lines,
 /// acronyms and slash compounds. Each line is capped at 4000 characters; a long earlier field
-/// does not consume the budget of the next one.
-fn leaf_non_english(leaf: &str) -> Option<LanguageAnalysis> {
+/// does not consume the budget of the next one. Also returns the 1-based line that won and the
+/// diagnostic reason for it (`named_value`, `non_latin_value` or `diacritic_value`).
+fn leaf_non_english(leaf: &str) -> Option<(LanguageAnalysis, usize, &'static str)> {
     let mut best_n: i64 = -1;
-    let mut best: Option<LanguageAnalysis> = None;
-    for line in leaf.split('\n') {
+    let mut best: Option<(LanguageAnalysis, usize, &'static str)> = None;
+    for (line_index, line) in leaf.split('\n').enumerate() {
         // A line this short cannot be selected: each branch below needs four words (three
         // separators, seven characters) or `NON_LATIN_MIN_LETTERS` letters.
         if line.chars().count() < 7 {
@@ -1432,7 +1605,7 @@ fn leaf_non_english(leaf: &str) -> Option<LanguageAnalysis> {
         if py_strip(sample).is_empty() || has_code_syntax(sample) {
             continue;
         }
-        let det = analyse_text(sample);
+        let det = analyse_text(sample, &mut None);
         if det.is_english {
             continue;
         }
@@ -1457,7 +1630,14 @@ fn leaf_non_english(leaf: &str) -> Option<LanguageAnalysis> {
         }
         if n_alpha > best_n {
             best_n = n_alpha;
-            best = Some(det);
+            let why = if named {
+                "named_value"
+            } else if det.script != "latin" && det.script != "unknown" {
+                "non_latin_value"
+            } else {
+                "diacritic_value"
+            };
+            best = Some((det, line_index + 1, why));
         }
     }
     best

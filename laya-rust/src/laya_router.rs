@@ -338,6 +338,57 @@ impl std::fmt::Display for RouteDecision {
     }
 }
 
+/// Per-call options for [`LayaRouter::route_with_options`] and
+/// [`LayaRouter::route_batch_with_options`]. `Default` gives what [`LayaRouter::route`] does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RouteOptions {
+    /// Python's `explain=True`: add language diagnostics, as
+    /// [`crate::LanguageDetection::analyse_explained`] does, to the decision's `detection` when
+    /// the built-in detection runs. An explicit model, task or language, a hint that answers
+    /// and a workflow match skip detection, so they have no `detection` to explain. For
+    /// [`LayaRouter::route_batch_with_options`] it applies to the whole batch.
+    pub explain: bool,
+}
+
+impl RouteOptions {
+    /// Python's defaults: no diagnostics.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set [`Self::explain`].
+    #[must_use]
+    pub fn explain(mut self, explain: bool) -> Self {
+        self.explain = explain;
+        self
+    }
+}
+
+/// What [`LayaRouter::predict_batch_with_diagnostics`] reports about `sort_by_length`: Python's
+/// `diagnostics["sort_by_length"]` dict.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SortByLengthReport {
+    /// How many question groups reached a predictor.
+    pub groups: usize,
+    /// How many of those groups could reorder (`1 < batch_size < group size`).
+    pub reordered: usize,
+    /// The smallest group size, or `None` when no group ran.
+    pub smallest: Option<usize>,
+    /// The largest group size, or `None` when no group ran.
+    pub largest: Option<usize>,
+}
+
+/// The sink of [`LayaRouter::predict_batch_with_diagnostics`], Python's `diagnostics=` dict.
+/// Left untouched unless the call answered every request with `sort_by_length` set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BatchDiagnostics {
+    /// What the call did with `sort_by_length`; see [`SortByLengthReport`].
+    pub sort_by_length: Option<SortByLengthReport>,
+}
+
 /// One request of [`LayaRouter::route_batch`] / [`LayaRouter::predict_batch`]: a state, its
 /// questions and the same optional routing overrides [`LayaRouter::route_with_lang_guess`] takes.
 /// Python passes these as a request dict with the keys `state`, `questions`, `model`, `task`,
@@ -743,6 +794,29 @@ impl LayaRouter {
         lang: Option<&str>,
         lang_guess: Option<&LangGuess>,
     ) -> Result<RouteDecision> {
+        self.route_bytes_with_options(
+            state,
+            questions,
+            model,
+            task,
+            lang,
+            lang_guess,
+            &RouteOptions::default(),
+        )
+    }
+
+    /// [`Self::route_bytes`] with [`RouteOptions`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_bytes_with_options(
+        &self,
+        state: &[u8],
+        questions: Option<&QuestionSet>,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &RouteOptions,
+    ) -> Result<RouteDecision> {
         let text = Value::String(std::str::from_utf8(state).unwrap_or("").to_string());
         self.route_inner(
             GuessInput::Bytes(state),
@@ -752,6 +826,7 @@ impl LayaRouter {
             task,
             lang,
             lang_guess,
+            options.explain,
         )
     }
 
@@ -773,6 +848,30 @@ impl LayaRouter {
         lang: Option<&str>,
         lang_guess: Option<&LangGuess>,
     ) -> Result<RouteDecision> {
+        self.route_with_options(
+            state,
+            questions,
+            model,
+            task,
+            lang,
+            lang_guess,
+            &RouteOptions::default(),
+        )
+    }
+
+    /// [`Self::route_with_lang_guess`] with [`RouteOptions`]: `explain` adds the language
+    /// diagnostic to `detection`, as Python's `route(..., explain=True)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_with_options(
+        &self,
+        state: &Value,
+        questions: Option<&QuestionSet>,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &RouteOptions,
+    ) -> Result<RouteDecision> {
         self.route_inner(
             GuessInput::Value(state),
             state,
@@ -781,6 +880,7 @@ impl LayaRouter {
             task,
             lang,
             lang_guess,
+            options.explain,
         )
     }
 
@@ -796,6 +896,7 @@ impl LayaRouter {
         task: Option<&str>,
         lang: Option<&str>,
         lang_guess: Option<&LangGuess>,
+        explain: bool,
     ) -> Result<RouteDecision> {
         if let Some(model) = model {
             let key = Self::normalise_name(model)?;
@@ -880,7 +981,7 @@ impl LayaRouter {
             }
         }
 
-        let det = LanguageDetection::analyse(state);
+        let det = LanguageDetection::analyse_with(state, explain);
         let (key, reason) = if det.script == "unknown" {
             (
                 self.default,
@@ -1040,6 +1141,16 @@ impl LayaRouter {
     /// A request whose state is `null` is refused with [`LayaError::InvalidState`], naming the
     /// request's index as Python does; the first failing request fails the call.
     pub fn route_batch(&self, requests: &[BatchRequest]) -> Result<Vec<RouteDecision>> {
+        self.route_batch_with_options(requests, &RouteOptions::default())
+    }
+
+    /// [`Self::route_batch`] with [`RouteOptions`]: one batch-wide `explain`, as Python's
+    /// `route_batch(..., explain=True)`.
+    pub fn route_batch_with_options(
+        &self,
+        requests: &[BatchRequest],
+        options: &RouteOptions,
+    ) -> Result<Vec<RouteDecision>> {
         requests
             .iter()
             .enumerate()
@@ -1049,13 +1160,14 @@ impl LayaRouter {
                         "request {index} 'state' must not be None; pass a string, dict, or list"
                     )));
                 }
-                self.route_with_lang_guess(
+                self.route_with_options(
                     &request.state,
                     Some(&request.questions),
                     request.model.as_deref(),
                     request.task.as_deref(),
                     request.lang.as_deref(),
                     request.lang_guess.as_ref(),
+                    options,
                 )
             })
             .collect()
@@ -1091,6 +1203,20 @@ impl LayaRouter {
         &self,
         requests: &[BatchRequest],
         options: &BatchOptions,
+    ) -> Result<Vec<LayaResult>> {
+        self.predict_batch_with_diagnostics(requests, options, &mut BatchDiagnostics::default())
+    }
+
+    /// [`Self::predict_batch`] with Python's `diagnostics=` sink. With `options.sort_by_length`
+    /// set, `diagnostics.sort_by_length` receives a [`SortByLengthReport`] once every request has
+    /// been answered: how many question groups reached a predictor, how many of those could
+    /// reorder, and the smallest and largest group size. The sink is left as it was when
+    /// `sort_by_length` is off, when `requests` is empty and when the call fails.
+    pub fn predict_batch_with_diagnostics(
+        &self,
+        requests: &[BatchRequest],
+        options: &BatchOptions,
+        diagnostics: &mut BatchDiagnostics,
     ) -> Result<Vec<LayaResult>> {
         // Python's `Router.predict_batch` takes no batch-wide language or token budget: each
         // request names its own, so the call itself is a `TypeError` before anything is read.
@@ -1138,6 +1264,7 @@ impl LayaRouter {
         };
         let mut results: Vec<Option<LayaResult>> = Vec::with_capacity(requests.len());
         results.resize_with(requests.len(), || None);
+        let mut sort_report = options.sort_by_length.then(SortByLengthReport::default);
         for (model, indices) in groups {
             let predictor = self.load_checkpoint(model)?;
             let batcher = predictor.as_batch_predictor().ok_or_else(|| {
@@ -1203,6 +1330,14 @@ impl LayaRouter {
                         items.len()
                     )));
                 }
+                if let Some(report) = sort_report.as_mut() {
+                    // What this group did with the knob, by the engine's own test (`reorders`).
+                    let size = items.len();
+                    report.groups += 1;
+                    report.reordered += usize::from(grouped.reorders(size));
+                    report.smallest = Some(report.smallest.map_or(size, |m| m.min(size)));
+                    report.largest = Some(report.largest.map_or(size, |m| m.max(size)));
+                }
                 for (&index, result) in items.iter().zip(batch) {
                     results[index] = Some(result.with_routing(decisions[index].clone()));
                 }
@@ -1220,6 +1355,9 @@ impl LayaRouter {
             })
             .collect::<Result<Vec<_>>>()?;
         apply_confidence_gate(&mut results, min_confidence);
+        if let Some(report) = sort_report {
+            diagnostics.sort_by_length = Some(report);
+        }
         Ok(results)
     }
 

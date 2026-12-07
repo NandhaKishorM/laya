@@ -77,7 +77,10 @@ pub use lang_temperatures::{
     LangTemperature, LangTemperatureTable, LangTemperatures, TemperatureValue,
     resolve_lang_temperatures,
 };
-pub use language_detection::{LanguageAnalysis, LanguageDetection, LatinProfile};
+pub use language_detection::{
+    DiagnosticSource, LanguageAnalysis, LanguageDetection, LanguageDiagnostic, LatinProfile,
+    PathKey,
+};
 pub use laya_config::LayaConfig;
 pub use laya_email::LayaEmail;
 pub use laya_engine::LayaEngine;
@@ -86,8 +89,8 @@ pub use laya_options::{
 };
 pub use laya_presets::LayaPresets;
 pub use laya_router::{
-    BatchRequest, GuessInput, LangGuess, LayaBatchPredictor, LayaLongPredictor, LayaPredictor,
-    LayaRouter, LayaRouterOptions, RouteDecision,
+    BatchDiagnostics, BatchRequest, GuessInput, LangGuess, LayaBatchPredictor, LayaLongPredictor,
+    LayaPredictor, LayaRouter, LayaRouterOptions, RouteDecision, RouteOptions, SortByLengthReport,
 };
 pub use laya_shortlist::{DEFAULT_SHORTLIST_K, LayaShortlist, ShortlistInfo};
 pub use long_prediction::LongOptions;

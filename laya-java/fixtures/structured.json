@@ -1267,6 +1267,150 @@
       ]
     },
     {
+      "case": "ref-pointer-token-unescapes-a-slash",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/$defs/a~1b"
+          }
+        },
+        "$defs": {
+          "a/b": {
+            "enum": [
+              "a",
+              "b"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "p": {
+          "type": "choice",
+          "instructions": "What is `p`?",
+          "criteria": {
+            "a": null,
+            "b": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "p",
+          "kind": "choice",
+          "options": [
+            [
+              "a",
+              "a"
+            ],
+            [
+              "b",
+              "b"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "ref-pointer-token-unescapes-a-tilde",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/definitions/a~0b"
+          }
+        },
+        "definitions": {
+          "a~b": {
+            "enum": [
+              "c",
+              "d"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "p": {
+          "type": "choice",
+          "instructions": "What is `p`?",
+          "criteria": {
+            "c": null,
+            "d": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "p",
+          "kind": "choice",
+          "options": [
+            [
+              "c",
+              "c"
+            ],
+            [
+              "d",
+              "d"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "ref-pointer-token-decodes-tilde-one-first",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/$defs/~01"
+          }
+        },
+        "$defs": {
+          "~1": {
+            "enum": [
+              "x",
+              "y"
+            ]
+          },
+          "/": {
+            "enum": [
+              "slash",
+              "other"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "p": {
+          "type": "choice",
+          "instructions": "What is `p`?",
+          "criteria": {
+            "x": null,
+            "y": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "p",
+          "kind": "choice",
+          "options": [
+            [
+              "x",
+              "x"
+            ],
+            [
+              "y",
+              "y"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
       "case": "ref-with-a-sibling-description",
       "schema": {
         "type": "object",

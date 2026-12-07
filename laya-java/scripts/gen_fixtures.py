@@ -4009,6 +4009,17 @@ STRUCTURED_SCHEMAS = [
     ("ref-into-definitions-draft-07",
      {"type": "object", "properties": {"dept": {"$ref": "#/definitions/Desk"}},
       "definitions": {"Desk": _sd_enum([1, 2, 3])}}),
+    # A $ref name escapes '/' as '~1' and '~' as '~0' (RFC 6901), decoded '~1' first, so '~01'
+    # names '~1' and not '/'.
+    ("ref-pointer-token-unescapes-a-slash",
+     {"type": "object", "properties": {"p": {"$ref": "#/$defs/a~1b"}},
+      "$defs": {"a/b": _sd_enum(["a", "b"])}}),
+    ("ref-pointer-token-unescapes-a-tilde",
+     {"type": "object", "properties": {"p": {"$ref": "#/definitions/a~0b"}},
+      "definitions": {"a~b": _sd_enum(["c", "d"])}}),
+    ("ref-pointer-token-decodes-tilde-one-first",
+     {"type": "object", "properties": {"p": {"$ref": "#/$defs/~01"}},
+      "$defs": {"~1": _sd_enum(["x", "y"]), "/": _sd_enum(["slash", "other"])}}),
     ("ref-with-a-sibling-description",
      {"type": "object",
       "properties": {"dept": {"$ref": "#/$defs/Desk", "description": "the field's"}},

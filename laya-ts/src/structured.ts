@@ -228,9 +228,10 @@ function inlineRef(
   let target: unknown;
   for (const [prefix, key] of LOCAL_REFS) {
     const defs = root[key];
-    if (typeof ref === "string" && ref.startsWith(prefix) && isDict(defs)
-        && Object.prototype.hasOwnProperty.call(defs, ref.slice(prefix.length))) {
-      target = defs[ref.slice(prefix.length)];
+    if (typeof ref === "string" && ref.startsWith(prefix) && isDict(defs)) {
+      // Python's _unescape_pointer_token: '~1' is '/', then '~0' is '~'; the suffix is one key.
+      const name = ref.slice(prefix.length).replaceAll("~1", "/").replaceAll("~0", "~");
+      if (Object.prototype.hasOwnProperty.call(defs, name)) target = defs[name];
     }
   }
   if (!isDict(target)) {

@@ -1370,20 +1370,43 @@ mod engine_hooks {
         let plain = engine
             .predict_long(long_state(), &questions(), &LongOptions::new())
             .unwrap();
+        // Each window's answers as the scan produced them, before the hook reverses them.
+        let seen: Arc<Mutex<Vec<LayaResult>>> = Arc::default();
+        let record = Arc::clone(&seen);
         engine.add_hook(
             scripted("flip")
-                .end(|ctx| Ok(ctx.results.as_mut().unwrap().reverse()))
+                .end(move |ctx| {
+                    let results = ctx.results.as_mut().unwrap();
+                    *record.lock().unwrap() = results.clone();
+                    results.reverse();
+                    Ok(())
+                })
                 .build(),
         );
         let flipped = engine
             .predict_long(long_state(), &questions(), &LongOptions::new())
             .unwrap();
-        // Reordering the windows does not change which answer has the most evidence, and each answer
-        // still names the window it came from.
+        // Reordering the windows does not change how much evidence wins, and each answer names the
+        // window it came from, not its position after the reversal. Windows tied on evidence may
+        // trade places (Python's `max` keeps the first), so the test checks the named window's own
+        // answer rather than expecting the same index.
+        let seen = seen.lock().unwrap();
         for id in ["a", "b"] {
-            let window = |result: &LayaResult| result.get(id).unwrap().window().map(|w| w.index);
-            assert!(window(&plain).is_some(), "{id}");
-            assert_eq!(window(&plain), window(&flipped), "{id}");
+            let (before, after) = (plain.get(id).unwrap(), flipped.get(id).unwrap());
+            assert!(before.window().is_some(), "{id}");
+            assert_eq!(
+                before.answer_confidence(),
+                after.answer_confidence(),
+                "{id}"
+            );
+            let named = after.window().expect(id).index;
+            let origin = seen[named].get(id).unwrap();
+            assert_eq!(
+                origin.answer_confidence(),
+                after.answer_confidence(),
+                "{id}"
+            );
+            assert_eq!(origin.confidence(), after.confidence(), "{id}");
         }
     }
 

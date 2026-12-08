@@ -378,8 +378,8 @@ loads at most once), splits each group by question schema (order-sensitive), tok
 that has [per-language temperatures](#per-language-temperatures-and-per-call-options), language, so only requests
 that agree on all of those share a pass, and returns results in request order, each with `Routing`. `LayaRouter.RouteBatch(requests)` returns just the `RouteDecision`s and loads nothing. A null
 state or questions, or an unknown model, fails the whole call before anything loads. Attached predictors must
-implement `ILayaBatchPredictor`, else `NotSupportedException`. The `diagnostics` dictionary is not ported yet, and
-the router does not fire [hooks](#hooks) yet (the engines it routes to do).
+implement `ILayaBatchPredictor`, else `NotSupportedException`. The `diagnostics` dictionary is not ported yet. The router fires
+[hooks](#hooks) per request (see "Router hooks" there).
 
 ### Per-language temperatures and per-call options
 
@@ -511,7 +511,7 @@ last digits match laya on Python 3.12+, not on 3.10 or 3.11; the goldens are rec
 
 ## Hooks
 
-Python's opt-in prediction hooks (`laya.hooks`), on the engine: observe or shape every `Predict`, `PredictBatch` and
+Python's opt-in prediction hooks (`laya.hooks`), on the engine and the router: observe or shape every `Predict`, `PredictBatch` and
 `PredictLong` without forking. They are off by default, so a call without a hook is unchanged.
 
 ```csharp
@@ -536,7 +536,7 @@ engine.Predict(state, questions, new LayaPredictOptions
 
 **Hooks.** `ILayaHook` has six events, each with an empty default body, so a hook overrides only the ones it needs
 (`BaseHook` is the same as a class to derive from). The engine fires `OnPredictStart`, `OnPredictEnd` and `OnError`; `OnRoute`,
-`OnLoad` and `OnEvict` belong to the router, whose hooks are not ported yet. `Action<PredictContext>` delegates take the place of
+`OnLoad` and `OnEvict` belong to the router (see "Router hooks" below). `Action<PredictContext>` delegates take the place of
 Python's plain callables on `OnPredictStart` / `OnPredictEnd`. `AsyncHook` wraps an `IAsyncLayaHook` (the same events as
 `Task`-returning methods) and blocks on each, as Python's `run_coroutine_sync` does, without deadlocking a caller that has a
 `SynchronizationContext`.
@@ -565,6 +565,44 @@ re-entrant lock.
 A `PredictLong` whose start hook shrinks the room after the windows were sized (a larger `HeadMaxLen`, more options) throws, as Python
 does, instead of leaving part of the document unread; this check is not switched off by `HooksRaise = false`. A start hook that
 answers the document with `Skip` makes `PredictLong` return that answer with `Usage.Windows == 0` and a warning.
+
+### Router hooks
+
+A `LayaRouter` takes the same hooks (`LayaRouterOptions.Hooks`, `OnPredictStart`, `OnPredictEnd`, `HooksRaise`, `HooksConcurrent`,
+`HooksTimeout`; `AddHook`, `RemoveHook`, `HooksInstalled` and the same properties on the router) and the same per-call `Hooks`,
+`OnPredictStart`, `OnPredictEnd`, `HooksRaise` and `HooksTimeout` on `LayaPredictOptions`, `LayaLongOptions` and `LayaBatchOptions`
+(`LayaRouteOptions` for `Route` and `RouteBatch`, where only `Hooks`, `HooksRaise` and `HooksTimeout` count). The engines the router
+builds do not take hooks from `LayaRouterOptions.EngineOptions`; it refuses them, as Python refuses them in `agent_kwargs`.
+
+```csharp
+using var router = new LayaRouter(new LayaRouterOptions { Hooks = [new Tracer(), new Pin()] });
+public sealed class Pin : BaseHook
+{
+    public override void OnRoute(PredictContext ctx) => ctx.Decision = ctx.Decision! with { Model = LayaCheckpoint.English };
+}
+```
+
+**`OnRoute`** fires after `Route` has decided, with `ctx.Decision`; a hook may replace it with another `RouteDecision`, and the one it
+leaves is returned and used (clearing it throws `InvalidOperationException`). It fires only when a hook implements `OnRoute` itself,
+as Python skips it for hooks that only inherit the default: a class implementing `ILayaHook.OnRoute`, or overriding
+`BaseHook.OnRoute`, an `AsyncHook` over an `IAsyncLayaHook.OnRouteAsync`. `RouteBatch` fires it once per request.
+
+**`Predict`, `PredictLong`.** The order is `OnRoute`, `OnLoad` (and `OnEvict`, first) when the checkpoint had to be built, then
+`OnPredictStart`, inference, `OnPredictEnd`; `OnPredictStart` and `OnPredictEnd` share one context carrying `Decision`, `Model`
+and `Agent`. A failure anywhere (route, load, a hook, inference) fires `OnError` then `OnPredictEnd`, with the decision and model
+filled in as far as the call got. The abstention gate runs on every result, a cached one included, before the end hooks. The
+checkpoint the router calls runs its own installed hooks, but not the process-wide defaults, which already ran for the router.
+`PredictLong` runs the scan after the start hooks, from the state and questions they left, and only when none answered.
+
+**`PredictBatch`** builds one context per request, runs every start hook of a checkpoint group before the requests are grouped for
+the forward pass (so a hook may rewrite a request's state, questions or `MaxLen`, or `Skip` it), then ends the contexts in reverse
+order. The checkpoint loads before its start hooks run. If a group fails, every request of it whose start hook ran gets `OnError`
+and then `OnPredictEnd` with the group's exception. If only end hooks fail, every context still ends and the first failure is thrown.
+
+**`OnLoad` and `OnEvict`** (`Load`, `Preload`, and the load a prediction does) fire once a checkpoint is built, after the router's
+lock is released so a hook may call the router: `OnEvict` for each checkpoint it pushed out, then `OnLoad` with `ctx.Agent`.
+`Unload` fires `OnEvict` for what it freed, and so does `Dispose` (Python's `with Router()` ends in `unload()`); `Attach` fires nothing.
+They run the defaults and the router's installed hooks only, never a call's own, with an empty `States` and `Questions`.
 
 ---
 
@@ -823,6 +861,11 @@ Python's `laya.Agent`.
 | `LayaConfig Config { get; }` | The loaded checkpoint's `rl_agent_config.json`. |
 | `ModelArtifacts Artifacts { get; }` | The paths the artifacts were loaded from. |
 | `void Dispose()` | Releases the session and tokenizer. Safe to call more than once. |
+
+`LayaRouter` has the same `AddHook`, `AddHooks`, `RemoveHook`, `HooksInstalled`, `Hooks`, `HooksRaise`, `HooksConcurrent` and
+`HooksTimeout`, the overloads `Route(..., LayaRouteOptions?)`, `RouteBatch(requests, LayaRouteOptions?)` and
+`PredictLong(state, questions, [model, task, lang, langGuess,] LayaLongOptions?)`, and fires `OnRoute`, `OnLoad` and `OnEvict`
+(see [Router hooks](#router-hooks)).
 
 ### `LayaCheckpoint` (enum)
 
@@ -1181,9 +1224,8 @@ disclaimer, signature and reply-header rules, including Portuguese, Spanish and 
   (`lang_temperatures`, with per-call `lang`) are ported (see "Abstention" and "Per-language temperatures" above).
   Calibration files and histogram binning (`calibration=` / `load_calibration`) are ported too (see "Calibration files and
   histogram binning" above); fitting and saving one (`fit_binning`, `save_calibration`) is not.
-- **Other Python-only APIs are not ported:** question option ordering and digest controls, the router's hooks
-  (`OnRoute`, `OnLoad`, `OnEvict` and a router's own start/end/error events), `OptionStabilityHook`, and hooks on
-  `Decide`. Engine hooks are ported (see [Hooks](#hooks)). Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` /
+- **Other Python-only APIs are not ported:** question option ordering and digest controls, `OptionStabilityHook`, and hooks on
+  `Decide`. Engine and router hooks are ported (see [Hooks](#hooks)). Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` /
   `RouteBatch`) without the router `diagnostics` dictionary.
 - **Usage diagnostics:** Python's `state_tokens`, `truncated`, `state_tokens_dropped`, `truncated_questions`
   and `options` are reported by `Predict`, `PredictBatch` and `PredictLong`, as Python's `system_one` is

@@ -66,7 +66,7 @@ public interface ILayaBatchPredictor : ILayaPredictor
 }
 
 /// <summary>
-/// One request of a heterogeneous <see cref="LayaRouter.PredictBatch"/> / <see cref="LayaRouter.RouteBatch"/>
+/// One request of a heterogeneous <see cref="LayaRouter.PredictBatch"/> / <see cref="LayaRouter.RouteBatch(IReadOnlyList{LayaBatchRequest})"/>
 /// call. Python passes these as dicts with <c>state</c> and <c>questions</c> plus the optional routing
 /// overrides <c>model</c>, <c>task</c>, <c>lang</c> and <c>lang_guess</c>, and the token-budget overrides
 /// <c>max_len</c> and <c>head_max_len</c>.

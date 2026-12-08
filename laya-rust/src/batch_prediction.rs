@@ -50,7 +50,9 @@ pub struct BatchOptions {
     /// [`crate::PredictOptions::head_max_len`]. Refused by `LayaRouter::predict_batch`.
     pub head_max_len: Option<i64>,
     /// Per-call hooks, and `hooks_raise` / `hooks_timeout` overrides, appended after the engine's
-    /// own. See [`crate::hooks`]. `LayaRouter::predict_batch` reads them in a later release.
+    /// own. On `LayaRouter::predict_batch` they are the router's call hooks: `on_route` fires per
+    /// request and the prediction events once per request, ended in reverse order. See
+    /// [`crate::hooks`].
     pub hooks: CallHooks,
 }
 

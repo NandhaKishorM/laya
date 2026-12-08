@@ -230,7 +230,10 @@ impl PredictContext {
     }
 }
 
-/// A random 128-bit version-4 UUID as 32 lowercase hex digits, Python's `uuid.uuid4().hex`.
+/// A run id in the shape of Python's `uuid.uuid4().hex`: 32 lowercase hex digits with the version-4
+/// and variant bits set. The bits come from std's randomly keyed hasher mixed with a counter and the
+/// clock, so every call differs, but they are not a cryptographic random source (std has no
+/// dependency-free OS random function; `getrandom` would be the one to add if that is wanted).
 fn new_run_id() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
@@ -427,7 +430,9 @@ impl CallHooks {
 
     /// Override the engine's `hooks_timeout` for this call, in seconds. A value Python's
     /// `validate_timeout` refuses (not positive, or not finite) is
-    /// [`LayaError::InvalidHooksTimeout`] when the call starts.
+    /// [`LayaError::InvalidHooksTimeout`] when the call starts. As in Python, each hook call under a
+    /// timeout runs on its own new thread, and a hook that overruns keeps running after the timeout
+    /// fires: the timeout bounds the request, not the hook.
     #[must_use]
     pub fn hooks_timeout(mut self, seconds: f64) -> Self {
         self.hooks_timeout = Some(seconds);
@@ -505,7 +510,9 @@ pub struct HookSettings {
     /// are serialised by one re-entrant lock.
     pub hooks_concurrent: bool,
     /// Bounds each hook call, in seconds; `None` means no limit. Validated when the engine is
-    /// built (see [`validate_timeout`]).
+    /// built (see [`validate_timeout`]). As in Python, each hook call under a timeout runs on its
+    /// own new thread, and a hook that overruns keeps running after the timeout fires: the timeout
+    /// bounds the request, not the hook.
     pub hooks_timeout: Option<f64>,
 }
 

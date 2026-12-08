@@ -102,7 +102,7 @@ public sealed partial class LayaRouter
     // Python's `_has_on_route` (router.py:424): a hook counts only if its class implements OnRoute itself, as a method of an
     // ILayaHook class or an override of BaseHook.OnRoute; the inherited no-op default does not. An AsyncHook is read through
     // to the hook it wraps.
-    private static readonly ConcurrentDictionary<Type, bool> OnRouteCache = new();
+    private static readonly ConcurrentDictionary<(Type Type, bool Wraps), bool> OnRouteCache = new();
 
     internal static bool HasOnRoute(IEnumerable<ILayaHook> hooks)
     {
@@ -110,8 +110,8 @@ public sealed partial class LayaRouter
         {
             var type = hook is AsyncHook wrapped ? wrapped.Hook.GetType() : hook.GetType();
             var wraps = hook is AsyncHook;
-            if (OnRouteCache.GetOrAdd(type, t => wraps ? ImplementsOnRoute(t, typeof(IAsyncLayaHook), "OnRouteAsync", null)
-                                                       : ImplementsOnRoute(t, typeof(ILayaHook), "OnRoute", typeof(BaseHook))))
+            if (OnRouteCache.GetOrAdd((type, wraps), key => key.Wraps ? ImplementsOnRoute(key.Type, typeof(IAsyncLayaHook), "OnRouteAsync", null)
+                                                                  : ImplementsOnRoute(key.Type, typeof(ILayaHook), "OnRoute", typeof(BaseHook))))
                 return true;
         }
         return false;

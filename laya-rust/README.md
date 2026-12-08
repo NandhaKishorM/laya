@@ -706,8 +706,9 @@ plus Python's `explain=True`: `analysis.diagnostic` names the stage that decided
 (`PathKey::Key` or `PathKey::Index` elements, `None` past a 128-character key) and 1-based line.
 It carries no input text. On the router, pass `RouteOptions::new().explain(true)` to
 `route_with_options` or `route_batch_with_options`; the diagnostic is then in
-`decision.detection`. A request that names a model, task or language, a hint that answers and a
-workflow match run no detection and have none.
+`decision.detection`. A request that names a model or task, names a usable language (a blank
+value, or a code that names no language such as `C`, `POSIX` or `und`, falls through to detection), has a hint that answers, or matches a
+typed-decisions workflow with `auto_task_detection` on runs no detection and has none.
 
 A state that reads English as a whole is still checked line by line and field by field, so a
 Portuguese message under an English stack trace goes to the multilingual checkpoint

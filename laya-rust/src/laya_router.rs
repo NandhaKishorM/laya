@@ -345,9 +345,11 @@ impl std::fmt::Display for RouteDecision {
 pub struct RouteOptions {
     /// Python's `explain=True`: add language diagnostics, as
     /// [`crate::LanguageDetection::analyse_explained`] does, to the decision's `detection` when
-    /// the built-in detection runs. An explicit model, task or language, a hint that answers
-    /// and a workflow match skip detection, so they have no `detection` to explain. For
-    /// [`LayaRouter::route_batch_with_options`] it applies to the whole batch.
+    /// the built-in detection runs. An explicit model or task, an explicit language that names a
+    /// usable one (a blank value, or a code that names no language such as `C`, `POSIX` or `und`, falls through to detection), a hint that
+    /// answers, and a typed-decisions workflow match with `auto_task_detection` on skip detection,
+    /// so they have no `detection` to explain. For [`LayaRouter::route_batch_with_options`] it
+    /// applies to the whole batch.
     pub explain: bool,
 }
 

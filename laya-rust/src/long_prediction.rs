@@ -382,12 +382,15 @@ pub(crate) fn aggregate_scan(
             }
         }
         let winner = &results[best][id.as_str()];
+        // Any window the answer already carries is dropped (a hook may have supplied a result
+        // from an earlier scan); only the verified one is attached, as Python does.
+        let answer = winner.clone().without_window();
         let answer = match window_of(best, id, winner) {
-            Some(index) => winner.clone().with_window(WindowInfo {
+            Some(index) => answer.with_window(WindowInfo {
                 count: results.len(),
                 ..spans[index]
             }),
-            None => winner.clone(),
+            None => answer,
         };
         answers.insert(id.clone(), answer);
     }
@@ -622,6 +625,27 @@ mod tests {
                 truncated_windows: 1
             })
         );
+    }
+
+    #[test]
+    fn aggregate_scan_drops_a_window_the_answer_already_carries() {
+        let all = spans(60, 40, 20);
+        let stale = all[1];
+        let entries = vec![("flag".to_string(), QuestionType::Noul)];
+        let mut answers = HashMap::new();
+        answers.insert("flag".to_string(), noul(0.7).with_window(stale));
+        let results = vec![LayaResult::new(
+            "m",
+            vec!["flag".to_string()],
+            answers,
+            Usage::default(),
+        )];
+        // Unattributed (a rewritten scan, or an answer the hooks replaced): no window at all.
+        let out = aggregate_scan("m", &entries, &results, &all, |_, _, _| None);
+        assert!(out["flag"].window().is_none());
+        // Attributed: the verified window, not the stale one.
+        let out = aggregate_scan("m", &entries, &results, &all, |_, _, _| Some(0));
+        assert_eq!(out["flag"].window().unwrap().index, 0);
     }
 
     #[test]

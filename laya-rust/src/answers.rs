@@ -225,6 +225,16 @@ impl Answer {
         }
     }
 
+    /// This answer with any `predict_long` window dropped, as Python's `ans.pop("window", None)`.
+    pub(crate) fn without_window(mut self) -> Self {
+        match &mut self {
+            Answer::Choice(c) => c.window = None,
+            Answer::Score(s) => s.window = None,
+            Answer::Noul(n) => n.window = None,
+        }
+        self
+    }
+
     pub(crate) fn with_window(mut self, window: WindowInfo) -> Self {
         match &mut self {
             Answer::Choice(c) => c.window = Some(window),

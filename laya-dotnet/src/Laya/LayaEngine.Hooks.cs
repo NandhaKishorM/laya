@@ -209,7 +209,8 @@ public sealed partial class LayaEngine
                 _tokenizer, questions, Config.MaxLen, Config.HeadMaxLen, window, stride);
         }
         // onnx_agent.py:604-614: the questions the scan was just sized against, before a start hook can rewrite them.
-        var asked = new QuestionSet(questions);
+        // A value snapshot, not the same Question objects: a hook can mutate a mutable instructions or description in place.
+        var asked = ScanEvidence.Snapshot(questions);
         lock (_tokenizerGate)
             stateIds = _tokenizer.Encode(PythonJson.State(state).Replace(_tokenizer.MaskToken, " ", StringComparison.Ordinal));
         // Predict reads the whole room the questions leave, so the default window must not
@@ -271,7 +272,7 @@ public sealed partial class LayaEngine
             {
                 // End hooks may remove start-added questions, but must not hide a missing caller answer or an
                 // inconsistent set of answers across windows.
-                if (missing == results.Count && !asked.ContainsId(id) && scan.QuestionTypes is not null) continue;
+                if (missing == results.Count && !asked.ContainsKey(id) && scan.QuestionTypes is not null) continue;
                 throw new ArgumentException(
                     $"predict_long: answer {PythonStr.Repr(id)} is missing from {missing} of {results.Count} windows after prediction hooks");
             }
@@ -295,7 +296,7 @@ public sealed partial class LayaEngine
     /// Raise when the budget or questions in force leave less room than the scan was sized for (agent.py
     /// <c>_check_scan_budget</c>). Called after the chain has run, not from inside it, so <c>HooksRaise = false</c> cannot switch it off.
     /// </summary>
-    private void CheckScanBudget(ScanEvidence evidence, int sized, QuestionSet asked)
+    private void CheckScanBudget(ScanEvidence evidence, int sized, IReadOnlyDictionary<string, ScanEvidence.QuestionShape> asked)
     {
         if (evidence.Answered) return;                       // a hook answered the document; no window was scored
         var questions = evidence.Questions;
@@ -382,7 +383,33 @@ public sealed partial class LayaEngine
         internal int? AnswerIndex(string id, Answer answer, int fallback) =>
             _answers is null ? fallback : _answers.GetValueOrDefault((id, answer));
 
-        internal static bool SameQuestions(QuestionSet a, QuestionSet b) =>
-            a.Count == b.Count && a.All(q => b.ContainsId(q.Key) && ReferenceEquals(b[q.Key], q.Value));
+        /// <summary>A question as the sequence builder reads it: type, rendered instructions and rendered options.</summary>
+        internal sealed record QuestionShape(QuestionType Type, string Instructions, string[] Options)
+        {
+            public bool Equals(QuestionShape? other) =>
+                other is not null && Type == other.Type && Instructions == other.Instructions && Options.AsSpan().SequenceEqual(other.Options);
+
+            public override int GetHashCode() => HashCode.Combine(Type, Instructions, Options.Length);
+        }
+
+        /// <summary>
+        /// An independent copy of the questions by value (agent.py <c>copy.deepcopy(questions)</c>), so an in-place edit to a
+        /// mutable instructions or description object the caller's set still holds is seen as a change.
+        /// </summary>
+        internal static Dictionary<string, QuestionShape> Snapshot(QuestionSet questions) =>
+            questions.ToDictionary(q => q.Key, q => new QuestionShape(
+                q.Value.Type, SequenceBuilder.RenderInstructions(q.Value), [.. SequenceBuilder.RenderOptions(q.Value)]), StringComparer.Ordinal);
+
+        internal static bool SameQuestions(QuestionSet current, IReadOnlyDictionary<string, QuestionShape> asked)
+        {
+            if (current.Count != asked.Count) return false;
+            foreach (var (id, question) in current)
+            {
+                if (!asked.TryGetValue(id, out var before)) return false;
+                var now = new QuestionShape(question.Type, SequenceBuilder.RenderInstructions(question), [.. SequenceBuilder.RenderOptions(question)]);
+                if (!before.Equals(now)) return false;
+            }
+            return true;
+        }
     }
 }

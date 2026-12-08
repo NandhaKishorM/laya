@@ -659,6 +659,20 @@ public sealed class EngineHooksTests : IClassFixture<EngineHooksTests.OneEngine>
     }
 
     [Fact]
+    public void AStartHookThatEnlargesAQuestionInPlaceIsRefused()
+    {
+        // The same Question object, a mutable instructions list the hook grows: only a by-value snapshot sees it (agent.py deepcopy).
+        var prompt = new List<object?> { "topic" };
+        var questions = new QuestionSet { ["topic"] = Question.Choice(prompt, "billing", "bug") };
+        var error = Assert.Throws<ArgumentException>(() => _engine.PredictLong(LongState, questions, new LayaLongOptions
+        {
+            Window = 400,
+            OnPredictStart = ctx => { for (var i = 0; i < 60; i++) ((List<object?>)ctx.Questions!["topic"].Instructions).Add("a longer instruction fragment " + i); },
+        }));
+        Assert.StartsWith("predict_long: after the start hooks ran, the questions and token budget", error.Message);
+    }
+
+    [Fact]
     public void ALongCallFailureFiresTheErrorHookOnce()
     {
         var log = new List<string>();

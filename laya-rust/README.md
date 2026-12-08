@@ -574,26 +574,49 @@ let results = engine.predict_batch(&states, &questions, &options)?;   // results
 - **Per-call `lang`, `max_len`, `head_max_len`.** On `BatchOptions` for the engine, and per request
   on `BatchRequest` for the router; see
   [Per-language temperatures](#per-language-temperatures-and-per-call-overrides).
-- **Hooks.** `BatchOptions::hooks` takes per-call [hooks](#prediction-hooks) for the engine. The
-  router's `diagnostics` report and hooks on router dispatch are not ported yet. `BatchOptions` and
-  `BatchRequest` are `#[non_exhaustive]` so more can be added without breaking callers.
+- **Hooks.** `BatchOptions::hooks` takes per-call [hooks](#prediction-hooks), for the engine and for
+  the router, where they wrap each request. The router's `diagnostics` report is not ported yet.
+  `BatchOptions` and `BatchRequest` are `#[non_exhaustive]` so more can be added without breaking
+  callers.
 
 ---
 
 ## Prediction hooks
 
-Hooks observe or change an engine call. They port Python's `laya/hooks.py` for `LayaEngine::predict`,
-`predict_batch` and `predict_long`; the router and `decide` do not fire them yet.
+Hooks observe or change a call. They port Python's `laya/hooks.py` for `LayaEngine::predict`,
+`predict_batch` and `predict_long` and for `LayaRouter`'s `route`, `route_batch`, `predict`,
+`predict_batch` and `predict_long` and its `load` and `unload`. Python's `decide` is not ported.
 
-- **The trait.** `Hook` has `on_predict_start` and `on_predict_end`, both default no-ops returning
-  `Result<(), HookError>`. Both take `&mut PredictContext` (`states`, `questions`, `results`,
-  `usage`, `elapsed`, `error`, `max_len`, `head_max_len`, `min_confidence`, ...). `start_hook` and
-  `end_hook` wrap a closure. `ctx.skip(results)` answers the call without the model.
-- **Where they go.** `LayaOptions::hooks` (a `HookSettings` with `hooks_raise`, `hooks_concurrent`
-  and `hooks_timeout`), `LayaEngine::add_hook` and `remove_hook` (by `Arc::ptr_eq`), the
-  process-wide defaults (`set_default_hooks`, `add_default_hook`, `clear_default_hooks`) and
-  per-call `CallHooks` on `PredictOptions`, `BatchOptions` and `LongOptions`. They run in that
-  order: defaults, installed, per-call.
+- **The trait.** `Hook` has six methods, all default no-ops returning `Result<(), HookError>`:
+  `on_predict_start`, `on_predict_end`, `on_error`, and the router's `on_route`, `on_load` and
+  `on_evict`. They take `&mut PredictContext` (`states`, `questions`, `results`, `decision`,
+  `model`, `usage`, `elapsed`, `error`, `max_len`, `head_max_len`, ...). `start_hook` and
+  `end_hook` wrap a closure. `ctx.skip(results)` answers the call without the model. A hook that
+  has no `on_route` should say so with `Hook::handles`, so the router skips the context it would
+  build for it.
+- **Where they go.** `LayaOptions::hooks` and `LayaRouterOptions::hooks` (a `HookSettings` with
+  `hooks_raise`, `hooks_concurrent` and `hooks_timeout`), `LayaEngine::add_hook` and
+  `LayaRouter::add_hook` (and `remove_hook`, by `Arc::ptr_eq`), the process-wide defaults
+  (`set_default_hooks`, `add_default_hook`, `clear_default_hooks`) and per-call `CallHooks` on
+  `PredictOptions`, `BatchOptions` and `LongOptions`, and on `LayaRouter::route_with_hooks` and
+  `route_batch_with_hooks`. They run in that order: defaults, installed, per-call.
+- **The router.** `route` fires `on_route` only when a hook handles it, and a hook may replace
+  `ctx.decision` (the replacement is returned and used; it cannot be removed). `predict` routes,
+  loads (`on_evict` for each checkpoint pushed out, then `on_load`, to the defaults and the
+  router's installed hooks only), then runs `on_predict_start`, the checkpoint, `on_error` on a
+  failure and `on_predict_end`. Routing and loading are inside the call: a failure of either
+  fires `on_error` and `on_predict_end`. `predict_long` runs the scan after the start hooks, so a
+  start hook that answers wins and the router's hooks see one state. `predict_batch` builds one
+  context per request, starts them all, runs the checkpoint, then ends them in reverse order; a
+  failure of the group gives every request `on_error`, and with none every end runs before the
+  first hook failure is raised. The load of a group is outside that, so a failing load raises
+  with nothing started. `unload` fires `on_evict` for each checkpoint it freed. The engines a
+  router serves run their own installed hooks for the nested call, with the process-wide defaults
+  left out, since the router already ran them.
+- **Router differences.** A hook's `states` are JSON values, so a `route_bytes` state reaches
+  `on_route` as its text. `PredictContext` has no `agent` or `router`. An `on_route` hook cannot
+  leave `ctx.decision` unset: the call fails with a `HookFailed` error where Python would fail on
+  the next line. `register` and `unregister` are not ported, so they fire nothing.
 - **Failures.** A hook that returns `Err` raises `LayaError::HookFailed` when `hooks_raise` is on
   (the default). With it off, the failure is logged once through the `log` facade with Python's text
   and the call goes on. A hook that fails while a call is already failing leaves the original error
@@ -983,8 +1006,8 @@ Rust port groups the corresponding functions into a unit struct with associated 
   routing probes and a seeded differential corpus regenerated at that version
   (`tools/regen_golden.py --checkpoint routing`). A later Python change needs them regenerated.
 
-- **Opt-in features are not ported yet:** histogram-binning calibration, and hooks on router
-  dispatch (`LayaRouter`) and `decide`. `predict_long`, `predict_batch`, the `min_confidence`
-  gate, `lang_temperatures`, the per-call `lang`, `max_len` and `head_max_len`, and engine
-  [hooks](#prediction-hooks) are ported. They are off by default in Python, so default
+- **Opt-in features are not ported yet:** histogram-binning calibration.
+  `predict_long`, `predict_batch`, the `min_confidence` gate, `lang_temperatures`, the per-call
+  `lang`, `max_len` and `head_max_len`, and engine and router [hooks](#prediction-hooks) are
+  ported. They are off by default in Python, so default
   predictions are unaffected. They are planned as follow-ups.

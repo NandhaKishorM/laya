@@ -9,17 +9,24 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
 ### Added
 
 - Prediction hooks, ported from Python's `laya/hooks.py` for `LayaEngine::predict`,
-  `predict_batch` and `predict_long` (the router and `decide` do not fire them yet). New `Hook`
-  trait (`on_predict_start`, `on_predict_end`), `PredictContext` with `skip`, `HookError`,
-  `HookEvent`, `HookRef`, `HookSettings` (`hooks`, `hooks_raise`, `hooks_concurrent`,
-  `hooks_timeout`) as `LayaOptions::hooks`, `CallHooks` on `PredictOptions`, `BatchOptions` and
-  `LongOptions`, `LayaEngine::{add_hook, remove_hook, hooks_installed, hooks, hooks_raise,
-  hooks_concurrent, hooks_timeout}`, and the default-hooks functions `default_hooks`,
-  `set_default_hooks`, `add_default_hook`, `clear_default_hooks`. Python's `AsyncHook` is not
-  ported. API notes: `LayaError` gains `HookFailed`, `HookTimeout`, `InvalidHooksTimeout` and
-  `HookErrorChained`, so an exhaustive `match` on it outside the crate needs arms for them (the
-  enum is not `#[non_exhaustive]`), and `LayaOptions` gains `hooks`, so a struct literal without
-  `..Default::default()` needs it. Everything else is additive.
+  `predict_batch` and `predict_long` and for `LayaRouter`. New `Hook` trait (`on_predict_start`,
+  `on_predict_end`, `on_error`, and the router's `on_route`, `on_load` and `on_evict`),
+  `PredictContext` with `skip`, `HookError`, `HookEvent`, `HookRef`, `HookSettings` (`hooks`,
+  `hooks_raise`, `hooks_concurrent`, `hooks_timeout`) as `LayaOptions::hooks` and
+  `LayaRouterOptions::hooks`, `CallHooks` on `PredictOptions`, `BatchOptions` and `LongOptions`,
+  `LayaEngine::{add_hook, remove_hook, hooks_installed, hooks, hooks_raise, hooks_concurrent,
+  hooks_timeout}` and the same on `LayaRouter`, `LayaRouter::{route_with_hooks,
+  route_batch_with_hooks}`, and the default-hooks functions `default_hooks`, `set_default_hooks`,
+  `add_default_hook`, `clear_default_hooks`. The router fires `on_route` for `route`,
+  `route_batch` and `predict*` (only when a hook handles it, and a hook may replace the
+  decision), the prediction events for `predict`, `predict_long` and `predict_batch` (routing and
+  loading are inside the call, and a batch ends its requests in reverse order), and `on_evict` and
+  `on_load` for `load`, `preload` and `unload`. Python's `AsyncHook` is not ported, and neither
+  are `decide`, `register` and `unregister`. API notes: `LayaError` gains `HookFailed`,
+  `HookTimeout`, `InvalidHooksTimeout` and `HookErrorChained`, so an exhaustive `match` on it
+  outside the crate needs arms for them (the enum is not `#[non_exhaustive]`), and
+  `LayaOptions` and `LayaRouterOptions` gain `hooks`, so a struct literal of either without
+  `..Default::default()` needs it (neither struct is `#[non_exhaustive]`). Everything else is additive.
 
 ## [0.1.0] - unreleased
 

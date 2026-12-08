@@ -76,3 +76,8 @@ pub fn dispatch_event(
     };
     dispatch(hooks, event, ctx, &policy)
 }
+
+/// The seconds as a timeout message prints them: Python's `'%g' % seconds`.
+pub fn timeout_text(seconds: f64) -> String {
+    crate::hooks::format_g(seconds)
+}

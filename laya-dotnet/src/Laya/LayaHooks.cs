@@ -189,7 +189,9 @@ public static class LayaHooks
             catch (Exception exc)
             {
                 if (raiseErrors) throw;
-                WarnOnce.Warn($"laya: hook {hook.GetType().Name}.{HookEvents.Name(ev)} failed: {exc.Message}");
+                // hooks.py:557-562 warns with stacklevel=2: the library line that called dispatch, so identical failures
+                // from different user call sites (even under PredictLong's [WarnSite]) show once.
+                WarnOnce.WarnAt("dispatch", $"laya: hook {hook.GetType().Name}.{HookEvents.Name(ev)} failed: {exc.Message}");
             }
         }
     }

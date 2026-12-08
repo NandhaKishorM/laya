@@ -372,6 +372,20 @@ public sealed class EngineHooksTests : IClassFixture<EngineHooksTests.OneEngine>
     }
 
     [Fact]
+    public void AHookFailureUnderPredictLongWarnsOnceWhateverTheCallSite()
+    {
+        // hooks.py:557-562 warns with stacklevel=2: the library line that called dispatch, never the user's call.
+        var hook = new Fn(start: _ => throw new InvalidOperationException("boom"));
+        var options = new LayaLongOptions { Hooks = [hook], HooksRaise = false };
+        var warned = Warnings(() =>
+        {
+            _engine.PredictLong("hello there", Questions, options);
+            _engine.PredictLong("hello there", Questions, options);   // a second, distinct call site
+        });
+        Assert.Equal(["laya: hook Fn.on_predict_start failed: boom"], warned);
+    }
+
+    [Fact]
     public void ThePerCallPolicyOverridesTheEnginesAndNullInheritsIt()
     {
         var hook = new Fn(start: _ => throw new InvalidOperationException("boom"));

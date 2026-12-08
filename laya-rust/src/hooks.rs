@@ -88,6 +88,8 @@ impl HookEvent {
 #[derive(Debug)]
 pub struct HookError {
     inner: Box<dyn std::error::Error + Send + Sync + 'static>,
+    /// Built by [`HookError::from_error`]: `inner` is the caller's error, returned as the source.
+    wraps: bool,
 }
 
 #[derive(Debug)]
@@ -106,6 +108,7 @@ impl HookError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             inner: Box::new(Message(message.into())),
+            wraps: false,
         }
     }
 
@@ -113,6 +116,7 @@ impl HookError {
     pub fn from_error(error: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self {
             inner: Box::new(error),
+            wraps: true,
         }
     }
 }
@@ -125,7 +129,8 @@ impl std::fmt::Display for HookError {
 
 impl std::error::Error for HookError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.inner.source()
+        // The wrapped error itself, so a caller can downcast it; a message has no source.
+        if self.wraps { Some(&*self.inner) } else { None }
     }
 }
 
@@ -1085,6 +1090,25 @@ mod tests {
         assert_eq!(
             "Tracer",
             short_type_name("my_app::Tracer<alloc::string::String>")
+        );
+    }
+
+    #[test]
+    fn from_error_keeps_the_wrapped_error_as_the_source() {
+        use std::error::Error;
+        let wrapped = HookError::from_error(LayaError::InvalidState("bad".to_string()));
+        let source = wrapped.source().expect("a wrapped error has a source");
+        assert!(matches!(
+            source.downcast_ref::<LayaError>(),
+            Some(LayaError::InvalidState(_))
+        ));
+        assert!(HookError::new("message").source().is_none());
+        assert!(HookError::from("message").source().is_none());
+        assert!(HookError::from(String::from("message")).source().is_none());
+        assert!(
+            HookError::from(LayaError::InvalidState("x".to_string()))
+                .source()
+                .is_some()
         );
     }
 

@@ -14,7 +14,7 @@ public interface ILayaLongPredictor : ILayaPredictor
 /// <c>max_len</c> and <c>head_max_len</c> are deliberately absent: Python's <c>predict_long</c> takes neither, the
 /// windows are sized from <see cref="Window"/> and the checkpoint's own budget.
 /// </summary>
-public sealed class LayaLongOptions
+public sealed class LayaLongOptions : LayaHookCallOptions
 {
     /// <summary>State tokens per window; nonpositive or <see langword="null"/> uses the checkpoint default.</summary>
     public int? Window { get; init; }

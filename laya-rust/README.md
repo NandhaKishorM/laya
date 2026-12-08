@@ -35,6 +35,7 @@ Mirrors the [Laya Python SDK](https://github.com/NandhaKishorM/laya/blob/main/RE
 - [Reading results](#reading-results)
 - [Long prediction](#long-prediction)
 - [Batch prediction](#batch-prediction)
+- [Prediction hooks](#prediction-hooks)
 - [Per-language temperatures and per-call overrides](#per-language-temperatures-and-per-call-overrides)
 - [Abstention (`min_confidence`)](#abstention-min_confidence)
 - [Thread safety](#thread-safety)
@@ -525,9 +526,15 @@ if let Some(window) = answer.window() {    // None for a single-pass state
   stride are sent, with Python's exact text, to the [`log`](https://docs.rs/log) facade at `warn`
   level with target `laya`. Install any `log` backend (for example `env_logger`) to see them; with
   none installed they are dropped.
-- **Not ported.** Per-call hooks are not part of `predict_long` here. As in Python, it takes no
+- **Hooks.** `LongOptions::hooks` takes per-call [hooks](#prediction-hooks). They see the windows
+  as the states, once for the whole scan, and an answering start hook (`ctx.skip`) is passed
+  through with Python's warning and a `windows` count of `0`. As in Python, it takes no
   `min_confidence`, `max_len` or `head_max_len`; `LongOptions::lang` selects the per-language
   temperatures, see [Per-language temperatures](#per-language-temperatures-and-per-call-overrides).
+  An end hook's results keep the window each answer came from, even reordered; a cloned result
+  names no window, as after Python's `copy.deepcopy`. Python tracks the answer objects themselves,
+  so there an answer moved as-is into a new result keeps its window; a Rust answer copied into a
+  new result names none.
 
 ---
 
@@ -567,8 +574,36 @@ let results = engine.predict_batch(&states, &questions, &options)?;   // results
 - **Per-call `lang`, `max_len`, `head_max_len`.** On `BatchOptions` for the engine, and per request
   on `BatchRequest` for the router; see
   [Per-language temperatures](#per-language-temperatures-and-per-call-overrides).
-- **Not ported.** Per-call hooks and the router's `diagnostics` report. `BatchOptions` and
-  `BatchRequest` are `#[non_exhaustive]` so those can be added without breaking callers.
+- **Hooks.** `BatchOptions::hooks` takes per-call [hooks](#prediction-hooks) for the engine. The
+  router's `diagnostics` report and hooks on router dispatch are not ported yet. `BatchOptions` and
+  `BatchRequest` are `#[non_exhaustive]` so more can be added without breaking callers.
+
+---
+
+## Prediction hooks
+
+Hooks observe or change an engine call. They port Python's `laya/hooks.py` for `LayaEngine::predict`,
+`predict_batch` and `predict_long`; the router and `decide` do not fire them yet.
+
+- **The trait.** `Hook` has `on_predict_start` and `on_predict_end`, both default no-ops returning
+  `Result<(), HookError>`. Both take `&mut PredictContext` (`states`, `questions`, `results`,
+  `usage`, `elapsed`, `error`, `max_len`, `head_max_len`, `min_confidence`, ...). `start_hook` and
+  `end_hook` wrap a closure. `ctx.skip(results)` answers the call without the model.
+- **Where they go.** `LayaOptions::hooks` (a `HookSettings` with `hooks_raise`, `hooks_concurrent`
+  and `hooks_timeout`), `LayaEngine::add_hook` and `remove_hook` (by `Arc::ptr_eq`), the
+  process-wide defaults (`set_default_hooks`, `add_default_hook`, `clear_default_hooks`) and
+  per-call `CallHooks` on `PredictOptions`, `BatchOptions` and `LongOptions`. They run in that
+  order: defaults, installed, per-call.
+- **Failures.** A hook that returns `Err` raises `LayaError::HookFailed` when `hooks_raise` is on
+  (the default). With it off, the failure is logged once through the `log` facade with Python's text
+  and the call goes on. A hook that fails while a call is already failing leaves the original error
+  as the result: `LayaError::HookErrorChained` carries both (`original()`, `hook_error()`). A
+  panic in a hook propagates.
+- **Timeouts.** `hooks_timeout` (seconds, per hook call) runs the hook on its own thread. On an
+  overrun the call fails with `LayaError::HookTimeout` and the thread is abandoned, so its later
+  changes to the context are lost. `LayaError::InvalidHooksTimeout` is Python's `ValueError`.
+- **No `AsyncHook`.** Python's `AsyncHook` adapts coroutine hooks to a sync call. A Rust `Hook` is
+  already a plain call, so the adapter is Python-only.
 
 ---
 
@@ -948,7 +983,8 @@ Rust port groups the corresponding functions into a unit struct with associated 
   routing probes and a seeded differential corpus regenerated at that version
   (`tools/regen_golden.py --checkpoint routing`). A later Python change needs them regenerated.
 
-- **Opt-in features are not ported yet:** histogram-binning calibration and per-call hooks.
-  `predict_long`, `predict_batch`, the `min_confidence` gate, `lang_temperatures` and the per-call
-  `lang`, `max_len` and `head_max_len` are ported, without hooks. They are off by default in
-  Python, so default predictions are unaffected. They are planned as follow-ups.
+- **Opt-in features are not ported yet:** histogram-binning calibration, and hooks on router
+  dispatch (`LayaRouter`) and `decide`. `predict_long`, `predict_batch`, the `min_confidence`
+  gate, `lang_temperatures`, the per-call `lang`, `max_len` and `head_max_len`, and engine
+  [hooks](#prediction-hooks) are ported. They are off by default in Python, so default
+  predictions are unaffected. They are planned as follow-ups.

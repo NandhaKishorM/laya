@@ -13,6 +13,7 @@
 
 use crate::answers::{Answer, LayaResult, OptionUsage, ScanUsage, StateUsage, Usage, WindowInfo};
 use crate::error::{LayaError, Result};
+use crate::hooks::CallHooks;
 use crate::questions::{QuestionSet, QuestionType};
 use crate::sequence_builder::SequenceBuilder;
 use crate::tokenization::LayaTokenizer;
@@ -22,8 +23,8 @@ use std::collections::HashMap;
 /// Options for `LayaEngine::predict_long`. Every field is optional; `Default` gives Python's
 /// defaults. Build one with the chained setters.
 ///
-/// Per-call hooks and the confidence gate that Python's `predict_long` also accepts are not part
-/// of this port. It takes no `max_len` or `head_max_len`, as in Python.
+/// Python's `predict_long` takes no `min_confidence`, `max_len` or `head_max_len`, and neither does
+/// this.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LongOptions {
@@ -44,6 +45,10 @@ pub struct LongOptions {
     /// argument plays this part, falling back to the detected language, and this field is not
     /// read.
     pub lang: Option<String>,
+    /// Per-call hooks, and `hooks_raise` / `hooks_timeout` overrides, appended after the engine's
+    /// own. They wrap the inference that answers the state: a state that fits one window sees one
+    /// call with the state, a longer one a call whose states are the windows. See [`crate::hooks`].
+    pub hooks: CallHooks,
 }
 
 impl LongOptions {
@@ -80,6 +85,12 @@ impl LongOptions {
     /// Set [`Self::lang`].
     pub fn lang(mut self, lang: impl Into<String>) -> Self {
         self.lang = Some(lang.into());
+        self
+    }
+
+    /// Set [`Self::hooks`].
+    pub fn hooks(mut self, hooks: CallHooks) -> Self {
+        self.hooks = hooks;
         self
     }
 
@@ -217,18 +228,32 @@ const WINDOW_CLAMP_WARN_RATIO: usize = 2;
 /// from `#[track_caller]` on the public entry points. A call made through the router comes from
 /// the router's own fixed line, as it does in Python.
 pub(crate) fn emit_warnings(warnings: &[String], at: &std::panic::Location<'_>) {
-    type Shown = std::collections::HashSet<(String, String, u32)>;
-    static SHOWN: std::sync::Mutex<Option<Shown>> = std::sync::Mutex::new(None);
     for message in warnings {
-        let first = SHOWN
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(Default::default)
-            .insert((message.clone(), at.file().to_string(), at.line()));
-        if first {
-            log::warn!(target: "laya", "{message}");
-        }
+        emit_once(message, at.file(), at.line());
     }
+}
+
+/// Sends `message` to the `log` facade unless that text has already been sent for this `place`
+/// (a file and line, or any fixed label with a line of 0): Python's default warnings filter.
+pub(crate) fn emit_once(message: &str, place: &str, line: u32) {
+    let first = SHOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Default::default)
+        .insert((message.to_string(), place.to_string(), line));
+    if first {
+        log::warn!(target: "laya", "{message}");
+    }
+}
+
+type Shown = std::collections::HashSet<(String, String, u32)>;
+static SHOWN: std::sync::Mutex<Option<Shown>> = std::sync::Mutex::new(None);
+
+/// Forgets which warnings were already sent, so the next identical one is sent again: what
+/// `warnings.simplefilter("always")` gives Python's tests. A test seam.
+#[doc(hidden)]
+pub fn reset_warnings_shown() {
+    *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// `window_budget`: measures each question's state room, then plans.
@@ -315,18 +340,37 @@ pub(crate) fn batch_cap(
 
 /// Collapse per-window results into one: for each question the window with the greatest evidence
 /// (P(true) for noul, `answer_confidence` for choice and score) wins, the first window on ties.
+#[cfg(test)]
 pub(crate) fn aggregate(
     model: &str,
     questions: &QuestionSet,
     results: &[LayaResult],
     spans: &[WindowInfo],
 ) -> LayaResult {
-    let ids: Vec<String> = questions.ids().map(str::to_string).collect();
+    let entries: Vec<(String, QuestionType)> = questions
+        .iter()
+        .map(|(id, question)| (id.to_string(), question.question_type()))
+        .collect();
+    aggregate_scan(model, &entries, results, spans, |best, _, _| Some(best))
+}
+
+/// [`aggregate`] over the questions as the hooks left them (`entries`, in order, each answered by
+/// every result) and the results as the end hooks left them. `window_of(best, id, answer)` is the
+/// window the winning answer is attributed to, or `None` to leave the answer unattributed, as
+/// Python does for a scan a hook rewrote.
+pub(crate) fn aggregate_scan(
+    model: &str,
+    entries: &[(String, QuestionType)],
+    results: &[LayaResult],
+    spans: &[WindowInfo],
+    window_of: impl Fn(usize, &str, &Answer) -> Option<usize>,
+) -> LayaResult {
+    let ids: Vec<String> = entries.iter().map(|(id, _)| id.clone()).collect();
     let mut answers: HashMap<String, Answer> = HashMap::with_capacity(ids.len());
-    for id in &ids {
+    for (id, question_type) in entries {
         let evidence = |index: usize| -> f64 {
             let answer = &results[index][id.as_str()];
-            match (questions[id.as_str()].question_type(), answer.as_noul()) {
+            match (question_type, answer.as_noul()) {
                 (QuestionType::Noul, Some(noul)) => noul.probability,
                 _ => answer.answer_confidence(),
             }
@@ -337,10 +381,15 @@ pub(crate) fn aggregate(
                 best = index;
             }
         }
-        answers.insert(
-            id.clone(),
-            results[best][id.as_str()].clone().with_window(spans[best]),
-        );
+        let winner = &results[best][id.as_str()];
+        let answer = match window_of(best, id, winner) {
+            Some(index) => winner.clone().with_window(WindowInfo {
+                count: results.len(),
+                ..spans[index]
+            }),
+            None => winner.clone(),
+        };
+        answers.insert(id.clone(), answer);
     }
 
     let usage = Usage {

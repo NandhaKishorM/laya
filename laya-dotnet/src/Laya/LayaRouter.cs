@@ -263,8 +263,9 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
 
     /// <summary>
     /// <see cref="Route(object?, QuestionSet?, string?, string?, string?)"/> with Python's <c>explain</c>: the decision's
-    /// <see cref="LanguageAnalysis.Diagnostic"/> is filled in, but only when built-in detection ran. An explicit model,
-    /// task or language, a hint or a workflow still skips it.
+    /// <see cref="LanguageAnalysis.Diagnostic"/> is filled in, but only when built-in detection ran. An explicit model or
+    /// task skips it, as does an explicit language that names one (blank, <c>C</c>, <c>POSIX</c> or <c>und</c> fall through
+    /// to detection), a hint that answers, and a workflow match only when <see cref="AutoTaskDetection"/> is enabled.
     /// </summary>
     public RouteDecision Route(
         object? state, QuestionSet? questions, string? model, string? task, string? lang, bool explain)

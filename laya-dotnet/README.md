@@ -705,7 +705,9 @@ the `Stage` that decided (`whole_state`, `segment` or `value`), its `Reason` (fo
 index, its `Path` (string keys, and integer keys and list indices as `long`, kept distinct as in Python; null past a
 128-code-point key or a 63-bit integer key) and the 1-based `Line`. No input text is added. `router.Route(state, questions, model, task, lang, explain: true)` (and the `langGuess` overload with a trailing
 `explain`) and `router.RouteBatch(requests, explain: true)` carry it on `decision.Detection.Diagnostic`, only
-when built-in detection ran: an explicit model, task, language, hint or workflow still skips it.
+when built-in detection ran. An explicit model or task skips it, as does an explicit language that names one (blank, `C`,
+`POSIX` or `und` fall through to it), a `LangGuess` hint that answers, and a workflow match only when
+`AutoTaskDetection` is enabled.
 
 **`LayaRouter`** picks a checkpoint per request from script/language detection (or an explicit
 override), loading checkpoints lazily under an LRU cache:

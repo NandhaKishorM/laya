@@ -211,7 +211,12 @@ mod engine_hooks {
         let engine = match last.as_ref() {
             Some((have, engine)) if *have == key => engine.clone(),
             _ => {
-                *last = None;
+                // The hooks of a test capture their engine; drop them so the old one can be freed.
+                if let Some((_, old)) = last.take() {
+                    for hook in old.hooks() {
+                        old.remove_hook(&hook);
+                    }
+                }
                 let built = Arc::new(fresh_engine(settings)?);
                 *last = Some((key, built.clone()));
                 built

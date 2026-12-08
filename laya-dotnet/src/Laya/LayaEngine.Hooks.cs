@@ -33,7 +33,7 @@ public sealed partial class LayaEngine
         _hooksTimeout = hookSettings.Timeout;
         _fakeInference = infer;
         _tokenizer = null!;
-        _langTemperatures = null!;
+        _langTemperatures = new Dictionary<string, ResolvedLangTemperature>();
         _temperature = null!;
         _temperatureByOptions = null!;
         Config = null!;

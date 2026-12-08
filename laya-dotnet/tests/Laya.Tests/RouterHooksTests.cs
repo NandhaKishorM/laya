@@ -187,6 +187,20 @@ public sealed class RouterHooksTests : IDisposable
         public Task OnPredictStartAsync(PredictContext ctx) => Task.CompletedTask;
     }
 
+    private sealed class BothRoutes : ILayaHook, IAsyncLayaHook
+    {
+        public Task OnRouteAsync(PredictContext ctx) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void TheOnRouteCacheIsKeyedByWhetherTheHookIsWrappedAsWellAsByType()
+    {
+        var both = new BothRoutes();
+        Assert.False(LayaRouter.HasOnRoute([both]));                    // directly: only the inherited ILayaHook.OnRoute default
+        Assert.True(LayaRouter.HasOnRoute([new AsyncHook(both)]));      // wrapped: OnRouteAsync is its own
+        Assert.False(LayaRouter.HasOnRoute([both]));
+    }
+
     [Fact]
     public void HasOnRouteMeansAHookProvidesItsOwnImplementation()
     {

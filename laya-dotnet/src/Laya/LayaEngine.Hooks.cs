@@ -126,7 +126,7 @@ public sealed partial class LayaEngine
             if (ctx.Results is null)
             {
                 // Only what survives the start hooks is validated.
-                var list = (ctx.States ?? throw new ArgumentNullException(null, "predict_batch expects a list of states")).ToArray();
+                var list = (ctx.States ?? throw new ArgumentNullException("states", "predict_batch expects a list of states")).ToArray();
                 var asked = ctx.Questions ?? throw new ArgumentNullException(null, "questions must be a dict of question id -> definition, got NoneType");
                 foreach (var state in list) StateGuard.NotNull(state);
                 ctx.Results = list.Length == 0

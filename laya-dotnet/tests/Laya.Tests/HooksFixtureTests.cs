@@ -404,4 +404,31 @@ public sealed class HooksFixtureTests : IDisposable
         }
         Assert.Equal(Strings(c.GetProperty("warnings")), warned);
     }
+
+    // ── null states reach the start hooks (agent.py predict_batch) ───────────
+
+    private static readonly QuestionSet OneQuestion = new() { ["q"] = Question.Noul("is it") };
+
+    private sealed class ErrorSeen(List<Exception?> seen) : BaseHook
+    {
+        public override void OnError(PredictContext ctx) => seen.Add(ctx.Error);
+    }
+
+    [Fact]
+    public void NullStatesAStartHookRepairsAreScoredAndOnesNoHookTouchesAreRefused()
+    {
+        using var engine = Engine();
+        var repaired = engine.PredictBatch(null!, OneQuestion,
+            new LayaBatchOptions { OnPredictStart = ctx => ctx.States = ["a", "b"] });
+        Assert.Equal(2, repaired.Count);
+
+        var skipped = engine.PredictBatch(null!, OneQuestion, new LayaBatchOptions { OnPredictStart = ctx => ctx.Skip(FakeResults(1)) });
+        Assert.Single(skipped);
+
+        var errors = new List<Exception?>();
+        var refused = Assert.Throws<ArgumentNullException>(() => engine.PredictBatch(null!, OneQuestion,
+            new LayaBatchOptions { Hooks = [new ErrorSeen(errors)] }));
+        Assert.Equal("states", refused.ParamName);
+        Assert.Same(refused, Assert.Single(errors));
+    }
 }

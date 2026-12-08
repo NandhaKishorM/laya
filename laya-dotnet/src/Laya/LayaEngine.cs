@@ -313,7 +313,8 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
     {
         // onnx_agent.py:386: the threshold is validated before the states or the questions are looked at.
         var gate = options?.MinConfidence?.Check();
-        ArgumentNullException.ThrowIfNull(states);
+        // No null check here: the start hooks run before the states are looked at (agent.py:1410+), so a hook may repair
+        // `ctx.States` or answer with `ctx.Skip`; RunHooked refuses a null that survives them.
         // The abstention gate runs inside the hook pipeline, before the end hooks (onnx_agent.py:437-441).
         return RunHooked(states, questions, options, gate, new(options?.Lang, options?.MaxLen, options?.HeadMaxLen),
                          options?.BatchSize, options?.SortByLength ?? false, null);

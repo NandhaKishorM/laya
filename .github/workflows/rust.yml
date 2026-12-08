@@ -91,7 +91,7 @@ jobs:
             test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 491
+            min-passed: 531
           - name: multilingual-batch
             cache: multilingual
             checkpoints: multilingual
@@ -118,7 +118,7 @@ jobs:
             test-filter: "--skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs --skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 40
-            min-passed: 434
+            min-passed: 474
           - name: typed-decisions-batch
             cache: typed-decisions
             checkpoints: typed-decisions
@@ -145,7 +145,7 @@ jobs:
             test-filter: "--skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs --skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 434
+            min-passed: 474
           # The router end-to-end tests load english and multilingual side by side, so they run
           # only in a cell that selects both. Only that test binary runs here: the checkpoint
           # cells above own everything else.

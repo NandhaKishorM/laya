@@ -117,6 +117,7 @@ jobs:
           --filter-not-class Laya.Tests.TokenizerParityTests
           --filter-not-class Laya.Tests.RouterEndToEndTests
           --filter-not-class Laya.Tests.ShortlistEndToEndTests
+          --filter-not-class Laya.Tests.EngineHooksTests
       # With the model-backed classes filtered out nothing may be skipped, so every checkpoint
       # is listed as expected to run.
       - name: No test was skipped
@@ -178,7 +179,7 @@ jobs:
       #  * Tests per cell, counted from the theory data with LAYA_TEST_CHECKPOINTS and
       #    LAYA_TEST_LAYOUTS set (all layouts together the english count is 484, the same as the
       #    a478221b log):
-      #      english          fused 222 pass (216 rows + 6 layout independent), split 34
+      #      english          fused 265 pass (216 rows + 6 layout independent + 43 engine hook tests), split 34
       #      multilingual     fused 323 pass, split 34
       #      typed-decisions  fused 228 pass, split 34
       #    The split cells replay the named subset in SplitLayoutSubset.cs (34 measured on each
@@ -216,8 +217,8 @@ jobs:
             cache: english
             checkpoints: english
             layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 175
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests --filter-not-trait Layout=split-only
+            min-passed: 212
             timeout: 75
           - name: english-split
             cache: english

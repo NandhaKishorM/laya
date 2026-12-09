@@ -288,7 +288,7 @@ export function pyRepr(v: unknown): string {
     if (Number.isNaN(v)) return "nan";
     if (v === Infinity) return "inf";
     if (v === -Infinity) return "-inf";
-    return String(v);
+    return Number.isInteger(v) ? String(v) : pyNumber(v);
   }
   if (typeof v === "string") return pyStrRepr(v);
   if (Array.isArray(v)) return `[${v.map(pyRepr).join(", ")}]`;

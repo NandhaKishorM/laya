@@ -127,7 +127,7 @@ public sealed class MinConfidence
 /// <see cref="LayaLongOptions"/>), as Python's <c>predict_long</c> takes no <c>min_confidence</c>, <c>max_len</c>
 /// or <c>head_max_len</c>.
 /// </summary>
-public sealed class LayaPredictOptions
+public sealed class LayaPredictOptions : LayaHookCallOptions
 {
     /// <summary>
     /// Language of this state (Python <c>lang</c>): selects the entry of <see cref="LayaOptions.LangTemperatures"/>

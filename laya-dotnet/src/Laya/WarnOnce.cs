@@ -32,6 +32,17 @@ internal static class WarnOnce
             Trace.TraceWarning("{0}", text);
     }
 
+    /// <summary>
+    /// Trace <paramref name="text"/> unless the library line <paramref name="site"/> already did. For a warning Python raises with
+    /// <c>stacklevel=2</c> from a library helper (hook dispatch), which it attributes to the library line that called the
+    /// helper, never to user code: the nearest <see cref="WarnSiteAttribute"/> entry on the stack is ignored.
+    /// </summary>
+    internal static void WarnAt(string site, string text)
+    {
+        if (Seen.TryAdd(("library:" + site, text), 0))
+            Trace.TraceWarning("{0}", text);
+    }
+
     /// <summary>Forget every warning shown so far (tests only).</summary>
     internal static void Reset() => Seen.Clear();
 

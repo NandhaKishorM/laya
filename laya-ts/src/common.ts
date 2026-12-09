@@ -802,13 +802,15 @@ export function applyBinningMap(
   bucket: string,
   binningMap?: BinningMap | null,
 ): number {
-  if (!Number.isFinite(confidence)) return confidence;
   const entry = binningMap?.[bucket];
   if (!entry) {
     return confidence;
   }
   const bins = entry.bins;
-  const b = Math.min(bins - 1, Math.max(0, Math.floor(confidence * bins)));
+  const scaled = confidence * bins;
+  if (Number.isNaN(scaled)) throw new Error("cannot convert float NaN to integer");
+  if (!Number.isFinite(scaled)) throw new Error("cannot convert float infinity to integer");
+  const b = Math.min(bins - 1, Math.max(0, Math.trunc(scaled)));
   return entry.values[b];
 }
 /** Max of a length list without spread (Math.max(...arr) throws RangeError past ~100k args). */

@@ -302,6 +302,13 @@ export function pyRepr(v: unknown): string {
 }
 
 /**
+ * CPython's `str.isprintable()` is False for general categories Cc, Cf, Cs, Co, Cn, Zl, Zp, and
+ * Zs (except ASCII space U+0020); `repr(str)` escapes every such code point as `\xhh`, `\uhhhh`,
+ * or `\Uhhhhhhhh`.
+ */
+const PY_NONPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
+
+/**
  * CPython's `repr` of a str: `'quoted'`, unless the text holds a `'` and no `"`, where it flips to
  * double quotes to avoid escaping. `JSON.stringify` always double-quotes, so a container rendered
  * through it -- `['a']`, `{'a': 1}` -- shows the wrong quotes for its strings, and a refusal
@@ -316,8 +323,12 @@ function pyStrRepr(s: string): string {
     else if (ch === "\n") out += "\\n";
     else if (ch === "\r") out += "\\r";
     else if (ch === "\t") out += "\\t";
-    else if (ch < " " || ch === "\x7f") out += `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`;
-    else out += ch;
+    else if (ch !== " " && PY_NONPRINTABLE.test(ch)) {
+      const cp = ch.codePointAt(0)!;
+      if (cp < 0x100) out += `\\x${cp.toString(16).padStart(2, "0")}`;
+      else if (cp < 0x10000) out += `\\u${cp.toString(16).padStart(4, "0")}`;
+      else out += `\\U${cp.toString(16).padStart(8, "0")}`;
+    } else out += ch;
   }
   return `${quote}${out}${quote}`;
 }

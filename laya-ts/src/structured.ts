@@ -145,6 +145,14 @@ function noulField(name: string, description: unknown): PlannedField {
   };
 }
 
+/** Python `laya.structured._choice_label`: JSON spelling for null/bool, str() for the rest. */
+function choiceLabel(v: unknown): string {
+  if (v === null || v === undefined) return "null";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "string") return v;
+  return pyValueRepr(v);
+}
+
 function enumField(path: string, name: string, values: unknown[], description: unknown): PlannedField {
   if (values.length > MAX_OPTIONS) {
     throw new SchemaError(`${path}: ${values.length} options exceeds MAX_OPTIONS=${MAX_OPTIONS}`);
@@ -158,7 +166,7 @@ function enumField(path: string, name: string, values: unknown[], description: u
   if (values.length === 2 && values.every((v) => typeof v === "boolean") && values[0] !== values[1]) {
     return noulField(name, description);
   }
-  const options: [string, unknown][] = values.map((v) => [v == null ? "null" : String(v), v]);
+  const options: [string, unknown][] = values.map((v) => [choiceLabel(v), v]);
   if (new Set(options.map(([label]) => label)).size !== options.length) {
     throw new SchemaError(`${path}: enum values produce duplicate choice labels`);
   }
@@ -403,7 +411,7 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
       // field come back as the string "true" -- a value its schema forbids. `answersToJson` is
       // public, so the answers reaching this map need not have come from a constrained decode.
       if ("choice" in answer && answer.choice !== undefined) {
-        const label = String(answer.choice);
+        const label = choiceLabel(answer.choice);
         const hit = (f.options ?? []).find(([l]) => l === label);
         if (hit) values[f.name] = hit[1];
       }

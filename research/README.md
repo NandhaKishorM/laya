@@ -144,8 +144,9 @@ cells is not resolvable. The endpoint-versus-interior gap is well outside that, 
 above are on the same items. Read this as "position is a large effect that the existing sweep does
 not sample", not as a per-cell ranking.*
 
-**On the #697 construction, the default Vega engine answers best at the end and routes most items
-to review.** `laya.Agent()` has loaded Vega since 0.5.0; its reader holds 73,728 tokens, but the
+**On the #697 construction, the Vega engine answers best at the end and routes most items
+to review.** `laya.Agent()` loaded Vega from 0.5.0 to 0.5.13 (since 0.6.0 it is
+`laya.Agent(vegaml=True)`); its reader holds 73,728 tokens, but the
 public long-context evidence is an aggregate `longctx` source with no position or length curve.
 The same 20 requests, filler and question as `bench_position_sensitivity.py`, scored with
 `Agent(vegaml=True)` at 7k / 32k / 48k and positions 0.00 / 0.50 / 1.00, give:

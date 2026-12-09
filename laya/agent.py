@@ -500,53 +500,27 @@ def _option_logits(logits, items, offset):
 
 
 
-#: Options that only mean something for the classic encoder checkpoints. Passing any of them keeps
-#: `laya.Agent()` / `laya.load()` on the classic model rather than vega.
+#: Options that only mean something for the classic encoder checkpoints, refused on the vega path
+#: rather than dropped (see `_refuse_classic_only`).
 _CLASSIC_ONLY = ("subfolder", "fast", "compile", "backend", "expected_sha256", "lang_temperatures",
                  "compile_warmup", "compile_cache", "compile_mode", "onnx_path")
-_warned_no_vegaml = []
 
 
 def wants_vega(args=(), kwargs=None) -> bool:
-    """Whether a `laya.Agent(...)` / `laya.load(...)` call gets vega. vega is the default since 0.5.0;
-    the classic encoder when the call names a checkpoint, says `vegaml=False` or passes a classic-only
-    option. With vegaml not importable the default falls back to the classic encoder, with one
-    warning."""
-    kwargs = kwargs or {}
-    choice = kwargs.get("vegaml")
-    if choice is False:
-        return False
-    if choice is not None:
-        return True
-    if (args and args[0] is not None) or kwargs.get("model_id_or_path") is not None:
-        return False
-    if any(k in kwargs for k in _CLASSIC_ONLY):
-        return False
-    import importlib.util
+    """Whether a `laya.Agent(...)` / `laya.load(...)` call gets vega: only when it says `vegaml=`
+    (True, a reader such as "4b", a Hub id or a directory). Everything else loads the classic
+    encoder, `convaiinnovations/laya` when no checkpoint is named.
 
-    if importlib.util.find_spec("vegaml") is None:
-        if not _warned_no_vegaml:
-            _warned_no_vegaml.append(True)
-            import warnings
-
-            warnings.warn("vegaml is not installed, so laya.Agent() loads the classic encoder; "
-                          "pip install -U laya brings vega, the default since 0.5.0", stacklevel=3)
-        return False
-    return True
-
-class _AgentMeta(type):
-    """Since 0.5.0 `laya.Agent(...)` with no checkpoint named loads the new engine (VegaAgent). Decided
-    at the call rather than in __new__, so `Agent.__new__(Agent)` keeps making a bare classic agent."""
-
-    def __call__(cls, *args, **kwargs):
-        if cls is Agent and "vegaml" not in kwargs and wants_vega(args, kwargs):
-            from .vega import VegaAgent
-
-            return VegaAgent(*args, **kwargs)
-        return super().__call__(*args, **kwargs)
+    vega was the default from 0.5.0 to 0.5.13. 0.6.0 made the English encoder the default again:
+    on short English decisions it matched vega with its fitted heads on held-out records (68.4%
+    against 70.0% right, 513 answers) and beat vega without them (55.8%), at a fifth to a tenth of
+    the CPU time and about 1.5 GB less memory. Images, speech, video and long documents still
+    need vega; `laya.Router` sends those to it by itself."""
+    choice = (kwargs or {}).get("vegaml")
+    return choice is not None and choice is not False
 
 
-class Agent(HookRegistry, metaclass=_AgentMeta):
+class Agent(HookRegistry):
     """System 1 decision model runtime: fast, non-autoregressive, calibrated decisions.
 
     `dtype` is the autocast target, not the precision of every call. On MPS a call
@@ -585,11 +559,10 @@ class Agent(HookRegistry, metaclass=_AgentMeta):
         # `laya.Agent(vegaml=True)` builds a VegaAgent: vegaml's engine behind laya's surface.
         # The dispatch is here rather than in a factory so that the one argument is the whole
         # change for a caller, and `isinstance(agent, laya.Agent)` stays true either way.
-        # VegaAgent overrides __new__ itself, so there is no recursion through this branch.
-        # The 0.5.0 default (no checkpoint named: the new engine) is decided in _AgentMeta.__call__,
-        # so `Agent.__new__(Agent)` still makes a bare classic agent.
-        vegaml = kwargs.get("vegaml")
-        if vegaml is not None and vegaml is not False and cls is Agent:
+        # VegaAgent overrides __new__ itself, so there is no recursion through this branch. Only an
+        # explicit `vegaml=` dispatches (see `wants_vega`), so `Agent.__new__(Agent)` makes a bare
+        # classic agent.
+        if cls is Agent and wants_vega(args, kwargs):
             from .vega import VegaAgent
             return VegaAgent.__new__(VegaAgent)
         return object.__new__(cls)
@@ -2266,9 +2239,9 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
          vegaml: Union[bool, str, None] = None) -> Union[Agent, "ONNXAgent", "VegaAgent"]:
     """Load a Laya agent.
 
-        laya.load()                                                   # vega, the default since 0.5.0
-        laya.load(vegaml=True)                                        # the same, said explicitly
-        laya.load(vegaml="4b")                                        # a larger reader
+        laya.load()                                                   # the English encoder
+        laya.load(vegaml=True)                                        # vega: media, long text, fitting
+        laya.load(vegaml="4b")                                        # vega with a larger reader
 
     `subfolder` picks one checkpoint out of a repo that bundles several:
 
@@ -2300,27 +2273,7 @@ def load(model_id_or_path: Optional[str] = None, device: Optional[str] = None,
         # vega asked for by name: the vega branch below would drop a classic-only option, so refuse it.
         # locals() is still just the arguments here, so every name in _CLASSIC_ONLY is checked.
         _refuse_classic_only(locals())
-    # vega is the default since 0.5.0: no checkpoint named and no classic-only option. Name one
-    # ("laya", "multilingual", "typed-decisions", a repo or a directory), or vegaml=False, for the
-    # classic encoder.
-    classic_opts = {k: v for k, v in (("subfolder", subfolder), ("fast", fast), ("compile", compile),
-                                      ("backend", backend), ("onnx_path", onnx_path),
-                                      ("expected_sha256", expected_sha256),
-                                      ("lang_temperatures", lang_temperatures)) if v}
-    # The compile options are the three in `_CLASSIC_ONLY` whose default is not falsy, so for them
-    # "the caller passed it" is "it differs from the default" and not truthiness. Filtered by `v`
-    # alone, `compile_cache=True` and `compile_warmup=False` came back through the vega
-    # constructor while the same arguments to `Agent(...)` selected the classic encoder, and
-    # `compile_mode` -- whose default "default" is truthy -- would have dragged every `load()` off
-    # vega. Comparing against the default is as close as this can get without changing the
-    # signature's documented defaults into sentinels: spelling out the default value reads as
-    # "nothing asked for" here, where `Agent(...)` sees the keyword and goes classic.
-    classic_opts.update({k: v for k, v, unset in (("compile_warmup", compile_warmup, True),
-                                                  ("compile_cache", compile_cache, False),
-                                                  ("compile_mode", compile_mode, "default"))
-                         if v != unset})
-    if wants_vega((model_id_or_path,), dict(classic_opts, vegaml=vegaml)):
-        vegaml = vegaml or True
+    # vega only when asked for with `vegaml=` (see `wants_vega`); no checkpoint named is English.
     if model_id_or_path is None:
         model_id_or_path = "convaiinnovations/laya"
     if vegaml is not None and vegaml is not False:

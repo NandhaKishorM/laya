@@ -47,6 +47,10 @@ services:
       LAYA_MODELS: "${LAYA_MODELS:-}"
       LAYA_THREADS: "${LAYA_THREADS:-${OMP_NUM_THREADS:-4}}"
       LAYA_AUTO_TASK: "${LAYA_AUTO_TASK:-0}"
+      # Where text goes. Empty keeps Router's own default: the encoders, with vega for media, long
+      # states and the workflows its shipped heads win. 1 sends all text to vega; 0 keeps all text
+      # the encoders can read on the encoders, those workflows included.
+      LAYA_VEGA_DEFAULT: "${LAYA_VEGA_DEFAULT:-}"
       # The checkpoint a state with no language evidence falls back to. Empty keeps Router's own
       # default (multilingual); set `english` for mostly-English traffic. An unresolvable
       # name stops the container at startup rather than serving a configuration nobody asked for.

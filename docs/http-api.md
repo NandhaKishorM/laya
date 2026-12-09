@@ -35,9 +35,10 @@ Everything is environment variables, so one image serves a laptop dev run and a 
 | `LAYA_ROOT_PATH` | public URL prefix when served behind a reverse proxy | empty |
 | `LAYA_DEVICE` | torch device for every checkpoint | auto |
 | `LAYA_PRELOAD` | build the checkpoints at startup, not lazily | `1` |
-| `LAYA_MODELS` | comma list to preload (`english,multilingual,typed-decisions`); empty = all | all |
+| `LAYA_MODELS` | comma list to preload (`english,multilingual,typed-decisions`, `vega`); empty = what routing uses: every encoder checkpoint, or the vega lane with `LAYA_VEGA_DEFAULT=1` | what routing uses |
 | `LAYA_THREADS` | cap torch intra-op threads on CPU; keep it <= physical cores -- oversubscribing logical cores is a large regression | torch default |
 | `LAYA_AUTO_TASK` | auto-route to the typed-decisions checkpoint | `0` |
+| `LAYA_VEGA_DEFAULT` | where text goes. Unset: the encoders, routed by language, with vega for images, audio, video, states past the encoders' length and the three workflows whose shipped fitted heads beat the encoders. `1` sends all text to vega; `0` keeps all text the encoders can read on them, those workflows included, as in 0.5 | (unset) |
 | `LAYA_IDLE_UNLOAD_SECONDS` | unload resident checkpoints after this many idle seconds; the next request loads its checkpoint again. Zero disables unloading | `0` |
 | `LAYA_MAX_LOADED` | checkpoints kept resident at once; a cap below what routing chooses rebuilds one per switch, and `preload()` raises it to hold whatever it builds | `2` |
 | `LAYA_MAX_TOKEN_BUDGET` | server-side ceiling on the per-request `max_len` and `head_max_len` overrides; a larger value is a `422`. Unparseable or non-positive input logs a warning and falls back | `8192` |

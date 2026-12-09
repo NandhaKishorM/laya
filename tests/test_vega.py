@@ -1161,7 +1161,7 @@ def test_a_record_past_the_limit_is_outbound():
     assert a._read_novelty() is None
 
 
-# ----------------------------------------------------------------- vega is the default (0.5.0)
+# ------------------------------------------ the English encoder is the default again (0.6.0)
 def _vegaml_present(monkeypatch, present=True):
     import importlib.util
 
@@ -1170,37 +1170,47 @@ def _vegaml_present(monkeypatch, present=True):
                         lambda name, *a: (object() if present else None) if name == "vegaml" else real(name, *a))
 
 
-def test_no_checkpoint_named_means_vega(monkeypatch):
-    from laya.agent import wants_vega
+def test_no_checkpoint_named_means_the_english_encoder(monkeypatch):
+    # vega was the default from 0.5.0 to 0.5.13; 0.6.0 went back to the encoder (see `wants_vega`).
+    import laya.agent as la
 
     _vegaml_present(monkeypatch)
-    assert wants_vega((), {}) is True
-    assert wants_vega((), {"device": "cpu", "hooks": []}) is True
+    assert la.wants_vega((), {}) is False
+    assert la.wants_vega((), {"device": "cpu", "hooks": []}) is False
     built = []
-    monkeypatch.setattr(lv.VegaAgent, "__init__", lambda self, *a, **k: built.append(k))
-    assert isinstance(laya.Agent(device="cpu"), lv.VegaAgent) and built == [{"device": "cpu"}]
+    monkeypatch.setattr(la.Agent, "__init__", lambda self, *a, **k: built.append(k))
+    agent = laya.Agent(device="cpu")
+    assert type(agent) is laya.Agent and built == [{"device": "cpu"}]
     assert type(laya.Agent.__new__(laya.Agent)) is laya.Agent             # the bare-object idiom still works
 
 
-def test_the_classic_encoder_is_one_argument_away(monkeypatch):
+def test_vega_is_one_argument_away(monkeypatch):
     from laya.agent import wants_vega
 
     _vegaml_present(monkeypatch)
+    assert wants_vega((), {"vegaml": True}) is True
+    assert wants_vega((), {"vegaml": "4b"}) is True                      # an explicit ask names a reader
     assert wants_vega(("convaiinnovations/laya",), {}) is False          # a checkpoint named
     assert wants_vega((), {"model_id_or_path": "multilingual"}) is False
     assert wants_vega((), {"vegaml": False}) is False                    # said so
+    assert wants_vega((), {"vegaml": None}) is False
     assert wants_vega((), {"backend": "onnx"}) is False                  # a classic-only option
-    assert wants_vega((), {"subfolder": "multilingual"}) is False
     assert type(laya.Agent.__new__(laya.Agent, vegaml=False)) is laya.Agent
-    assert wants_vega((), {"vegaml": "4b"}) is True                      # an explicit ask names a reader
+    built = []
+    monkeypatch.setattr(lv.VegaAgent, "__init__", lambda self, *a, **k: built.append(k))
+    assert isinstance(laya.Agent(vegaml=True, device="cpu"), lv.VegaAgent)
+    assert built == [{"vegaml": True, "device": "cpu"}]
 
 
-def test_without_vegaml_the_default_falls_back_to_the_classic_encoder(monkeypatch):
+def test_the_default_needs_no_vegaml_and_says_nothing(monkeypatch):
+    # 0.5.x warned when vegaml was missing because the default fell back; the default needs none now.
+    import warnings
+
     import laya.agent as la
 
     _vegaml_present(monkeypatch, present=False)
-    monkeypatch.setattr(la, "_warned_no_vegaml", [])
-    with pytest.warns(UserWarning, match="vegaml is not installed"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         assert la.wants_vega((), {}) is False
 
 
@@ -1254,6 +1264,6 @@ def test_a_compile_option_keeps_load_on_the_classic_encoder(monkeypatch, option,
     assert la.wants_vega((), {option: value}) is False, "Agent(...) already goes classic"
     assert laya.load(**{option: value}) == "classic"
     assert built[0][option] == value
-    # The untouched defaults still reach vega, `compile_mode`'s truthy "default" included.
-    assert isinstance(laya.load(), lv.VegaAgent)
-    assert isinstance(laya.load(compile_mode="default"), lv.VegaAgent)
+    # Since 0.6.0 the untouched defaults load the classic encoder too.
+    assert laya.load() == "classic"
+    assert laya.load(compile_mode="default") == "classic"

@@ -37,6 +37,9 @@ services:
       # The baked snapshot is keyed by a ModelScope commit, which the Hub cannot confirm; going
       # online would download the same weights again instead of using the baked copy.
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      # The vega reader is not baked and the container is offline, so all text stays on the baked
+      # encoder checkpoints, including the workflows whose shipped heads would send it to vega.
+      LAYA_VEGA_DEFAULT: "${LAYA_VEGA_DEFAULT:-0}"
   laya-serve:
     build:
       args:
@@ -44,6 +47,7 @@ services:
         MODELSCOPE_REVISION: "${MODELSCOPE_REVISION:-master}"
     environment:
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      LAYA_VEGA_DEFAULT: "${LAYA_VEGA_DEFAULT:-0}"
       # Restrains preload to the checkpoint that was baked. Routing itself still selects the
       # checkpoint that fits the text, so an English-serving deployment bakes that one too and
       # names it here: `LAYA_PRELOAD=1` with a list an image cannot serve fails on the first one.

@@ -370,7 +370,7 @@ class VegaAgent(Agent):
                  backbone: Optional[str] = None, max_len: Optional[int] = None,
                  alpha: float = 0.1, risk: Union[str, float] = "0.1",
                  target_precision: float = 0.95, folds: int = 5,
-                 mode: str = "auto", revision: Optional[str] = None,
+                 mode: str = "auto", revision: Optional[str] = None, fitted: bool = True,
                  hooks=None, on_predict_start=None, on_predict_end=None,
                  hooks_raise: bool = True, hooks_concurrent: bool = True,
                  hooks_timeout: Optional[float] = None, **ignored):
@@ -383,6 +383,10 @@ class VegaAgent(Agent):
         reader inside a universal checkpoint. ``alpha`` is the conformal miscoverage,
         ``risk`` the abstention risk level the checkpoint was calibrated at, and
         ``target_precision`` what :meth:`fit` holds the band to.
+
+        ``fitted`` (on by default) routes every question that matches one of the heads shipped in
+        :mod:`laya.fitted` to that head instead of the engine, question by question; see there.
+        ``fitted=False`` answers everything you did not fit yourself zero-shot, as before 0.6.0.
         """
         _refuse_classic_only(ignored)
         try:
@@ -402,6 +406,8 @@ class VegaAgent(Agent):
         self.folds = int(folds)
         self.calibration = None          # a vegaml Calibration, applied on every predict
         self._novelty = None             # (routing question, limit) from a loaded policy
+        self.fitted = bool(fitted)       # route questions to the heads shipped in laya.fitted
+        self._fitted_ok = None           # (usable, why): the reader check, made on first use
         self.fit_report: Dict[str, Any] = {}
         self.hooks = normalise_hooks(hooks, on_predict_start, on_predict_end)
         self.hooks_raise = bool(hooks_raise)
@@ -533,6 +539,7 @@ class VegaAgent(Agent):
                     "latency_ms": 0.0, "modality": "text"}
         vq = _to_vega_questions(questions)
         started = time.perf_counter()
+        fitted: Dict[str, Any] = {}
         with self._lock:
             novelty = getattr(self, "_novelty", None)
             if novelty and novelty[0] in self.vega.heads:
@@ -556,19 +563,38 @@ class VegaAgent(Agent):
                                       "a numpy waveform with sampling_rate= needs nothing extra  (%s)" % exc) from exc
                 modality = "audio"
             else:
-                raw = self.vega.decide(state, vq, mode=mode, alpha=self.alpha, views=views)
+                # Each question matched to a shipped head gets it for this call only, under the
+                # caller's own id and option order; the caller's own heads are never touched.
+                fitted = self._fitted_heads(vq, mode)
+                for qid, fq in fitted.items():
+                    self.vega.heads[qid] = (fq.head(), fq.cv)
+                try:
+                    raw = self.vega.decide(state, vq, mode=mode, alpha=self.alpha, views=views)
+                finally:
+                    for qid in fitted:
+                        self.vega.heads.pop(qid, None)
                 modality = "text"
+            by_fitted: set = set()
+            if fitted:
+                raw, by_fitted = _apply_fitted(raw, fitted)
             stale: Dict[str, List[str]] = {}
             if self.calibration is not None:
-                stale = _stale_for_calibration(raw, self.calibration)
-                raw = _apply_calibration(raw, self.calibration, stale)
+                stale = _stale_for_calibration(_without(raw, by_fitted), self.calibration)
+                raw = _merge(raw, _apply_calibration(_without(raw, by_fitted), self.calibration, stale))
             outbound = self._read_novelty()
         answers = {}
         for qid, q in questions.items():
             a = _fold(raw["answers"][qid], q)
-            a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence))
-            if self.calibration is not None:
-                a["calibrated"] = qid in self.calibration.questions and qid not in stale
+            if qid in by_fitted:
+                fq = fitted[qid]
+                a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence,
+                                     band_q=fq.band or {}))
+                a["calibrated"] = fq.calibration is not None
+                a["fitted"] = fq.describe()
+            else:
+                a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence))
+                if self.calibration is not None:
+                    a["calibrated"] = qid in self.calibration.questions and qid not in stale
             if qid in stale:
                 a["route"] = "review"
                 a["route_reason"] = ("options changed since this policy was trained (%s not in it), "
@@ -598,6 +624,34 @@ class VegaAgent(Agent):
         return out
 
     system_one = predict
+
+    def _fitted_heads(self, vq: Mapping[str, Mapping], mode: Optional[str]) -> Dict[str, Any]:
+        """The caller's questions a head shipped in :mod:`laya.fitted` answers, for this call.
+
+        None when routing is off, when the call asks the engine alone (``mode="engine"`` or
+        ``"both"``), for a question the caller fitted or calibrated themselves, or on a reader
+        the heads were not fitted on.
+        """
+        if not getattr(self, "fitted", False) or (mode or self.vega.mode) not in ("auto", "ttt"):
+            return {}
+        from . import fitted as _fitted
+
+        own = set(self.vega.heads)
+        if self.calibration is not None:
+            own |= set(self.calibration.questions)
+        hits = _fitted.heads_for(vq, skip=own)
+        if not hits:
+            return {}
+        if self._fitted_ok is None:
+            self._fitted_ok = _fitted.compatible(self.vega.engine)
+        return hits if self._fitted_ok[0] else {}
+
+    def fitted_routes(self, questions: Mapping) -> Dict[str, Any]:
+        """Which of these questions :meth:`predict` would send to a shipped head, and which head,
+        without reading anything: ``{qid: {"policy", "question"}}``. Empty when routing is off or
+        this agent's reader is not the one the heads were fitted on."""
+        hits = self._fitted_heads(_to_vega_questions(questions), None)
+        return {q: f.describe() for q, f in hits.items()}
 
     def predict_image(self, image: Any, questions: Mapping, **kw) -> Dict[str, Any]:
         return self.predict(image=image, questions=questions, **kw)
@@ -714,12 +768,16 @@ class VegaAgent(Agent):
                 "question": novelty[0]}
 
     # ------------------------------------------------------------------ the route
-    def _route(self, raw_answer: Mapping, folded: Mapping, min_confidence: Optional[float]) -> Dict:
-        """``route`` and why, decided without a user-set number. See the module docstring."""
-        band_q = None
-        cal = getattr(self, "calibration", None)
-        if cal is not None and getattr(cal, "band", None) is not None:
-            band_q = cal.band.questions.get(raw_answer.get("_qid", ""))
+    def _route(self, raw_answer: Mapping, folded: Mapping, min_confidence: Optional[float],
+               band_q: Optional[Mapping] = None) -> Dict:
+        """``route`` and why, decided without a user-set number. See the module docstring.
+
+        ``band_q`` is the review line of a shipped head's answer; otherwise the line comes from
+        the agent's own calibration."""
+        if band_q is None:
+            cal = getattr(self, "calibration", None)
+            if cal is not None and getattr(cal, "band", None) is not None:
+                band_q = cal.band.questions.get(raw_answer.get("_qid", ""))
         unreachable = bool(band_q) and band_q.get("reachable") is False
         if "route" in raw_answer and raw_answer["route"] in ("auto", "review") and not unreachable:
             route, why = raw_answer["route"], "band: " + str(raw_answer.get("route_reason", ""))
@@ -1147,6 +1205,43 @@ def _stale_for_calibration(result: Mapping, cal) -> Dict[str, List[str]]:
     return out
 
 
+def _without(result: Mapping, qids) -> Dict:
+    """``result`` with the answers in ``qids`` left out."""
+    out = dict(result)
+    out["answers"] = {q: a for q, a in result["answers"].items() if q not in qids}
+    return out
+
+
+def _merge(result: Mapping, part: Mapping) -> Dict:
+    """``result`` with the answers ``part`` carries replaced by ``part``'s."""
+    out = dict(result)
+    out["answers"] = dict(result["answers"])
+    out["answers"].update(part["answers"])
+    return out
+
+
+def _apply_fitted(result: Mapping, fitted: Mapping) -> Tuple[Dict, set]:
+    """Each shipped head's own calibration and review line on the answers it read.
+
+    Only answers a head actually produced (``readout`` not ``engine``) are touched; the band is
+    built from the shipped lines alone, so it routes nothing else. Returns the result and the
+    question ids it calibrated."""
+    from vegaml.band import Band
+    from vegaml.calibrate import Calibration
+
+    read = {q: a for q, a in result["answers"].items()
+            if q in fitted and a.get("readout", "engine") != "engine"}
+    if not read:
+        return dict(result), set()
+    cal_q = {q: fitted[q].calibration for q in read if fitted[q].calibration}
+    band_q = {q: fitted[q].band for q in read if fitted[q].band}
+    cal = Calibration(0.1, cal_q, {}, Band(band_q) if band_q else None)
+    sub = dict(result)
+    sub["answers"] = read
+    done = cal.apply(_pad_for_calibration(sub, cal))
+    return _merge(result, {"answers": {q: done["answers"][q] for q in read}}), set(read)
+
+
 def _apply_calibration(result: Mapping, cal, stale: Mapping) -> Dict:
     """The calibration on every answer it covers; stale answers pass through untouched."""
     if not stale:
@@ -1197,9 +1292,10 @@ class Router:
     ears); a Router with no ``fast`` model attached sends everything to vega (there is nothing
     else to send it to); a state longer than the fast model's context goes to vega (73k against 512 or
     1,024); non-English or non-Latin text goes to vega (the universal reader is multilingual,
-    and laya's own English checkpoint collapses on non-Latin scripts); a question with a
-    fitted head on vega goes to vega (that is what the labels bought); everything else goes to
-    the fast model. ``model=`` forces one, except that ``model="fast"`` with an image, audio or
+    and laya's own English checkpoint collapses on non-Latin scripts); a question with a head
+    you fitted on vega goes to vega (that is what the labels bought), and so does a question of
+    a workflow whose shipped heads beat the encoder (``laya.fitted.sends_to_vega``); everything
+    else goes to the fast model. ``model=`` forces one, except that ``model="fast"`` with an image, audio or
     video raises ``ValueError``. The result carries ``routing = {"model", "reason"}``
     in the shape ``laya.Router`` already returns, so a caller switching from that class reads
     nothing new.
@@ -1236,10 +1332,24 @@ class Router:
             english = bool(is_english(text))
         if not english:
             return "vega", "non-English or non-Latin text; the universal reader is multilingual"
-        if self.prefer_vega_when_fitted and questions and self._vega is not None:
-            fitted = [q for q in questions if q in self._vega.vega.heads]
+        if self.prefer_vega_when_fitted and questions:
+            from . import fitted as _fitted
+
+            fitted = set()
+            if self._vega is not None:
+                fitted |= {q for q in questions if q in self._vega.vega.heads}
+                routes = getattr(self._vega, "fitted_routes", None)   # a duck-typed agent may lack it
+                if callable(routes):
+                    shipped = set(_fitted.names())
+                    try:
+                        fitted |= {q for q, hit in routes(questions).items() if isinstance(hit, dict)
+                                   and hit.get("policy") in shipped and _fitted.sends_to_vega(hit["policy"])}
+                    except Exception:  # an agent that cannot say routes nothing extra, as on laya.Router
+                        pass
+            else:
+                fitted |= set(_fitted.router_match(questions))   # the default reader, built on first use
             if fitted:
-                return "vega", "fitted heads exist for %s" % ", ".join(fitted)
+                return "vega", "fitted heads exist for %s" % ", ".join(sorted(fitted))
         return "fast", "short English text, no fitted head: the fast encoder is enough"
 
     def predict(self, state: Any = None, questions: Optional[Mapping] = None, *,

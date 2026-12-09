@@ -22,7 +22,7 @@ agent = laya.Agent(vegaml=True)                 # the 0.8B universal reader (nan
 #   laya.Agent(vegaml="nandakishorm/vega-U")               # any Hub repo id holding a vega-U checkpoint
 #   laya.Agent(vegaml="./my-reader/")                      # a local dir from VegaAgent.attach(...), your own LLM ported in
 #   laya.Agent(vegaml=True, backbone="Qwen/Qwen3.5-0.8B")  # name the reader weights explicitly, e.g. a mirror
-# Without the argument, laya's own encoders, also by Hub name:
+# Without the argument, laya's own encoders, also by Hub name (laya.Agent() is the English one):
 #   laya.Agent("convaiinnovations/laya")                   # English, 39.5 ms on a T4
 #   laya.Agent("convaiinnovations/laya-multilingual")      # 100+ languages, up to 8,192 tokens with max_len=8192
 #   laya.Agent("convaiinnovations/laya-typed-decisions")   # fine-tuned for the typed-decisions workflows
@@ -124,6 +124,114 @@ Any failure raises `laya.policy.PolicyError` naming the file, the key or the eng
 `save_calibration` writes an unsigned manifest of hashes, so laya's own folders are
 integrity-checked on load; folders written before 0.4.28 still load, reported as unverified.
 
+## Fitted heads laya ships
+
+`laya.Agent(vegaml=True)` comes with heads already fitted for 13 common workflows, and the default
+`Router` sends three of them to vega by itself (see [below](#which-workflows-the-router-sends-to-vega)).
+A question from one of them is answered by a head fitted on labelled rows for that question, with
+its own calibration, instead of by the engine alone. There is nothing to fit or load:
+
+```python
+import laya
+
+laya.fitted.names()                              # the workflows with shipped heads
+qs = laya.fitted.questions("tool-calling")       # a workflow's question sheet, ready for predict
+agent = laya.Agent(vegaml=True)
+out = agent.predict("Refund order 99120 in full to the original card.", qs)
+out["answers"]["tool"]["fitted"]                 # {"policy": "tool-calling", "question": "tool"}
+agent.fitted_routes(qs)                          # which questions a head answers, without reading anything
+laya.fitted.describe("tool-calling")             # what it decides, how it was fitted, what it scored
+```
+
+Routing is per question and by content. A question goes to a shipped head when its instructions,
+type and options are the same as the head's; the id, letter case, spacing and option order do not
+matter, and one changed word or option sends it to the engine as before. Other questions in the
+same call are answered by the engine. A head's answer is calibrated with its own temperature,
+conformal threshold and band, so `route` means what it means for a head you fit yourself.
+
+A head you fit or calibrate yourself for a question takes that question over. `mode="engine"`
+asks the engine alone, and `laya.Agent(vegaml=True, fitted=False)` turns the shipped heads off. They were
+fitted on the default 0.8B reader and its engine, so on another reader (`vegaml="4b"`, your own)
+nothing routes to them.
+
+A question earned a shipped head only if the head beat vega zero-shot on records it never saw and
+routed no more wrong answers to `auto`; where a public data set existed, it also had to be no
+worse there. The other questions in each sheet stay on the engine, and three workflows (AI as
+judge, answer checking, lead qualification) ship no head. Measured on records written for this
+check, never seen by any fit:
+
+| workflow | question | fresh records | vega zero-shot right | shipped head right |
+|---|---|---|---|---|
+| `agent-gate` | `irreversible` | 14 | 8 | 8 |
+| `banking-triage` | `action` | 11 | 2 | 7 |
+| `content-moderation` | `action` | 11 | 4 | 8 |
+| `document-sorting` | `needs_action` | 11 | 7 | 8 |
+| `email-triage` | `bucket` | 14 | 8 | 11 |
+| `email-triage` | `today` | 12 | 6 | 7 |
+| `model-routing` | `high_stakes` | 12 | 7 | 11 |
+| `model-routing` | `route` | 12 | 9 | 11 |
+| `order-screening` | `mismatch` | 11 | 7 | 8 |
+| `prompt-injection-guard` | `technique` | 24 | 10 | 24 |
+| `reply-sorting` | `outcome` | 14 | 7 | 10 |
+| `review-triage` | `is_a_defect` | 14 | 9 | 13 |
+| `review-triage` | `severity` | 10 | 0 | 4 |
+| `support-routing` | `urgent` | 10 | 7 | 8 |
+| `tool-calling` | `ready` | 12 | 3 | 10 |
+| `tool-calling` | `tool` | 14 | 7 | 11 |
+| `ai-ops-triage` | `legal_or_safety_risk` | 11 | 8 | 11 |
+| `ai-ops-triage` | `needs_human` | 8 | 5 | 8 |
+| `ai-ops-triage` | `route` | 16 | 6 | 15 |
+
+These are small sets, so read a difference of one or two records as noise. Agent-gate's
+`irreversible` ties here; it earned its head on 14 further hand-written records (9 right against 5)
+and by sending fewer wrong answers to `auto` across both sets (9 against 15). On a public set the
+email `bucket` head marks Enron spam as junk on 380 of 550 against 368 for zero-shot. The
+prompt-injection `block` head is not shipped: better than zero-shot on a public prompt-injection
+set (325 of 429 against 296) but worse on toxic-chat jailbreaks (325 of 550 against 485), where
+it blocks harmless prompts.
+
+On CPU the shipped heads add little to a typical call and about a third to the slowest ones.
+Measured on 42 short records (two questions each on average), 2 threads on an Apple M5's
+performance cores: median 1.45 s a call with the heads against 1.46 s without, and the slowest
+tenth of calls 2.06 s against 1.50 s. The English encoder checkpoint answered the same calls in
+0.14 s. On the M5's efficiency cores, a stand-in for a small CPU, it was 7.9 s against 1.7 s, and
+vega held about 4.5 GB of memory against 2.9 GB.
+
+### Which workflows the Router sends to vega
+
+A head beating vega zero-shot does not make vega better than laya's English encoder, which reads
+short English text well on its own. The same fresh records, every question of each workflow
+counted (questions without a shipped head answered by vega zero-shot), `convaiinnovations/laya`
+against `laya.Agent(vegaml=True)`:
+
+| workflow | answers | English encoder right | vega with its heads right | the `Router` sends it to |
+|---|---|---|---|---|
+| `tool-calling` | 26 | 12 | 21 | vega |
+| `model-routing` | 24 | 16 | 22 | vega |
+| `ai-ops-triage` | 62 | 42 | 50 | vega |
+| `prompt-injection-guard` | 48 | 37 | 41 | the encoders |
+| `agent-gate` | 30 | 15 | 17 | the encoders |
+| `banking-triage` | 48 | 29 | 31 | the encoders |
+| `reply-sorting` | 28 | 22 | 23 | the encoders |
+| `document-sorting` | 24 | 20 | 20 | the encoders |
+| `support-routing` | 33 | 26 | 25 | the encoders |
+| `review-triage` | 38 | 29 | 27 | the encoders |
+| `email-triage` | 26 | 22 | 18 | the encoders |
+| `order-screening` | 22 | 17 | 13 | the encoders |
+| `content-moderation` | 25 | 20 | 13 | the encoders |
+| all 16 workflows, the three without heads included | 513 | 351 (68.4%) | 359 (70.0%) | |
+
+The Router sends a workflow to vega when vega won by ten points or more
+(`laya.fitted.sends_to_vega(name)`); `laya.fitted.describe(name)["versus_encoder"]` carries these
+counts. The rule and the three it picks were set on these same records, so the margins are
+optimistic. The public sets point the same way for the two biggest workflows left on the encoders:
+on Enron spam the English encoder marks junk right on 94.7% of 550 against 69.1% for vega with the
+email heads, and on a public prompt-injection set it blocks right on 80.9% of 429 against 69.0%.
+Every record here is English; non-English text was not compared.
+
+`Router(vega_default=True)` (or `LAYA_VEGA_DEFAULT=1`) sends all text to vega, where every shipped
+head answers; `vega_default=False` (or `0`) keeps the three workflows on the encoders too.
+
 ## Images, speech, video, long documents
 
 ```python
@@ -148,8 +256,9 @@ which measures what the picture itself contributed.
 ## Model switching
 
 Since 0.4.25 the ordinary `laya.Router()` does this by itself when vegaml is installed: images,
-speech, video, states past 8,192 tokens and questions with fitted heads go to vega, everything else
-to the encoders, with `Router(vega=False)` to turn it off. See
+speech, video, states past 8,192 tokens, questions with heads you fitted on vega and, since 0.6.0,
+the three workflows whose shipped heads beat the encoders go to vega, everything else to the
+encoders, with `Router(vega=False)` to turn it off. See
 [the vega lane](routing.md#the-vega-lane). `laya.vega.Router` below is the explicit two-model form.
 
 
@@ -163,8 +272,8 @@ out["routing"]                     # {"model": "fast" | "vega", "reason": "..."}
 
 The rule, in order: an image, audio or video goes to vega; a `Router` with no fast model attached
 sends everything to vega; a state longer than the fast model's context
-goes to vega; non-English or non-Latin text goes to vega; a question with a fitted head on vega
-goes to vega; everything else goes to the fast encoder. `model=` forces one, except that
+goes to vega; non-English or non-Latin text goes to vega; a question with a head you fitted on
+vega, or of one of those three workflows, goes to vega; everything else goes to the fast encoder. `model=` forces one, except that
 `model="fast"` with an image, audio or video raises `ValueError`. The result carries
 `routing` in the shape `laya.Router` already returns.
 

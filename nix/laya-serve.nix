@@ -292,6 +292,12 @@ in
       '';
     };
 
+    vegaDefault = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      description = "Where text goes. null (the default): to the encoders by language, with vega kept for media, long states and the workflows whose shipped fitted heads beat the encoders. true: all text to vega; add `vega` to `models` to build it at startup, and the encoders listed there are then reached by `model=` only. false: all text the encoders can read stays on them, those workflows included, as in laya 0.5.";
+    };
+
     autoTaskDetection = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -385,6 +391,7 @@ in
         LAYA_PRELOAD = if cfg.preload then "1" else "0";
         LAYA_MODELS = lib.concatStringsSep "," cfg.models;
         LAYA_AUTO_TASK = if cfg.autoTaskDetection then "1" else "0";
+        LAYA_VEGA_DEFAULT = if cfg.vegaDefault == null then "" else if cfg.vegaDefault then "1" else "0";
         LAYA_JEV_STRICT = if cfg.jevStrict then "1" else "0";
       } // lib.optionalAttrs (cfg.threads != null) {
         LAYA_THREADS = toString cfg.threads;

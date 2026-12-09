@@ -4,7 +4,9 @@
 The default router sends English text to the English checkpoint and other supported languages to
 the multilingual checkpoint. Text whose language it cannot place follows `default`, which is the
 multilingual checkpoint since 0.4.0. You can override that choice, supply your own language hint, or
-select the typed-decisions checkpoint explicitly.
+select the typed-decisions checkpoint explicitly. Media, long documents and, since 0.6.0, three
+decision workflows whose shipped fitted heads beat the encoders go to vega instead; see
+[The vega lane](#the-vega-lane).
 
 This guide covers model selection and lifecycle. For the question types accepted by prediction,
 see [Structured decisions](structured.md); for lifecycle callbacks, see [Prediction hooks](hooks/index.md).
@@ -48,14 +50,18 @@ Routing checks inputs in this order:
 1. `model=` selects a checkpoint directly.
 2. `task=` selects a checkpoint for the named task.
 3. If the vega lane is on (`vega="auto"`, the default, with `vegaml` installed), it is selected by
-   `media=` being `"image"`, `"audio"` or `"video"`; by any asked question having a fitted vega
-   head; or by the state being estimated past `vega_over_tokens` (8,192), which no encoder can
-   read whole. With the lane off, `media=` raises `ValueError` instead.
+   `media=` being `"image"`, `"audio"` or `"video"`; by any asked question having a head fitted on
+   the vega agent, or belonging to a workflow whose shipped heads beat the encoders (tool calling,
+   model routing and AI-ops triage, see below); or by the state being estimated past
+   `vega_over_tokens` (8,192), which no encoder can read whole. With the lane off, `media=` raises
+   `ValueError` instead.
 4. If `auto_task_detection=True`, an exact match against one of the known typed-decisions question
    ID sets selects `typed-decisions`.
-5. A recognized `lang=` value selects English or multilingual.
-6. A per-call `lang_guess=` or the router's configured `lang_guess` is consulted.
-7. Built-in script and language analysis selects a checkpoint. If there is no reliable language
+5. If the lane is on and the Router is built with `vega_default=True` (or `LAYA_VEGA_DEFAULT=1` is
+   set), vega is selected for all other text.
+6. A recognized `lang=` value selects English or multilingual.
+7. A per-call `lang_guess=` or the router's configured `lang_guess` is consulted.
+8. Built-in script and language analysis selects a checkpoint. If there is no reliable language
    signal, the router uses its configured `default` (multilingual since 0.4.0).
 
 The first matching rule wins. For example, `model="multilingual"` overrides `lang="en"`. Invalid
@@ -88,6 +94,7 @@ takes what the encoders cannot:
 | `image=`, `audio=` or `video=` instead of a state | the encoders have no vision or speech path |
 | a state past `vega_over_tokens` (8,192, the most any encoder reads) | the encoders would truncate it; vega reads up to 73,728 tokens whole |
 | a question the vega agent has a fitted head for | the head was fitted on your rows for that question |
+| a question of tool calling, model routing or AI-ops triage, worded as `laya.fitted.questions(name)` gives it | vega with the heads laya ships beat the English encoder on held-out records (see below) |
 
 ```python
 from laya import Router
@@ -100,6 +107,33 @@ router.predict(None, questions, audio="call.wav")    # vega, transcribed then de
 router.route(long_text, questions).reason            # "state is about 40000 tokens, past the 8192 ..."
 ```
 
+### Workflows with shipped heads
+
+laya 0.6.0 ships heads fitted on vega's reader for 13 decision workflows (`laya.fitted.names()`;
+what each is and how it was measured in [vega inside laya](vegaml.md#fitted-heads-laya-ships)). A
+vega agent answers a question with its head whenever the question reads the same as the fitted one:
+same type, instructions and options, in any id, letter case, spacing or option order.
+
+The Router sends a call to vega for three of them, where vega with its heads beat the English
+encoder by ten points or more on held-out records, every question of the workflow counted:
+
+| workflow | answers | English encoder | vega with its heads |
+|---|---|---|---|
+| `tool-calling` | 26 | 46% | 81% |
+| `model-routing` | 24 | 67% | 92% |
+| `ai-ops-triage` | 62 | 68% | 81% |
+
+On the other ten the encoder did as well or better, so their questions stay on the encoders. The
+records are small and the three were chosen on them, so take the margins as optimistic.
+`laya.fitted.router_match(questions)` says which of your questions would send a call to vega, and
+`laya.fitted.describe(name)["versus_encoder"]` gives the counts for every workflow.
+
+`vega_default` sets where the rest of the text goes. Left out, it is read from `LAYA_VEGA_DEFAULT`,
+and unset means the routing above. `True` (or `1`) sends all text to vega, where every shipped head
+answers the questions it matches, at 5 to 10 times the CPU time of the encoders. `False` (or `0`)
+keeps all text the encoders can read on them, the three workflows included, as in laya 0.5; an
+offline image without the vega reader wants that.
+
 `Router(vega=False)` turns the lane off and the Router behaves exactly as it did before, including
 refusing media with a message that names the lane. `Router(vega=True)` insists on it and raises at
 construction when vegaml is missing. `Router(vega="4b")` names a different reader (any name
@@ -107,10 +141,11 @@ construction when vegaml is missing. `Router(vega="4b")` names a different reade
 is how fitted heads reach the Router: fit on the agent, hand it over, and the questions it serves
 route to it. `model="vega"` selects the lane explicitly like any other checkpoint name.
 
-Two things stay on the encoders on purpose. `predict_batch` never routes to vega, because a batch
-shares one forward pass on one checkpoint; send media and long states one at a time. And the HTTP
-server refuses `image`, `audio` and `video` in a body with a message saying where media goes, since
-the JSON surface has no media encoding yet.
+`predict_batch` keeps a batch on the encoders, where it shares one forward pass per checkpoint,
+with two exceptions: a request in one of the three workflows above goes to vega, as it would alone,
+and `vega_default=True` sends all of it to vega one state at a time. Send media and long states one
+at a time. The HTTP server refuses `image`, `audio` and `video` in a body with a message saying where
+media goes, since the JSON surface has no media encoding yet.
 
 Images and video through the lane need `pip install 'laya[vision]'` (Pillow and torchvision) and
 audio files `pip install 'laya[audio]'` (soundfile); text and a numpy waveform need nothing more.

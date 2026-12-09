@@ -4,6 +4,7 @@ import {
   applyBinningMap,
   buildQuestionPrefix,
   checkBinningMap,
+  choiceEntries,
   clampTemperature,
   collateItems,
   collapsedOptions,
@@ -397,7 +398,11 @@ export function toInternal(qdef: QuestionDef): InternalQ {
   const t = qdef["type"] as "choice" | "score" | "noul";
   let crit: unknown = qdef["criteria"];
   if (t === "choice" && Array.isArray(crit)) {
-    crit = Object.fromEntries(crit.map((c: unknown) => [c as string, null]));
+    const map = new Map<string, null>();
+    for (const c of crit) {
+      map.set(String(c), null);
+    }
+    crit = map;
   } else if (t === "noul" && crit !== null && crit !== undefined && typeof crit === "object" && !Array.isArray(crit)) {
     crit = Object.fromEntries(Object.entries(crit as Record<string, unknown>).map(([k, v]) => [String(k).toLowerCase(), v]));
   }
@@ -867,7 +872,7 @@ export class Agent extends HookRegistry {
         : ansRaw,
     );
     if (q.t === "choice") {
-      const keys = Object.keys(q.crit as Record<string, unknown>);
+      const keys = choiceEntries(q.crit).map(([k]) => k);
       let best = 0;
       for (let i = 1; i < p.length; i++) if (p[i] > p[best]) best = i;
       return {

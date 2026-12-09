@@ -1,7 +1,7 @@
 import { analyse, validateExplain, type AnalyseOptions, type AnalyseResult } from "./lang.js";
 import { checkQuestion, type PredictOptions, type QuestionDef, type SystemOneResult } from "./agent.js";
 import { skippedLongResult, validateLongOptions, validateLongResult, type LongPredictOptions, type LongResult } from "./predict-long.js";
-import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence } from "./common.js";
+import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence, pyRepr } from "./common.js";
 import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
 import {
   HookRegistry,
@@ -566,7 +566,7 @@ export class Router extends HookRegistry {
       return {
         model: key,
         repo: repoStr(this.models[key]),
-        reason: `explicit model=${JSON.stringify(model)}`,
+        reason: `explicit model=${pyRepr(model)}`,
         detection: null,
         workflow: null,
       };
@@ -577,7 +577,7 @@ export class Router extends HookRegistry {
       return {
         model: key,
         repo: repoStr(this.models[key]),
-        reason: `explicit task=${JSON.stringify(task)}`,
+        reason: `explicit task=${pyRepr(task)}`,
         detection: null,
         workflow: null,
       };
@@ -588,7 +588,7 @@ export class Router extends HookRegistry {
       return {
         model: "typed-decisions",
         repo: repoStr(this.models["typed-decisions"]),
-        reason: `question ids match the ${JSON.stringify(workflow)} typed-decisions workflow`,
+        reason: `question ids match the ${pyRepr(workflow)} typed-decisions workflow`,
         detection: null,
         workflow,
       };
@@ -603,7 +603,7 @@ export class Router extends HookRegistry {
       return {
         model: key,
         repo: repoStr(this.models[key]),
-        reason: `explicit lang=${JSON.stringify(lang)}`,
+        reason: `explicit lang=${pyRepr(lang)}`,
         detection: null,
         workflow,
       };
@@ -641,11 +641,12 @@ export class Router extends HookRegistry {
     } else if (!det.isEnglish) {
       key = "multilingual";
       if (det.mixedSegment) {
+        const snippet = Array.from(det.mixedSegment).slice(0, 60).join("");
         reason =
-          `Latin script, mostly English, but a line or field reads as ${JSON.stringify(det.language)} ` +
-          `(${JSON.stringify(det.mixedSegment.slice(0, 60))}); the English checkpoint cannot read it`;
+          `Latin script, mostly English, but a line or field reads as ${pyRepr(det.language)} ` +
+          `(${pyRepr(snippet)}); the English checkpoint cannot read it`;
       } else if (det.language) {
-        reason = `Latin script but language looks like ${JSON.stringify(det.language)}, not English`;
+        reason = `Latin script but language looks like ${pyRepr(det.language)}, not English`;
       } else {
         reason =
           `Latin script, language not identified but ${Math.round(100 * det.diacriticRate)}% ` +

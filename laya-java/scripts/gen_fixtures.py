@@ -4114,6 +4114,18 @@ STRUCTURED_PROJECTIONS = [
     ("score-without-probabilities-rounds-half-to-even-odd-case",
      {"type": "object", "properties": {"n": {"type": "integer", "minimum": -2, "maximum": 2}}},
      {"n": _sd_answer("score", score=1.5, probabilities={})}),
+    # A level index outside the field's own levels is omitted, just as an unknown choice label is:
+    # returning `minimum + idx` unchecked would hand back a value the schema forbids.
+    ("score-level-past-maximum-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=99.0, probabilities={})}),
+    ("score-negative-level-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=-2.0, probabilities={})}),
+    ("score-oversized-probabilities-past-levels-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=4.0,
+                      probabilities={"0": 0.05, "1": 0.05, "2": 0.05, "3": 0.05, "4": 0.8})}),
     # Exactly 0.5 is TRUE: the comparison is `>=`, so a port spelling it `>` flips this one case
     # and no other.
     ("noul-exactly-half-is-true",

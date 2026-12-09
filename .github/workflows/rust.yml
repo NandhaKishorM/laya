@@ -61,6 +61,9 @@ jobs:
           # a cold export cache, since the cache is only saved by a job that succeeds, so the cells of
           # one checkpoint can each start cold.
           #
+          # The batch cells regenerate and replay only the named subset (tests/real_weights_subset.json); the
+          # other batch cases, and the refusals, run in the stub job below.
+          #
           # min-passed is the executed test count of the cell's own command (the model-free tests
           # that run in every cell included). Each timeout is at least 1.5x the slowest cell of its
           # checkpoint measured on the fork, on main and on the stacked PR chain: english 32 min,
@@ -287,3 +290,71 @@ jobs:
             laya-rust/cargo-test.log
             laya-rust/environment-test.log
             laya-rust/tests/golden
+
+  # The batch cases on the model-free stub (laya-rust/tests/parity_stub_tests.rs). Python runs the real ONNXAgent with
+  # onnxruntime.InferenceSession patched to the stub of laya-go/scripts/gen_go_fixtures.py (the stub Go and C++ already
+  # use), and the Rust engine answers the same cases with the same formula, so both sides feed identical logits into
+  # post-processing. Needs only each checkpoint's rl_agent_config.json and tokenizer: no export, no weights, no export
+  # cache. Its own skip guard and floor: a shared floor would let this cell pass by running the other cells' tests.
+  parity-stub:
+    name: parity (stub)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: laya-rust/tools/requirements-regen.txt
+      - name: Install regeneration dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
+          pip install -r laya-rust/tools/requirements-regen.txt
+      - name: Test regeneration cache and skip guard
+        run: python laya-rust/tools/test_ci_tools.py
+      # Stages rl_agent_config.json and the tokenizer of each checkpoint under onnx-stub/<checkpoint> and records
+      # laya-rust/tests/golden-stub from them. The goldens are never read from the committed copy.
+      - name: Record the stub goldens from Python (config and tokenizer only)
+        env:
+          # Scoped to this step: only the step that fetches from the hub gets the credential.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python laya-rust/tools/regen_golden.py --stub
+      - name: Golden drift vs. committed (informational)
+        run: |
+          git --no-pager diff --stat -- laya-rust/tests/golden-stub
+          git status --short -- laya-rust/tests/golden-stub
+      - name: Install stable Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Cache Cargo dependencies and build output (not goldens)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            laya-rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('laya-rust/Cargo.lock') }}
+      # The tokenizers sit under onnx-stub/<checkpoint>, where regen_golden.py --stub staged them.
+      - name: Replay the stub goldens
+        working-directory: laya-rust
+        shell: bash
+        env:
+          LAYA_ONNX_ROOT: ${{ github.workspace }}/onnx-stub
+          LAYA_TEST_CHECKPOINTS: english multilingual typed-decisions
+        run: |
+          set -o pipefail
+          cargo test --features parity-stub --test parity_stub_tests --locked -- --nocapture --test-threads=1 2>&1 | tee cargo-test.log
+      # A missing tokenizer or golden prints `skip:`, which the guard rejects. The floor is this cell's own: the
+      # executed count (the port test, the golden check and the replay of all 3 checkpoints).
+      - name: No stub test was skipped
+        if: ${{ success() }}
+        run: python laya-rust/tools/check_test_skips.py laya-rust/cargo-test.log --min-passed 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: rust-parity-diagnostics-stub
+          path: |
+            laya-rust/cargo-test.log
+            laya-rust/tests/golden-stub

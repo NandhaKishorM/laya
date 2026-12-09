@@ -99,7 +99,13 @@ fn question_ids(questions: &QuestionSet) -> Vec<String> {
 /// head as its `hidden_states` input.
 enum ModelSessions {
     Fused(Session),
-    Split { encoder: Session, head: Session },
+    Split {
+        encoder: Session,
+        head: Session,
+    },
+    /// The model-free test stub, built only by [`LayaEngine::with_parity_stub`].
+    #[cfg(feature = "parity-stub")]
+    Stub(crate::parity_stub::ParityStub),
 }
 
 /// Answers typed questions about a piece of state in one forward pass. See the module docs.
@@ -173,6 +179,54 @@ impl LayaEngine {
             deferred,
             lang_temperatures,
         })
+    }
+
+    /// An engine whose forward pass is the model-free [`crate::parity_stub::ParityStub`]. It loads
+    /// the config and the tokenizer exactly as [`Self::create`] does, from
+    /// `options.model_directory` (which needs only `rl_agent_config.json` and a tokenizer), and
+    /// builds no ONNX session. Test seam only, like [`crate::laya_router::LayaRouter::with_factory`].
+    #[cfg(feature = "parity-stub")]
+    #[doc(hidden)]
+    pub fn with_parity_stub(options: LayaOptions) -> Result<Self> {
+        let directory = options.model_directory.clone().unwrap_or_default();
+        let artifacts = ModelArtifacts::for_parity_stub(directory)?;
+        let (config, mut deferred) =
+            LayaConfig::load_deferred(&artifacts.config_path, &options.lang_temperatures)?;
+        let lang_temperatures = std::mem::take(&mut deferred.lang_temperatures);
+        let tokenizer = HfTokenizer::from_file_with_config(
+            &artifacts.tokenizer_path,
+            artifacts.tokenizer_config_path.as_deref(),
+        )?;
+        Ok(LayaEngine {
+            sessions: Mutex::new(ModelSessions::Stub(crate::parity_stub::ParityStub::new())),
+            tokenizer: Box::new(tokenizer),
+            config,
+            artifacts,
+            deferred,
+            lang_temperatures,
+        })
+    }
+
+    /// The calls a [`Self::with_parity_stub`] engine's stub has logged since the last
+    /// [`Self::clear_parity_stub_calls`]; empty for an engine with a real session.
+    #[cfg(feature = "parity-stub")]
+    #[doc(hidden)]
+    pub fn parity_stub_calls(&self) -> Vec<crate::parity_stub::StubCall> {
+        match &*self.sessions.lock().expect("onnx session mutex poisoned") {
+            ModelSessions::Stub(stub) => stub.calls().to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Forgets the calls [`Self::parity_stub_calls`] reports.
+    #[cfg(feature = "parity-stub")]
+    #[doc(hidden)]
+    pub fn clear_parity_stub_calls(&self) {
+        if let ModelSessions::Stub(stub) =
+            &mut *self.sessions.lock().expect("onnx session mutex poisoned")
+        {
+            stub.clear();
+        }
     }
 
     /// Loads an engine from an artifact directory containing `model.onnx` directly, skipping
@@ -699,6 +753,8 @@ impl LayaEngine {
                     act_logits: extract_f32(&head_outputs, "act_logits")?,
                 })
             }
+            #[cfg(feature = "parity-stub")]
+            ModelSessions::Stub(stub) => Ok(stub.run(batch)),
         }
     }
 }

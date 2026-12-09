@@ -27,12 +27,18 @@ Usage:
 
     # Record only some families of cases (repeatable; default: all three). The CI shards use this:
     python laya-rust/tools/dump_golden.py --checkpoint multilingual --family batch
+
+    # Model-free: every batch case through the real ONNXAgent over Go's stub session (no export, no graph;
+    # needs only rl_agent_config.json and the tokenizer), into laya-rust/tests/golden-stub/<checkpoint>:
+    python laya-rust/tools/dump_golden.py --checkpoint multilingual --stub
 """
 
 import argparse
 import json
 import os
 import sys
+import tempfile
+from unittest import mock
 
 import numpy as np
 import onnxruntime as ort
@@ -103,6 +109,23 @@ def parse_families(values):
     if unknown:
         raise SystemExit("unknown --family %s; choose from %s" % (", ".join(map(repr, unknown)), ", ".join(FAMILIES)))
     return tuple(f for f in FAMILIES if f in values)
+
+
+# The cases replayed with real weights, shared with the Rust tests (tests/common/split_subset.rs). With
+# real weights only the batch family is cut to it; the stub (--stub) records every batch case.
+SUBSET_FILE = os.path.join(REPO, "laya-rust", "tests", "real_weights_subset.json")
+
+
+def subset_names(family):
+    """The names of the real-weights subset recorded in `family`."""
+    with open(SUBSET_FILE, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    return {c["name"] for c in cases if c["family"] == family}
+
+
+def real_weights_batch_wanted(case, expects_error, subset):
+    """Errors are refused before any forward pass and stay; a success case needs to be in the subset."""
+    return expects_error or case["name"] in subset
 
 
 # Strings the port's tokenizer must encode identically with add_special_tokens=False. Anything
@@ -547,20 +570,31 @@ def record_batch_case(agent: Agent, case: dict, expects_error: bool = False) -> 
     onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, session
     onnx.temperature = agent.temperature
     onnx.temperature_by_options = agent.temperature_by_options
-    with_lang_temperatures(onnx, case)
     onnx.hooks = []
     onnx.model_id = "golden"
+    return record_batch_on(onnx, session, case, expects_error)
+
+
+def record_batch_on(onnx, session: RecordingSession, case: dict, expects_error: bool = False, log=None) -> dict:
+    """Record one batch case on `onnx`, whose session is `session`. `log`, when given, is the stub's call log:
+    the calls the case made are recorded under `stub_calls`, an error case's included."""
+    with_lang_temperatures(onnx, case)
     states, questions = case["states"], case["questions"]
     options = case.get("options", {})
     rec = {"name": case["name"], "states": states, "questions": questions, "options": options}
     if case.get("lang_temperatures") is not None:
         rec["lang_temperatures"] = case["lang_temperatures"]
+    session.runs.clear()
+    if log is not None:
+        del log[:]
     if expects_error:
         expected = {"TypeError": TypeError, "ValueError": ValueError}[case["error_type"]]
         try:
             onnx.predict_batch(states, questions, **options)
         except expected as e:
             rec.update(error_type=type(e).__name__, error_message=str(e))
+            if log is not None:
+                rec["stub_calls"] = list(log)
             return rec
         raise SystemExit("batch case %r was expected to raise %s but did not" % (case["name"], case["error_type"]))
 
@@ -581,6 +615,8 @@ def record_batch_case(agent: Agent, case: dict, expects_error: bool = False) -> 
     session.runs.clear()
     rec["results"] = onnx.predict_batch(states, questions, **options)
     rec["runs"] = list(session.runs)
+    if log is not None:
+        rec["stub_calls"] = list(log)
     return rec
 
 
@@ -589,6 +625,15 @@ def dump(obj, path: str):
         json.dump(obj, f, ensure_ascii=False, indent=2, sort_keys=False)
         f.write("\n")
     print("  wrote %-28s %8.1f KB" % (os.path.basename(path), os.path.getsize(path) / 1024.0))
+
+
+def remove_stale_cases(out_dir: str, index: list) -> None:
+    """Delete case files no index entry names, e.g. the batch cases that left the real-weights subset."""
+    kept = {entry["file"] for entry in index}
+    for name in sorted(os.listdir(out_dir)):
+        if name.startswith("case_") and name.endswith(".json") and name not in kept:
+            os.remove(os.path.join(out_dir, name))
+            print("  removed stale %s" % name)
 
 
 def drop_unrecorded_cases(out_dir: str, families) -> None:
@@ -710,8 +755,11 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
                 "expects_error": expects_error, "kind": "long",
             })
 
+    batch_subset = subset_names("batch")
     for cases, expects_error in ((BATCH_CASES, False), (BATCH_ERROR_CASES, True)):
         for case in cases if wanted("batch", expects_error) else ():
+            if not real_weights_batch_wanted(case, expects_error, batch_subset):
+                continue
             rec = record_batch_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({
@@ -739,6 +787,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
                           "expects_error": expects_error})
     for cases, expects_error in ((LANG_BATCH_CASES, False), (LANG_BATCH_ERROR_CASES, True)):
         for case in cases if wanted("batch", expects_error) else ():
+            if not real_weights_batch_wanted(case, expects_error, batch_subset):
+                continue
             rec = record_batch_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -750,8 +800,123 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
                       "expects_error": False, "kind": "long"})
 
     dump(index, os.path.join(out_dir, "index.json"))
+    remove_stale_cases(out_dir, index)
     dump(build_repr_probe(), os.path.join(out_dir, "repr_probe.json"))
     print("done: %d cases -> %s" % (len(index), out_dir))
+    return 0
+
+
+STUB_FEEDS = [
+    # name, input_ids, attention_mask, marker_pos, marker_mask, qtype
+    ("one row, no padding", [[5, 6, 7]], [[1, 1, 1]], [[0, 2]], [[True, True]], [0]),
+    ("padding hides large ids", [[101, 24000, 7, 250001, 250001], [3, 4, 5, 6, 7]],
+     [[1, 1, 1, 0, 0], [1, 1, 1, 1, 1]], [[0, 1, 2], [1, 2, 3]],
+     [[True, True, True], [True, True, True]], [1, 2]),
+    ("marker padding", [[9, 8, 7, 6], [250000, 1, 0, 0]], [[1, 1, 1, 1], [1, 1, 0, 0]],
+     [[1, 3, 77, 77], [1, 0, 99, 99]], [[True, True, False, False], [True, False, False, False]], [0, 1]),
+    ("sums past 97", [[48000, 48001], [96, 1], [97, 0]], [[1, 1], [1, 1], [1, 1]],
+     [[0], [1], [1]], [[True], [True], [True]], [2, 0, 1]),
+    ("five markers, three rows", [[12, 13, 14, 15, 16, 17], [100, 200, 300, 0, 0, 0], [1, 1, 1, 1, 1, 1]],
+     [[1, 1, 1, 1, 1, 1], [1, 1, 1, 0, 0, 0], [1, 1, 1, 1, 1, 1]],
+     [[0, 1, 2, 3, 4], [0, 1, 2, 0, 0], [5, 4, 3, 2, 1]],
+     [[True] * 5, [True, True, True, False, False], [True] * 5], [1, 1, 0]),
+]
+
+
+def stub_session_factory():
+    """`_plan_session` of laya-go/scripts/gen_go_fixtures.py: the one stub the Go, C++ and these ports share."""
+    scripts = os.path.join(REPO, "laya-go", "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from gen_go_fixtures import _plan_session
+
+    return _plan_session
+
+
+def stub_port_vectors():
+    """What Go's stub answers for a few fixed feeds, for each SDK's port test."""
+    import numpy as np
+
+    plan = stub_session_factory()
+    out = []
+    for name, ids, mask, pos, pmask, qtype in STUB_FEEDS:
+        log = []
+        feed = {"input_ids": np.array(ids, dtype=np.int64), "attention_mask": np.array(mask, dtype=np.int64),
+                "marker_pos": np.array(pos, dtype=np.int64), "marker_mask": np.array(pmask, dtype=bool),
+                "qtype": np.array(qtype, dtype=np.int64)}
+        logits, acts = plan(log).run(["logits", "act_logits"], feed)
+        out.append({"name": name, "input_ids": ids, "attention_mask": mask, "marker_pos": pos,
+                    "marker_mask": pmask, "qtype": qtype, "logits": logits.tolist(),
+                    "act_logits": acts.tolist(), "call": log[0]})
+    return out
+
+
+def build_stub_agent(checkpoint_dir: str, log: list):
+    """The real ONNXAgent, constructed over a placeholder graph file while `onnxruntime.InferenceSession`
+    returns the stub: __init__ only checks the file exists, and `session.run` is the one session call."""
+    import onnxruntime
+    from laya.onnx_agent import ONNXAgent
+
+    stub = stub_session_factory()(log)
+    with tempfile.TemporaryDirectory() as tmp:
+        placeholder = os.path.join(tmp, "model.onnx")
+        open(placeholder, "wb").close()
+        with mock.patch.object(onnxruntime, "InferenceSession", lambda *args, **kwargs: stub):
+            onnx = ONNXAgent(checkpoint_dir, onnx_path=placeholder)
+    return onnx
+
+
+def run_stub_checkpoint(checkpoint_dir: str, out_dir: str) -> int:
+    """Record every batch case, ok and error, on the stub agent. Needs only rl_agent_config.json and the tokenizer."""
+    checkpoint_dir = os.path.abspath(checkpoint_dir)
+    out_dir = os.path.abspath(out_dir)
+    if not os.path.isdir(checkpoint_dir):
+        raise SystemExit("no such checkpoint directory: %s" % checkpoint_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    for name in os.listdir(out_dir):
+        if name.startswith("case_") and name.endswith(".json"):
+            os.remove(os.path.join(out_dir, name))
+    print("loading %s (stub session)" % checkpoint_dir)
+    log = []
+    onnx = build_stub_agent(checkpoint_dir, log)
+    session = RecordingSession(onnx.session)
+    onnx.session = session
+    dump({
+        "generator": "tools/dump_golden.py --stub",
+        "stub": "laya-go/scripts/gen_go_fixtures.py _plan_session",
+        "onnx_dir": os.path.basename(checkpoint_dir),
+        "laya_version": __import__("laya").__version__,
+        "transformers_version": __import__("transformers").__version__,
+        "config": onnx.cfg,
+        "max_len": onnx.cfg.get("max_len", 512),
+        "head_max_len": onnx.cfg.get("head_max_len", 192),
+        "temperature": onnx.temperature,
+        "temperature_by_options": onnx.temperature_by_options,
+        "qtypes": QTYPES,
+    }, os.path.join(out_dir, "meta.json"))
+    index = []
+    for cases, expects_error in ((BATCH_CASES, False), (BATCH_ERROR_CASES, True),
+                                 (LANG_BATCH_CASES, False), (LANG_BATCH_ERROR_CASES, True)):
+        for case in cases:
+            rec = record_batch_on(onnx, session, case, expects_error, log)
+            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
+            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
+                          "expects_error": expects_error, "kind": "batch"})
+    dump(index, os.path.join(out_dir, "index.json"))
+    remove_stale_cases(out_dir, index)
+    print("done: %d cases -> %s" % (len(index), out_dir))
+    return 0
+
+
+def stub_main(args, stub_root: str) -> int:
+    names = list(CHECKPOINTS) if args.checkpoint in (None, "all") else [args.checkpoint]
+    if args.onnx and len(names) != 1:
+        raise SystemExit("--onnx names one checkpoint directory; pass --checkpoint <name>")
+    for name in names:
+        print("\n=== stub checkpoint: %s ===" % name)
+        run_stub_checkpoint(args.onnx or os.path.join(REPO, "onnx", name), args.out or os.path.join(stub_root, name))
+    os.makedirs(stub_root, exist_ok=True)
+    dump(stub_port_vectors(), os.path.join(stub_root, "stub_port.json"))
     return 0
 
 
@@ -792,9 +957,22 @@ def main() -> int:
             "every error case included. Case files of a family that is not recorded are removed."
         ),
     )
+    ap.add_argument(
+        "--stub",
+        action="store_true",
+        help=(
+            "Record every batch case on the real ONNXAgent over Go's stub session instead of an ONNX graph: "
+            "no export, only rl_agent_config.json and the tokenizer. --out defaults to "
+            "laya-rust/tests/golden-stub/<checkpoint>; stub_port.json is written beside the checkpoints."
+        ),
+    )
     args = ap.parse_args()
+    if args.stub and args.family:
+        ap.error("--stub records the batch family and takes no --family")
     families = parse_families(args.family)
 
+    if args.stub:
+        return stub_main(args, os.path.join(REPO, "laya-rust", "tests", "golden-stub"))
     golden_root = os.path.join(REPO, "laya-rust", "tests", "golden")
 
     if args.checkpoint == "all":

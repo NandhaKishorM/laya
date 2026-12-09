@@ -403,14 +403,14 @@ fn router_predict_batch_groups_and_forwards_what_pythons_router_does() {
 #[test]
 fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
     // Each name with the golden family it is recorded in (`--family` of tools/dump_golden.py).
-    const NAMES: [(&str, &str); 8] = [
+    // `batch_lang_region_tag` is a stub-only case now (`tests/golden-stub`, `parity_stub_tests.rs`).
+    const NAMES: [(&str, &str); 7] = [
         ("standard", "lang_replace_de"),
         ("standard", "lang_region_tag"),
         ("standard", "lang_clamped"),
         ("standard", "budget_max_len"),
         ("standard", "budget_head_negative"),
         ("standard", "budget_max_len_negative"),
-        ("batch", "batch_lang_region_tag"),
         ("long", "long_lang_scan"),
     ];
     for checkpoint in CHECKPOINTS {
@@ -439,11 +439,14 @@ fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
                 checkpoint.subdir()
             );
         }
-        assert!(
-            !golden.lang_table().is_empty(),
-            "{}: the recorded table",
-            checkpoint.subdir()
-        );
+        // The table is carried by a standard and a long case; a batch-only shard holds neither.
+        if golden.has_family("standard") || golden.has_family("long") {
+            assert!(
+                !golden.lang_table().is_empty(),
+                "{}: the recorded table",
+                checkpoint.subdir()
+            );
+        }
         let _ = LayaCheckpoint::default();
     }
 }

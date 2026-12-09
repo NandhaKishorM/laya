@@ -48,12 +48,15 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     private readonly IReadOnlyDictionary<string, BinningEntry>? _binningMap;
     // 0 = live, 1 = disposed; int so Interlocked.Exchange can operate on it.
     private int _disposed;
+    // Non-null only for an engine built by CreateWithParityStub: it has no sessions, and Run answers with the parity
+    // stub and appends one entry per run here.
+    private readonly List<ParityStubRun>? _parityStubLog;
 
     private LayaEngine(InferenceSession? fusedSession, InferenceSession? encoderSession,
                        InferenceSession? headSession, HfTokenizer tokenizer, bool ownsTokenizer,
                        LayaConfig config, ModelArtifacts artifacts,
                        IReadOnlyDictionary<string, ResolvedLangTemperature> langTemperatures,
-                       CalibrationPayload? calibration)
+                       CalibrationPayload? calibration, List<ParityStubRun>? parityStubLog = null)
     {
         _fusedSession = fusedSession;
         _encoderSession = encoderSession;
@@ -67,6 +70,7 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
         _temperatureByOptions = calibration?.TemperatureByOptions ?? config.TemperatureByOptions;
         // Python tests the map's truth, so an empty one is no map at all.
         _binningMap = calibration?.BinningMap is { Count: > 0 } map ? map : null;
+        _parityStubLog = parityStubLog;
     }
 
     /// <summary>The loaded checkpoint's configuration.</summary>
@@ -107,7 +111,25 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     public static LayaEngine Create(LayaOptions? options = null)
     {
         options ??= new LayaOptions();
-        var artifacts = ModelArtifacts.Resolve(options);
+        return Load(options, ModelArtifacts.Resolve(options), parityStub: false);
+    }
+
+    /// <summary>
+    /// An engine that loads the config, tokenizer, language table and calibration exactly as <see cref="Create"/> does but
+    /// builds no session: <see cref="Run"/> answers with the parity stub (see <see cref="ParityStub"/>) and records each
+    /// run in <see cref="ParityStubLog"/>. Only the test project can reach it.
+    /// </summary>
+    /// <param name="checkpointDir">A directory with <c>rl_agent_config.json</c> and the tokenizer; no graph is needed.</param>
+    /// <param name="options">Language temperatures and calibration; its model location is ignored.</param>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    internal static LayaEngine CreateWithParityStub(string checkpointDir, LayaOptions? options = null)
+    {
+        options ??= new LayaOptions();
+        return Load(options, ModelArtifacts.ForParityStub(checkpointDir), parityStub: true);
+    }
+
+    private static LayaEngine Load(LayaOptions options, ModelArtifacts artifacts, bool parityStub)
+    {
         // onnx_agent.py:249: resolved against the checkpoint's own temperature list, between reading it and warning about it.
         IReadOnlyDictionary<string, ResolvedLangTemperature> langTemperatures = new Dictionary<string, ResolvedLangTemperature>();
         var config = LayaConfig.Load(artifacts.ConfigPath, loaded =>
@@ -122,14 +144,18 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
 
         // using disposes sessionOptions on both success and failure; ORT copies the options at
         // CreateSession time so they are not needed after the InferenceSession constructor returns.
-        using var sessionOptions = BuildSessionOptions(options);
+        using var sessionOptions = parityStub ? null : BuildSessionOptions(options);
         InferenceSession? fusedSession = null;
         InferenceSession? encoderSession = null;
         InferenceSession? headSession = null;
         HfTokenizer? tokenizer = null;
         try
         {
-            if (artifacts.Layout == LayaArtifactLayout.Fused)
+            if (parityStub)
+            {
+                // No session: Run answers with the stub.
+            }
+            else if (artifacts.Layout == LayaArtifactLayout.Fused)
             {
                 // The path must point at model.onnx inside its own directory: this checkpoint is
                 // in ONNX external-data format and the runtime resolves the ~1.3 GB
@@ -151,7 +177,8 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
                 calibration = CalibrationFile.Load(options.Calibration);
 
             return new LayaEngine(fusedSession, encoderSession, headSession,
-                tokenizer, ownsTokenizer: true, config, artifacts, langTemperatures, calibration);
+                tokenizer, ownsTokenizer: true, config, artifacts, langTemperatures, calibration,
+                parityStub ? new List<ParityStubRun>() : null);
         }
         catch
         {
@@ -560,7 +587,32 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     /// session keeps them from loading a second copy of the weights.
     /// </remarks>
     internal (float[] Logits, float[] ActLogits) Run(CollatedBatch batch) =>
-        Artifacts.Layout == LayaArtifactLayout.Fused ? RunFused(batch) : RunSplit(batch);
+        _parityStubLog is not null ? RunParityStub(batch)
+        : Artifacts.Layout == LayaArtifactLayout.Fused ? RunFused(batch) : RunSplit(batch);
+
+    /// <summary>The runs a <see cref="CreateWithParityStub"/> engine has made, oldest first.</summary>
+    internal IReadOnlyList<ParityStubRun> ParityStubLog
+    {
+        get
+        {
+            var log = _parityStubLog ?? throw new InvalidOperationException("not an engine built with CreateWithParityStub");
+            lock (log) return [.. log];
+        }
+    }
+
+    /// <summary>Forgets the runs recorded so far.</summary>
+    internal void ClearParityStubLog()
+    {
+        var log = _parityStubLog ?? throw new InvalidOperationException("not an engine built with CreateWithParityStub");
+        lock (log) log.Clear();
+    }
+
+    private (float[] Logits, float[] ActLogits) RunParityStub(CollatedBatch batch)
+    {
+        var (logits, actLogits, run) = ParityStub.Answer(batch);
+        lock (_parityStubLog!) _parityStubLog.Add(run);
+        return (logits, actLogits);
+    }
 
     private (float[] Logits, float[] ActLogits) RunFused(CollatedBatch batch)
     {

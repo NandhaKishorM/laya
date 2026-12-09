@@ -115,6 +115,36 @@ impl ModelArtifacts {
             && find_tokenizer_json(dir).is_some()
     }
 
+    /// The artifacts of a directory that holds only `rl_agent_config.json` and a tokenizer, for the
+    /// model-free stub engine. The graph path is where the fused layout's would be; nothing opens it.
+    #[cfg(feature = "parity-stub")]
+    pub(crate) fn for_parity_stub(dir: PathBuf) -> Result<Self> {
+        let resolved = absolute_path(&dir);
+        if !resolved.is_dir() {
+            return Err(LayaError::DirectoryNotFound {
+                requested: None,
+                resolved,
+            });
+        }
+        let config_path = resolved.join("rl_agent_config.json");
+        require_file(&config_path, None)?;
+        let tokenizer_path =
+            find_tokenizer_json(&resolved).ok_or_else(|| LayaError::MissingFile {
+                path: resolved.join("tokenizer").join("tokenizer.json"),
+                hint: None,
+            })?;
+        Ok(ModelArtifacts {
+            model: ModelPaths::Fused {
+                model_path: resolved.join("model.onnx"),
+            },
+            tokenizer_config_path: find_tokenizer_config_json(&resolved),
+            directory: resolved,
+            config_path,
+            tokenizer_path,
+            checkpoint: None,
+        })
+    }
+
     /// Validates `dir` and resolves it to an absolute path, checking each required file
     /// individually so a missing one is named rather than surfacing as a generic "not found".
     ///

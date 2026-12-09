@@ -2,7 +2,7 @@ namespace Laya;
 
 /// <summary>
 /// Per-call knobs for <see cref="ILayaBatchPredictor.PredictBatch"/> and
-/// <see cref="LayaRouter.PredictBatch"/>. Ports the batching arguments of Python's
+/// <see cref="LayaRouter.PredictBatch(IReadOnlyList{LayaBatchRequest}, LayaBatchOptions?)"/>. Ports the batching arguments of Python's
 /// <c>ONNXAgent.predict_batch</c> (<c>batch_size</c>, <c>sort_by_length</c>, <c>min_confidence</c>, <c>lang</c>,
 /// <c>max_len</c>, <c>head_max_len</c>). It is a class with init-only properties so further per-call options can be
 /// added without changing any signature. A router takes <c>lang</c>, <c>max_len</c> and <c>head_max_len</c> per request
@@ -53,7 +53,7 @@ public sealed class LayaBatchOptions
 
 /// <summary>
 /// Anything that can answer one <see cref="QuestionSet"/> over many states in shared forward passes:
-/// a <see cref="LayaEngine"/>. <see cref="LayaRouter.PredictBatch"/> needs its checkpoints to
+/// a <see cref="LayaEngine"/>. <see cref="LayaRouter.PredictBatch(IReadOnlyList{LayaBatchRequest}, LayaBatchOptions?)"/> needs its checkpoints to
 /// implement this. A separate interface, so <see cref="ILayaPredictor"/> keeps its shape.
 /// </summary>
 public interface ILayaBatchPredictor : ILayaPredictor
@@ -66,7 +66,7 @@ public interface ILayaBatchPredictor : ILayaPredictor
 }
 
 /// <summary>
-/// One request of a heterogeneous <see cref="LayaRouter.PredictBatch"/> / <see cref="LayaRouter.RouteBatch"/>
+/// One request of a heterogeneous <see cref="LayaRouter.PredictBatch(IReadOnlyList{LayaBatchRequest}, LayaBatchOptions?)"/> / <see cref="LayaRouter.RouteBatch(IReadOnlyList{LayaBatchRequest})"/>
 /// call. Python passes these as dicts with <c>state</c> and <c>questions</c> plus the optional routing
 /// overrides <c>model</c>, <c>task</c>, <c>lang</c> and <c>lang_guess</c>, and the token-budget overrides
 /// <c>max_len</c> and <c>head_max_len</c>.
@@ -106,6 +106,27 @@ public sealed class LayaBatchRequest
     /// </summary>
     public int? HeadMaxLen { get; init; }
 }
+
+/// <summary>
+/// What a <see cref="LayaRouter.PredictBatch(IReadOnlyList{LayaBatchRequest}, LayaBatchOptions?, LayaBatchDiagnostics?)"/>
+/// call did with <see cref="LayaBatchOptions.SortByLength"/>, for a caller that wants to say whether the knob did anything.
+/// Python's <c>diagnostics=</c> dict (router.py:1878).
+/// </summary>
+public sealed class LayaBatchDiagnostics
+{
+    /// <summary>
+    /// The per-group sort outcome, set once the batch has run. Null until then, and left null when
+    /// <see cref="LayaBatchOptions.SortByLength"/> is off or no group reached a checkpoint.
+    /// </summary>
+    public SortByLengthReport? SortByLength { get; set; }
+}
+
+/// <summary>The sort outcome of one <c>PredictBatch</c> call, grouped the way the router grouped the requests.</summary>
+/// <param name="Groups">How many question groups reached a checkpoint.</param>
+/// <param name="Reordered">How many of those cleared the <c>1 &lt; batch size &lt; group size</c> gate and could reorder.</param>
+/// <param name="Smallest">The smallest group size, or null when no group ran.</param>
+/// <param name="Largest">The largest group size, or null when no group ran.</param>
+public sealed record SortByLengthReport(int Groups, int Reordered, int? Smallest, int? Largest);
 
 /// <summary>Python's refusal of a missing state, shared by every prediction entry point.</summary>
 internal static class StateGuard

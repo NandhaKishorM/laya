@@ -259,7 +259,17 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     public RouteDecision Route(
         object? state, QuestionSet? questions = null,
         string? model = null, string? task = null, string? lang = null)
-        => Route(state, questions, model, task, lang, null);
+        => Route(state, questions, model, task, lang, null, false);
+
+    /// <summary>
+    /// <see cref="Route(object?, QuestionSet?, string?, string?, string?)"/> with Python's <c>explain</c>: the decision's
+    /// <see cref="LanguageAnalysis.Diagnostic"/> is filled in, but only when built-in detection ran. An explicit model or
+    /// task skips it, as does an explicit language that names one (blank, <c>C</c>, <c>POSIX</c> or <c>und</c> fall through
+    /// to detection), a hint that answers, and a workflow match only when <see cref="AutoTaskDetection"/> is enabled.
+    /// </summary>
+    public RouteDecision Route(
+        object? state, QuestionSet? questions, string? model, string? task, string? lang, bool explain)
+        => Route(state, questions, model, task, lang, null, explain);
 
     /// <summary>
     /// <see cref="Route(object?, QuestionSet?, string?, string?, string?)"/> with Python's per-call
@@ -269,6 +279,15 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     public RouteDecision Route(
         object? state, QuestionSet? questions,
         string? model, string? task, string? lang, LangGuess? langGuess)
+        => Route(state, questions, model, task, lang, langGuess, false);
+
+    /// <summary>
+    /// <see cref="Route(object?, QuestionSet?, string?, string?, string?, LangGuess?)"/> with Python's <c>explain</c>; see
+    /// <see cref="Route(object?, QuestionSet?, string?, string?, string?, bool)"/>.
+    /// </summary>
+    public RouteDecision Route(
+        object? state, QuestionSet? questions,
+        string? model, string? task, string? lang, LangGuess? langGuess, bool explain)
     {
         if (model is not null)
             return new RouteDecision(NormaliseName(model), $"explicit model={PythonStr.Repr(model)}", null, null);
@@ -304,7 +323,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
                     null, workflow);
         }
 
-        var det = LanguageDetection.Analyse(state);
+        var det = LanguageDetection.Analyse(state, explain);
         LayaCheckpoint model2;
         string reason;
         if (det.Script == "unknown")
@@ -670,6 +689,13 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     /// </summary>
     /// <exception cref="ArgumentException">A request is null, has a null state or null questions, or names an unknown model or task.</exception>
     public IReadOnlyList<RouteDecision> RouteBatch(IReadOnlyList<LayaBatchRequest> requests)
+        => RouteBatch(requests, false);
+
+    /// <summary>
+    /// <see cref="RouteBatch(IReadOnlyList{LayaBatchRequest})"/> with one batch-wide <paramref name="explain"/>: every request
+    /// that uses built-in detection carries its <see cref="LanguageAnalysis.Diagnostic"/> (router.py:1766).
+    /// </summary>
+    public IReadOnlyList<RouteDecision> RouteBatch(IReadOnlyList<LayaBatchRequest> requests, bool explain)
     {
         ArgumentNullException.ThrowIfNull(requests);
         var decisions = new List<RouteDecision>(requests.Count);
@@ -682,7 +708,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             if (request.Questions is null)
                 throw new ArgumentException($"request {i} 'questions' must be a dict, got NoneType");
             decisions.Add(Route(request.State, request.Questions, request.Model, request.Task,
-                                request.Lang, request.LangGuess));
+                                request.Lang, request.LangGuess, explain));
         }
         return decisions;
     }
@@ -690,7 +716,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     /// <summary>
     /// Route and answer a heterogeneous request batch with minimal checkpoint churn. Ports Python
     /// <c>Router.predict_batch</c> (router.py:1603): requests are routed first
-    /// (<see cref="RouteBatch"/>), grouped by routed checkpoint in first-seen order, and within a
+    /// (<see cref="RouteBatch(IReadOnlyList{LayaBatchRequest})"/>), grouped by routed checkpoint in first-seen order, and within a
     /// checkpoint split again by question schema (order-sensitive, router.py:221) so states sharing
     /// a schema share forward passes via <see cref="ILayaBatchPredictor.PredictBatch"/>. Results are
     /// returned in input order, each carrying its <see cref="LayaResult.Routing"/>.
@@ -707,6 +733,20 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     /// </exception>
     public IReadOnlyList<LayaResult> PredictBatch(
         IReadOnlyList<LayaBatchRequest> requests, LayaBatchOptions? options = null)
+        => PredictBatch(requests, options, null);
+
+    /// <summary>
+    /// <see cref="PredictBatch(IReadOnlyList{LayaBatchRequest}, LayaBatchOptions?)"/> that also reports what
+    /// <see cref="LayaBatchOptions.SortByLength"/> did, as Python's <c>diagnostics=</c> sink does (router.py:1878).
+    /// </summary>
+    /// <param name="requests">The requests; an empty list returns an empty list and loads nothing.</param>
+    /// <param name="options">See <see cref="PredictBatch(IReadOnlyList{LayaBatchRequest}, LayaBatchOptions?)"/>.</param>
+    /// <param name="diagnostics">
+    /// Receives <see cref="LayaBatchDiagnostics.SortByLength"/> once every group has answered. Left untouched when
+    /// <see cref="LayaBatchOptions.SortByLength"/> is off, when the request list is empty and when the call throws.
+    /// </param>
+    public IReadOnlyList<LayaResult> PredictBatch(
+        IReadOnlyList<LayaBatchRequest> requests, LayaBatchOptions? options, LayaBatchDiagnostics? diagnostics)
     {
         foreach (var (name, set) in new[] { ("lang", options?.Lang is not null), ("max_len", options?.MaxLen is not null),
                                             ("head_max_len", options?.HeadMaxLen is not null) })
@@ -737,6 +777,10 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
         }
 
         var results = new LayaResult[requests.Count];
+        // The per-group sort outcome, kept only for a caller that asked for it (router.py:1954).
+        var reportSort = diagnostics is not null && options?.SortByLength == true;
+        int groupCount = 0, reordered = 0;
+        int? smallest = null, largest = null;
         foreach (var checkpoint in checkpoints)
         {
             var indices = byCheckpoint[checkpoint];
@@ -761,6 +805,14 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
                     if (batch.Count != group.Count)
                         throw new InvalidOperationException(
                             $"internal error: Agent.predict_batch returned {batch.Count} results for {group.Count} states");
+                    if (reportSort)
+                    {
+                        // The reorder test the engine itself applies to this group (router.py:2078).
+                        groupCount++;
+                        if (BatchPlanning.Plan(group.Count, inner?.BatchSize, true).Reorder) reordered++;
+                        if (smallest is null || group.Count < smallest) smallest = group.Count;
+                        if (largest is null || group.Count > largest) largest = group.Count;
+                    }
                     for (var k = 0; k < batch.Count; k++)
                         results[group[k]] = (gate is { } g ? ConfidenceGate.Apply(batch[k], g) : batch[k])
                             .WithRouting(decisions[group[k]]);
@@ -768,6 +820,8 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
                 return 0;
             });
         }
+        // Written only after every group has answered: never on an error path (router.py:2130).
+        if (reportSort) diagnostics!.SortByLength = new SortByLengthReport(groupCount, reordered, smallest, largest);
         return results;
     }
 

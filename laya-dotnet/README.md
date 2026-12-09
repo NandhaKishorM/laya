@@ -377,8 +377,13 @@ loads at most once), splits each group by question schema (order-sensitive), tok
 that has [per-language temperatures](#per-language-temperatures-and-per-call-options), language, so only requests
 that agree on all of those share a pass, and returns results in request order, each with `Routing`. `LayaRouter.RouteBatch(requests)` returns just the `RouteDecision`s and loads nothing. A null
 state or questions, or an unknown model, fails the whole call before anything loads. Attached predictors must
-implement `ILayaBatchPredictor`, else `NotSupportedException`. Hooks and the `diagnostics` dictionary are not
-ported yet.
+implement `ILayaBatchPredictor`, else `NotSupportedException`. Hooks are not ported yet.
+
+`PredictBatch(requests, options, diagnostics)` also takes a `LayaBatchDiagnostics` sink, Python's `diagnostics=` dict.
+With `SortByLength` on, it receives `SortByLength` (`Groups`, `Reordered`, `Smallest`, `Largest`) once every group has
+answered: how many question groups reached a checkpoint, how many of those cleared the `1 < BatchSize < group size`
+gate, and the smallest and largest group. The sink is left untouched when `SortByLength` is off, when the request
+list is empty and when the call throws.
 
 ### Per-language temperatures and per-call options
 
@@ -693,6 +698,16 @@ Runnable end-to-end example: [`samples/Laya.Routing`](https://github.com/NandhaK
 var analysis = LanguageDetection.Analyse("Mein Konto wurde zweimal belastet");
 // analysis.Script == "latin", analysis.Language == "de", analysis.IsEnglish == false
 ```
+
+`LanguageDetection.Analyse(state, explain: true)` also sets `analysis.Diagnostic`, Python's `analyse(explain=True)`:
+the `Stage` that decided (`whole_state`, `segment` or `value`), its `Reason` (for example `language_evidence`,
+`caps_veto`, `named_segment` or `diacritic_value`) and, for a segment or value override, the `Source`: the leaf
+index, its `Path` (string keys, and integer keys and list indices as `long`, kept distinct as in Python; null past a
+128-code-point key or a 63-bit integer key) and the 1-based `Line`. No input text is added. `router.Route(state, questions, model, task, lang, explain: true)` (and the `langGuess` overload with a trailing
+`explain`) and `router.RouteBatch(requests, explain: true)` carry it on `decision.Detection.Diagnostic`, only
+when built-in detection ran. An explicit model or task skips it, as does an explicit language that names one (blank, `C`,
+`POSIX` or `und` fall through to it), a `LangGuess` hint that answers, and a workflow match only when
+`AutoTaskDetection` is enabled.
 
 **`LayaRouter`** picks a checkpoint per request from script/language detection (or an explicit
 override), loading checkpoints lazily under an LRU cache:
@@ -1110,7 +1125,7 @@ with `--solution` rather than as a positional argument.
 ## Known gaps
 
 Default and long predictions are verified against goldens regenerated from Python
-**0.4.11**, and routing against goldens from Python **0.4.12**. Language detection uses current script and mixed-language rules; `MixedSegment`
+**0.4.11**, and routing against goldens from Python **0.5.12**. Language detection uses current script and mixed-language rules; `MixedSegment`
 identifies the foreign line or field that overrides a mostly-English state. Undetermined
 Latin text uses the router's configured default. Email cleaning follows current request,
 disclaimer, signature and reply-header rules, including Portuguese, Spanish and French markers.
@@ -1120,8 +1135,8 @@ disclaimer, signature and reply-header rules, including Portuguese, Spanish and 
   Calibration files and histogram binning (`calibration=` / `load_calibration`) are ported too (see "Calibration files and
   histogram binning" above); fitting and saving one (`fit_binning`, `save_calibration`) is not.
 - **Other Python-only APIs are not ported:** hooks, question option ordering and digest controls.
-  Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` / `RouteBatch`) without hooks and the router
-  `diagnostics` dictionary.
+  Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` / `RouteBatch`) without hooks. The router
+  `diagnostics` sink (`LayaBatchDiagnostics`) and the language `explain` diagnostics are ported.
 - **Usage diagnostics:** Python's `state_tokens`, `truncated`, `state_tokens_dropped`, `truncated_questions`
   and `options` are reported by `Predict`, `PredictBatch` and `PredictLong`, as Python's `system_one` is
   `predict_batch([state])`.

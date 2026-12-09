@@ -1,4 +1,5 @@
 import { round4 } from "./common.js";
+import { isCombiningMark } from "./_unicode-combining.js";
 
 type ScriptRanges = Array<[string, Array<[number, number]>]>;
 
@@ -387,7 +388,7 @@ function nonLatinWords(text: string): string[] {
   let cur = "";
   let script: string | null = null;
   for (const ch of text) {
-    if (/^\p{M}$/u.test(ch)) continue;
+    if (isCombiningMark(ch.codePointAt(0)!)) continue;
     const s = scriptOf(ch);
     if (s !== null && s === script) {
       cur += ch;

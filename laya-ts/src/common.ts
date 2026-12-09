@@ -275,6 +275,103 @@ export function answerConfidence(p: number[]): number {
 }
 
 /**
+ * Python's builtin `sum()` over floats as CPython 3.12 computes it (`builtin_sum_impl` in
+ * `Python/bltinmodule.c`): Neumaier compensated summation, not a plain left-to-right add.
+ */
+function pythonSum(values: readonly number[]): number {
+  let f = 0.0;
+  let c = 0.0;
+  for (let i = 0; i < values.length; i++) {
+    const x = values[i];
+    const t = f + x;
+    c += Math.abs(f) >= Math.abs(x) ? (f - t) + x : (x - t) + f;
+    f = t;
+  }
+  return c !== 0.0 && Number.isFinite(c) ? f + c : f;
+}
+
+/**
+ * The `confidence` Jev would report for this answer's `probabilities`, or null (#302).
+ *
+ * Port of Python `laya.confidence.jev_confidence` (and .NET `ConfidenceGate.Jev`):
+ *
+ * - `choice`: `(max(p) - 1/n) / (1 - 1/n)`
+ * - `score`: `max(0, 1 - sum(p_i * |i - mode|) / D)`, `D` the same sum for a uniform distribution
+ *
+ * Both are 1.0 for a single option, and a zero total is read as uniform. A `noul` answer has no
+ * Jev confidence, and a malformed answer -- non-dict or empty probabilities, a probability that
+ * does not read as a number as Python `float()` would, a boolean, a non-finite or negative value,
+ * or a non-integer score key -- returns null rather than a guess.
+ */
+export function jevConfidence(answer: object | null | undefined): number | null {
+  if (!isPlainDict(answer)) return null;
+  const kind = answer.type;
+  const probabilities = answer.probabilities;
+  if ((kind !== "choice" && kind !== "score") || !isPlainDict(probabilities)) return null;
+  const entries = Object.entries(probabilities);
+  if (entries.length === 0) return null;
+
+  let rawValues: unknown[];
+  if (kind === "score") {
+    const keyed: Array<{ order: number; value: unknown }> = [];
+    for (const [key, value] of entries) {
+      const parsed = intFromText(key);
+      if (parsed === null) return null;
+      keyed.push({ order: parsed, value });
+    }
+    keyed.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+    rawValues = keyed.map((entry) => entry.value);
+  } else {
+    rawValues = entries.map(([, value]) => value);
+  }
+
+  let p = new Array<number>(rawValues.length);
+  for (let i = 0; i < rawValues.length; i++) {
+    const raw = rawValues[i];
+    if (typeof raw === "boolean") return null;
+    let num: number | null;
+    if (typeof raw === "number") num = raw;
+    else if (typeof raw === "bigint") num = Number(raw);
+    else if (typeof raw === "string") num = floatFromText(raw);
+    else return null;
+    if (num === null || !Number.isFinite(num) || num < 0.0) return null;
+    p[i] = num;
+  }
+
+  const n = p.length;
+  if (n === 1) return 1.0;
+
+  let total = pythonSum(p);
+  if (!Number.isFinite(total)) {
+    // Individually finite weights can still overflow when added. A common scale cancels
+    // in the normalization, and scaling by the maximum keeps every addend at most 1.
+    const scale = maxOf(p, 0);
+    p = p.map((v) => v / scale);
+    total = pythonSum(p);
+  }
+  p = total !== 0.0 ? p.map((v) => v / total) : Array<number>(n).fill(1.0 / n);
+
+  if (kind === "choice") {
+    return (maxOf(p, 0) - 1.0 / n) / (1.0 - 1.0 / n);
+  }
+
+  let mode = 0;
+  for (let i = 1; i < n; i++) {
+    if (p[i] > p[mode]) mode = i;
+  }
+  const spreadTerms = new Array<number>(n);
+  const center = (n - 1) / 2;
+  const uniformTerms = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    spreadTerms[i] = p[i] * Math.abs(i - mode);
+    uniformTerms[i] = Math.abs(i - center);
+  }
+  const spread = pythonSum(spreadTerms);
+  const uniformSpread = pythonSum(uniformTerms) / n;
+  return Math.max(0.0, 1.0 - spread / uniformSpread);
+}
+
+/**
  * The value as CPython's `repr` renders it, for a refusal that has to name what was passed.
  *
  * Exported because `hooks.ts` needs it for the `hooks_timeout` refusals, whose messages are

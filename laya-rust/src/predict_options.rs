@@ -1,15 +1,15 @@
 //! Per-call options for `LayaEngine::predict_with_options` and `LayaRouter::predict_with_options`.
 //!
 //! Python's `system_one` and `Router.predict` take `min_confidence`, `lang`, `max_len`,
-//! `head_max_len` and per-call hooks. All but the hooks are ported; [`PredictOptions`] is
-//! `#[non_exhaustive]` so a field can be added without a signature change.
+//! `head_max_len` and per-call hooks, all ported; [`PredictOptions`] is `#[non_exhaustive]` so a
+//! field can be added without a signature change.
 
 use crate::confidence::MinConfidence;
+use crate::hooks::CallHooks;
 
 /// Options for one `predict` call. `Default` gives Python's defaults (nothing set). Build one with
 /// the chained setters.
 ///
-/// The per-call hooks, which Python's `system_one` also accepts, are not part of this port.
 /// `predict_long` takes no `min_confidence`, as in Python.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
@@ -32,6 +32,10 @@ pub struct PredictOptions {
     /// Override the checkpoint's `head_max_len` (the question head's token budget) for this call.
     /// `None` keeps it. Signed like [`Self::max_len`].
     pub head_max_len: Option<i64>,
+    /// Per-call hooks, and `hooks_raise` / `hooks_timeout` overrides, appended after the engine's
+    /// own. On `LayaRouter::predict_with_options` they apply to the whole call, `on_route`
+    /// included, and are appended after the router's. See [`crate::hooks`].
+    pub hooks: CallHooks,
 }
 
 impl PredictOptions {
@@ -66,6 +70,13 @@ impl PredictOptions {
     #[must_use]
     pub fn head_max_len(mut self, head_max_len: i64) -> Self {
         self.head_max_len = Some(head_max_len);
+        self
+    }
+
+    /// Set [`Self::hooks`].
+    #[must_use]
+    pub fn hooks(mut self, hooks: CallHooks) -> Self {
+        self.hooks = hooks;
         self
     }
 }

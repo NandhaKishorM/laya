@@ -7,11 +7,11 @@
 //! and the order restoration are testable without a model: the engine supplies the tokenizing and
 //! the forward pass.
 //!
-//! Python's per-call hooks are not part of this port. [`BatchOptions`] is `#[non_exhaustive]` so a
-//! field can be added without a signature change.
+//! [`BatchOptions`] is `#[non_exhaustive]` so a field can be added without a signature change.
 
 use crate::confidence::MinConfidence;
 use crate::error::{LayaError, Result};
+use crate::hooks::CallHooks;
 use std::ops::Range;
 
 /// How many batches of states the `sort_by_length` lookahead spans. Bounds the tokenized
@@ -21,7 +21,6 @@ const SORT_WINDOW_BATCHES: usize = 8;
 /// Options for `LayaEngine::predict_batch` and `LayaRouter::predict_batch`. Every field is
 /// optional; `Default` gives Python's defaults. Build one with the chained setters.
 ///
-/// The per-call hooks, which Python's `predict_batch` also accepts, are not part of this port.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct BatchOptions {
@@ -50,6 +49,11 @@ pub struct BatchOptions {
     /// Override the checkpoint's `head_max_len` for every state of the call; see
     /// [`crate::PredictOptions::head_max_len`]. Refused by `LayaRouter::predict_batch`.
     pub head_max_len: Option<i64>,
+    /// Per-call hooks, and `hooks_raise` / `hooks_timeout` overrides, appended after the engine's
+    /// own. On `LayaRouter::predict_batch` they are the router's call hooks: `on_route` fires per
+    /// request and the prediction events once per request, ended in reverse order. See
+    /// [`crate::hooks`].
+    pub hooks: CallHooks,
 }
 
 impl BatchOptions {
@@ -98,6 +102,13 @@ impl BatchOptions {
     #[must_use]
     pub fn head_max_len(mut self, head_max_len: i64) -> Self {
         self.head_max_len = Some(head_max_len);
+        self
+    }
+
+    /// Set [`Self::hooks`].
+    #[must_use]
+    pub fn hooks(mut self, hooks: CallHooks) -> Self {
+        self.hooks = hooks;
         self
     }
 

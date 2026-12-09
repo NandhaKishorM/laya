@@ -114,6 +114,10 @@ pub struct LayaOptions {
     /// [`crate::lang_temperatures::resolve_lang_temperatures`] for the rules and the errors. A
     /// router passes it to every engine it builds.
     pub lang_temperatures: crate::lang_temperatures::LangTemperatureTable,
+    /// Hooks installed at construction and the hook policy: Python's `hooks=`, `hooks_raise=`,
+    /// `hooks_concurrent=` and `hooks_timeout=`. An invalid `hooks_timeout` is
+    /// [`crate::LayaError::InvalidHooksTimeout`] when the engine is built. See [`crate::hooks`].
+    pub hooks: crate::hooks::HookSettings,
 }
 
 impl std::fmt::Debug for LayaOptions {
@@ -135,6 +139,7 @@ impl std::fmt::Debug for LayaOptions {
             .field("cache_directory", &self.cache_directory)
             .field("download_progress", &self.download_progress.is_some())
             .field("lang_temperatures", &self.lang_temperatures)
+            .field("hooks", &self.hooks)
             .finish()
     }
 }
@@ -155,6 +160,7 @@ impl Default for LayaOptions {
             cache_directory: None,
             download_progress: None,
             lang_temperatures: Vec::new(),
+            hooks: crate::hooks::HookSettings::default(),
         }
     }
 }

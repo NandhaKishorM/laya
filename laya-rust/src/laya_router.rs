@@ -40,6 +40,10 @@ use crate::answers::LayaResult;
 use crate::batch_prediction::BatchOptions;
 use crate::confidence::apply_confidence_gate;
 use crate::error::{LayaError, Result};
+use crate::hooks::{
+    CallHooks, DispatchPolicy, EngineHooks, HookEvent, HookRef, HookSettings, PredictContext,
+    SkipDefaults, aggregate_usage, compose_hooks, dispatch,
+};
 use crate::language_detection::{LanguageAnalysis, LanguageDetection, prefix_chars, py_strip};
 use crate::laya_engine::{LayaEngine, refuse_null_states};
 use crate::laya_options::{LayaCheckpoint, LayaOptions};
@@ -452,6 +456,12 @@ pub struct LayaRouterOptions {
     /// Build and load every checkpoint immediately, so no request ever pays a cold load. See
     /// [`LayaRouter::preload`].
     pub preload: bool,
+    /// Hooks installed on the router and the hook policy: Python's `Router(hooks=, hooks_raise=,
+    /// hooks_concurrent=, hooks_timeout=)`. They fire for the router's own calls and lifecycle
+    /// events, not for the engines it builds (those take [`LayaOptions::hooks`] through
+    /// `engine_options`). An invalid `hooks_timeout` is [`LayaError::InvalidHooksTimeout`] when the
+    /// router is built. See [`crate::hooks`].
+    pub hooks: HookSettings,
 }
 
 impl Default for LayaRouterOptions {
@@ -462,6 +472,7 @@ impl Default for LayaRouterOptions {
             default: LayaCheckpoint::Multilingual,
             auto_task_detection: false,
             preload: false,
+            hooks: HookSettings::default(),
         }
     }
 }
@@ -495,6 +506,8 @@ pub struct LayaRouter {
     lang_guess: Option<LangGuess>,
     factory: Factory,
     state: Mutex<RouterState>,
+    /// The hooks installed on the router and its hook policy.
+    hooks: EngineHooks,
 }
 
 impl LayaRouter {
@@ -530,6 +543,7 @@ impl LayaRouter {
             default: options.default,
             auto_task_detection: options.auto_task_detection,
             lang_guess: None,
+            hooks: EngineHooks::new(options.hooks)?,
             factory: Box::new(factory),
             state: Mutex::new(RouterState {
                 loaded: HashMap::new(),
@@ -608,20 +622,50 @@ impl LayaRouter {
         self.load_checkpoint(key)
     }
 
+    /// Ports `Router.load`: a resident checkpoint is touched and returned; a built one fires
+    /// `on_evict` for each checkpoint it pushed out, then `on_load`, once the router's lock is
+    /// released (so a hook can call the router) and to the defaults and installed hooks only.
     fn load_checkpoint(&self, key: LayaCheckpoint) -> Result<Arc<dyn LayaPredictor>> {
-        let mut state = self.state.lock().expect("router state mutex poisoned");
-        if let Some(engine) = state.loaded.get(&key) {
-            let engine = Arc::clone(engine);
-            Self::touch(&mut state, key);
-            return Ok(engine);
-        }
-        // The lock is held across the build itself (see the module docs): a second caller asking
-        // for the same checkpoint blocks here rather than racing a duplicate build.
-        let engine = (self.factory)(key, &self.engine_options)?;
-        state.loaded.insert(key, Arc::clone(&engine));
-        state.order.push(key);
-        Self::evict(&mut state);
+        let (engine, evicted) = {
+            let mut state = self.state.lock().expect("router state mutex poisoned");
+            if let Some(engine) = state.loaded.get(&key) {
+                let engine = Arc::clone(engine);
+                Self::touch(&mut state, key);
+                return Ok(engine);
+            }
+            // The lock is held across the build itself (see the module docs): a second caller
+            // asking for the same checkpoint blocks here rather than racing a duplicate build.
+            let engine = (self.factory)(key, &self.engine_options)?;
+            state.loaded.insert(key, Arc::clone(&engine));
+            state.order.push(key);
+            let evicted = Self::evict(&mut state);
+            (engine, evicted)
+        };
+        self.dispatch_lifecycle(HookEvent::Evict, &evicted, "LayaRouter::load")?;
+        self.dispatch_lifecycle(HookEvent::Load, &[key], "LayaRouter::load")?;
         Ok(engine)
+    }
+
+    /// Ports `Router._dispatch_lifecycle`: one context per name (no states or questions, `model`
+    /// the checkpoint), seen by the process-wide defaults and the installed hooks only, under the
+    /// router's own `hooks_raise`, lock and `hooks_timeout`.
+    fn dispatch_lifecycle(
+        &self,
+        event: HookEvent,
+        names: &[LayaCheckpoint],
+        site: &'static str,
+    ) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let policy = self.hooks.policy(&CallHooks::new(), site)?;
+        let active = compose_hooks(&self.hooks.registry.hooks(), &CallHooks::new());
+        for name in names {
+            let mut ctx = PredictContext::new(Vec::new(), QuestionSet::new());
+            ctx.model = Some(name.subdir().to_string());
+            dispatch(&active, event, &mut ctx, &policy)?;
+        }
+        Ok(())
     }
 
     fn touch(state: &mut RouterState, key: LayaCheckpoint) {
@@ -629,11 +673,17 @@ impl LayaRouter {
         state.order.push(key);
     }
 
-    fn evict(state: &mut RouterState) {
+    /// Drops least-recently-used checkpoints until `max_loaded` holds; returns the ones dropped,
+    /// in the order they went.
+    fn evict(state: &mut RouterState) -> Vec<LayaCheckpoint> {
+        let mut evicted = Vec::new();
         while state.order.len() > state.max_loaded {
             let victim = state.order.remove(0);
-            state.loaded.remove(&victim);
+            if state.loaded.remove(&victim).is_some() {
+                evicted.push(victim);
+            }
         }
+        evicted
     }
 
     /// Register an already-built predictor under `name` instead of loading a second copy. Raises
@@ -686,21 +736,69 @@ impl LayaRouter {
         Ok(())
     }
 
-    /// Free one checkpoint, or every checkpoint when `name` is `None`.
+    /// Free one checkpoint, or every checkpoint when `name` is `None`. Each checkpoint that was
+    /// resident fires `on_evict`, least recently used first, after the router's lock is released.
     pub fn unload(&self, name: Option<&str>) -> Result<()> {
-        let mut state = self.state.lock().expect("router state mutex poisoned");
-        match name {
-            None => {
-                state.loaded.clear();
-                state.order.clear();
+        let freed = {
+            let mut state = self.state.lock().expect("router state mutex poisoned");
+            match name {
+                None => {
+                    let freed = state.order.clone();
+                    state.loaded.clear();
+                    state.order.clear();
+                    freed
+                }
+                Some(name) => {
+                    let key = Self::normalise_name(name)?;
+                    let was_loaded = state.loaded.remove(&key).is_some();
+                    state.order.retain(|&k| k != key);
+                    if was_loaded { vec![key] } else { Vec::new() }
+                }
             }
-            Some(name) => {
-                let key = Self::normalise_name(name)?;
-                state.loaded.remove(&key);
-                state.order.retain(|&k| k != key);
-            }
-        }
-        Ok(())
+        };
+        self.dispatch_lifecycle(HookEvent::Evict, &freed, "LayaRouter::unload")
+    }
+
+    /// Installs a hook on this router; it runs after the process-wide defaults and before the
+    /// per-call hooks of every call, and sees the lifecycle events. Returns `self` for chaining.
+    pub fn add_hook(&self, hook: HookRef) -> &Self {
+        self.hooks.registry.add_hook(hook);
+        self
+    }
+
+    /// Removes a hook by identity (`Arc::ptr_eq`), every installed copy. `true` if it was installed.
+    pub fn remove_hook(&self, hook: &HookRef) -> bool {
+        self.hooks.registry.remove_hook(hook)
+    }
+
+    /// Installs `hooks` until the returned guard drops, then removes them again; see
+    /// [`crate::HookRegistry::hooks_installed`].
+    #[must_use = "the hooks are removed when the guard is dropped"]
+    pub fn hooks_installed(
+        &self,
+        hooks: impl IntoIterator<Item = HookRef>,
+    ) -> crate::hooks::HooksInstalled<'_> {
+        self.hooks.registry.hooks_installed(hooks)
+    }
+
+    /// The hooks installed on this router, in order: a copy.
+    pub fn hooks(&self) -> Vec<HookRef> {
+        self.hooks.registry.hooks()
+    }
+
+    /// Whether a failing hook fails the call (`true`) or is warned about (`false`).
+    pub fn hooks_raise(&self) -> bool {
+        self.hooks.raise()
+    }
+
+    /// Whether hook calls of concurrent calls may overlap; `false` serialises them.
+    pub fn hooks_concurrent(&self) -> bool {
+        self.hooks.concurrent()
+    }
+
+    /// The per-hook-call timeout in seconds, if any.
+    pub fn hooks_timeout(&self) -> Option<f64> {
+        self.hooks.timeout()
     }
 
     /// Currently-resident checkpoints, least-recently-used first.
@@ -744,7 +842,7 @@ impl LayaRouter {
         lang_guess: Option<&LangGuess>,
     ) -> Result<RouteDecision> {
         let text = Value::String(std::str::from_utf8(state).unwrap_or("").to_string());
-        self.route_inner(
+        let decision = self.route_inner(
             GuessInput::Bytes(state),
             &text,
             questions,
@@ -752,7 +850,9 @@ impl LayaRouter {
             task,
             lang,
             lang_guess,
-        )
+        )?;
+        // A hook's `states` hold JSON values, so a bytes state reaches `on_route` as its text.
+        self.dispatch_route(decision, &text, questions, &CallHooks::new())
     }
 
     /// [`Self::route`] with Python's per-call `lang_guess` hint.
@@ -773,7 +873,34 @@ impl LayaRouter {
         lang: Option<&str>,
         lang_guess: Option<&LangGuess>,
     ) -> Result<RouteDecision> {
-        self.route_inner(
+        self.route_with_hooks(
+            state,
+            questions,
+            model,
+            task,
+            lang,
+            lang_guess,
+            &CallHooks::new(),
+        )
+    }
+
+    /// [`Self::route_with_lang_guess`] with per-call hooks. Ports `Router.route(hooks=,
+    /// hooks_raise=, hooks_timeout=)`: after the decision is made, `on_route` fires on the
+    /// defaults, the hooks installed on the router and `hooks`, and only when one of them handles
+    /// it ([`crate::Hook::handles`]). A hook may replace `ctx.decision`, and the replacement is
+    /// what comes back. `hooks.hooks_timeout` is checked after the decision, as in Python.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_with_hooks(
+        &self,
+        state: &Value,
+        questions: Option<&QuestionSet>,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        hooks: &CallHooks,
+    ) -> Result<RouteDecision> {
+        let decision = self.route_inner(
             GuessInput::Value(state),
             state,
             questions,
@@ -781,7 +908,28 @@ impl LayaRouter {
             task,
             lang,
             lang_guess,
-        )
+        )?;
+        self.dispatch_route(decision, state, questions, hooks)
+    }
+
+    /// The `on_route` half of `Router.route`: a context over `[state]` carrying the decision.
+    fn dispatch_route(
+        &self,
+        decision: RouteDecision,
+        state: &Value,
+        questions: Option<&QuestionSet>,
+        hooks: &CallHooks,
+    ) -> Result<RouteDecision> {
+        let policy = self.hooks.policy(hooks, "LayaRouter::route")?;
+        let active = compose_hooks(&self.hooks.registry.hooks(), hooks);
+        if !active.iter().any(|hook| hook.handles(HookEvent::Route)) {
+            return Ok(decision);
+        }
+        let mut ctx =
+            PredictContext::new(vec![state.clone()], questions.cloned().unwrap_or_default());
+        ctx.decision = Some(decision);
+        dispatch(&active, HookEvent::Route, &mut ctx, &policy)?;
+        ctx.decision.ok_or_else(no_decision)
     }
 
     /// `Router._route`: `given` is the state as the caller passed it (what a hint callback sees),
@@ -1009,27 +1157,9 @@ impl LayaRouter {
         let state = state.into();
         // Python's `Router.predict` refuses `None` before it routes or loads anything.
         refuse_null_states(std::slice::from_ref(&state))?;
-        let min_confidence = options.min_confidence.as_ref();
-        if let Some(min_confidence) = min_confidence {
-            min_confidence.validate()?;
-        }
-        let decision =
-            self.route_with_lang_guess(&state, Some(questions), model, task, lang, lang_guess)?;
-        let engine = self.load_checkpoint(decision.model)?;
-        // Inference deliberately runs after the `Arc<dyn LayaPredictor>` clone above and outside
-        // any lock: see the module docs on eviction safety.
-        // Python passes `lang` always, and the token budgets only when set; the gate is the
-        // router's own, so the predictor is not handed it.
-        let forwarded = PredictOptions {
-            min_confidence: None,
-            lang: effective_lang(lang, &decision),
-            max_len: options.max_len,
-            head_max_len: options.head_max_len,
-        };
-        let mut results = [engine.predict_with_options(state, questions, &forwarded)?];
-        apply_confidence_gate(&mut results, min_confidence);
-        let [result] = results;
-        Ok(result.with_routing(decision))
+        self.predict_run(
+            state, questions, model, task, lang, lang_guess, options, None,
+        )
     }
 
     /// Route a heterogeneous request batch without loading any checkpoint. Ports
@@ -1040,25 +1170,51 @@ impl LayaRouter {
     /// A request whose state is `null` is refused with [`LayaError::InvalidState`], naming the
     /// request's index as Python does; the first failing request fails the call.
     pub fn route_batch(&self, requests: &[BatchRequest]) -> Result<Vec<RouteDecision>> {
-        requests
-            .iter()
-            .enumerate()
-            .map(|(index, request)| {
-                if request.state.is_null() {
-                    return Err(LayaError::InvalidState(format!(
-                        "request {index} 'state' must not be None; pass a string, dict, or list"
-                    )));
-                }
-                self.route_with_lang_guess(
-                    &request.state,
-                    Some(&request.questions),
-                    request.model.as_deref(),
-                    request.task.as_deref(),
-                    request.lang.as_deref(),
-                    request.lang_guess.as_ref(),
-                )
-            })
-            .collect()
+        self.route_batch_with_hooks(requests, &CallHooks::new())
+    }
+
+    /// [`Self::route_batch`] with per-call hooks. Ports `Router.route_batch(hooks=, hooks_raise=,
+    /// hooks_timeout=)`: each request's decision goes through `on_route` as [`Self::route_with_hooks`]
+    /// runs it, one context per request, when a hook handles it. No requests give an empty list
+    /// before `hooks.hooks_timeout` is looked at.
+    pub fn route_batch_with_hooks(
+        &self,
+        requests: &[BatchRequest],
+        hooks: &CallHooks,
+    ) -> Result<Vec<RouteDecision>> {
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
+        let policy = self.hooks.policy(hooks, "LayaRouter::route_batch")?;
+        let active = compose_hooks(&self.hooks.registry.hooks(), hooks);
+        let has_on_route = active.iter().any(|hook| hook.handles(HookEvent::Route));
+        let mut decisions = Vec::with_capacity(requests.len());
+        for (index, request) in requests.iter().enumerate() {
+            if request.state.is_null() {
+                return Err(LayaError::InvalidState(format!(
+                    "request {index} 'state' must not be None; pass a string, dict, or list"
+                )));
+            }
+            let decision = self.route_inner(
+                GuessInput::Value(&request.state),
+                &request.state,
+                Some(&request.questions),
+                request.model.as_deref(),
+                request.task.as_deref(),
+                request.lang.as_deref(),
+                request.lang_guess.as_ref(),
+            )?;
+            if !has_on_route {
+                decisions.push(decision);
+                continue;
+            }
+            let mut ctx =
+                PredictContext::new(vec![request.state.clone()], (*request.questions).clone());
+            ctx.decision = Some(decision);
+            dispatch(&active, HookEvent::Route, &mut ctx, &policy)?;
+            decisions.push(ctx.decision.ok_or_else(no_decision)?);
+        }
+        Ok(decisions)
     }
 
     /// Route and answer a heterogeneous request batch with minimal model churn. Ports
@@ -1109,10 +1265,14 @@ impl LayaRouter {
         if let Some(min_confidence) = min_confidence {
             min_confidence.validate()?;
         }
-        let decisions = self.route_batch(requests)?;
+        let decisions = self.route_batch_with_hooks(requests, &options.hooks)?;
         if decisions.is_empty() {
             return Ok(Vec::new());
         }
+        let policy = self
+            .hooks
+            .policy(&options.hooks, "LayaRouter::predict_batch")?;
+        let active = compose_hooks(&self.hooks.registry.hooks(), &options.hooks);
 
         // Insertion order keeps cache effects deterministic and collapses an interleaved
         // workload to one load per routed checkpoint for this call.
@@ -1128,88 +1288,153 @@ impl LayaRouter {
         }
 
         // The gate is the router's: the predictors score ungated, whatever the caller asked for.
-        // The language and budgets are each request's own, set per group below.
+        // The language and budgets are each request's own, set per group below. The call's hooks
+        // are the router's; the predictors run with their own installed ones only.
         let ungated = BatchOptions {
             min_confidence: None,
             lang: None,
             max_len: None,
             head_max_len: None,
+            hooks: CallHooks::new(),
             ..options.clone()
         };
         let mut results: Vec<Option<LayaResult>> = Vec::with_capacity(requests.len());
         results.resize_with(requests.len(), || None);
         for (model, indices) in groups {
+            // Outside the try: a failing load raises with no request of the group started.
             let predictor = self.load_checkpoint(model)?;
-            let batcher = predictor.as_batch_predictor().ok_or_else(|| {
-                LayaError::NotSupported(format!(
-                    "the predictor for '{}' has no predict_batch, so a batch cannot share \
-                     forward passes",
-                    model.subdir()
-                ))
-            })?;
+            let mut started: Vec<PredictContext> = Vec::with_capacity(indices.len());
+            let outcome: Result<()> = (|| {
+                // One context per request, built and started the way `predict` does it, so a
+                // start hook sees (and can redact, rewrite or skip) each request before it joins a
+                // shared forward pass.
+                for &index in &indices {
+                    let request = &requests[index];
+                    let mut ctx = PredictContext::new(
+                        vec![request.state.clone()],
+                        (*request.questions).clone(),
+                    );
+                    ctx.decision = Some(decisions[index].clone());
+                    ctx.model = Some(model.subdir().to_string());
+                    ctx.max_len = request.max_len;
+                    ctx.head_max_len = request.head_max_len;
+                    started.push(ctx);
+                    let ctx = started.last_mut().expect("just pushed");
+                    dispatch(&active, HookEvent::PredictStart, ctx, &policy)?;
+                }
 
-            // Order-sensitive at every level: options are positional, so two equal schemas with
-            // different orders must not share a group.
-            // Requests also split on their token budgets, since one forward pass carries one, and
-            // on language, but only for an engine with per-language temperatures: the language is
-            // otherwise unused, and splitting on it would break up a group that shares a pass. The
-            // language is the request's own, else the one detected, compared as written.
-            let has_lang_temperatures = predictor.has_lang_temperatures();
-            type GroupKey = (String, Option<i64>, Option<i64>, Option<String>);
-            let mut question_groups: Vec<(GroupKey, Vec<usize>)> = Vec::new();
-            let mut last: Option<(&Arc<QuestionSet>, String)> = None;
-            for &index in &indices {
-                let request = &requests[index];
-                let questions = &request.questions;
-                let schema = match &last {
-                    Some((seen, key)) if Arc::ptr_eq(seen, questions) => key.clone(),
-                    _ => questions.schema_key(),
-                };
-                last = Some((questions, schema.clone()));
-                let lang_key = if has_lang_temperatures {
-                    request.lang.clone().or_else(|| {
-                        decisions[index]
-                            .detection
-                            .as_ref()
-                            .and_then(|detection| detection.language.clone())
-                    })
-                } else {
-                    None
-                };
-                let key = (schema, request.max_len, request.head_max_len, lang_key);
-                match question_groups.iter_mut().find(|(known, _)| *known == key) {
-                    Some((_, items)) => items.push(index),
-                    None => question_groups.push((key, vec![index])),
+                // Order-sensitive at every level: options are positional, so two equal schemas
+                // with different orders must not share a group. The checkpoint's group is split
+                // again on what the start hooks left, so a rewritten question set or token budget
+                // only applies to its own request; it also splits on language, but only for an
+                // engine with per-language temperatures: the language is otherwise unused, and
+                // splitting on it would break up a group that shares a pass. The language is the
+                // request's own, else the one detected, compared as written.
+                let has_lang_temperatures = predictor.has_lang_temperatures();
+                type GroupKey = (String, Option<i64>, Option<i64>, Option<String>);
+                // (key, [(position in `started`, request index)])
+                let mut question_groups: Vec<(GroupKey, Vec<(usize, usize)>)> = Vec::new();
+                for (position, &index) in indices.iter().enumerate() {
+                    let ctx = &mut started[position];
+                    if let Some(cached) = ctx.results.take() {
+                        // A cache hit short-circuits inference; keep the `routing` key `predict`
+                        // adds, without overwriting a routing the cached result has.
+                        ctx.results = Some(
+                            cached
+                                .into_iter()
+                                .map(|result| keep_routing(result, &decisions[index]))
+                                .collect(),
+                        );
+                        continue;
+                    }
+                    let lang_key = if has_lang_temperatures {
+                        requests[index].lang.clone().or_else(|| {
+                            decisions[index]
+                                .detection
+                                .as_ref()
+                                .and_then(|detection| detection.language.clone())
+                        })
+                    } else {
+                        None
+                    };
+                    let key = (
+                        ctx.questions.schema_key(),
+                        ctx.max_len,
+                        ctx.head_max_len,
+                        lang_key,
+                    );
+                    match question_groups.iter_mut().find(|(known, _)| *known == key) {
+                        Some((_, items)) => items.push((position, index)),
+                        None => question_groups.push((key, vec![(position, index)])),
+                    }
+                }
+
+                for ((_, max_len, head_max_len, lang), items) in question_groups {
+                    let batcher = predictor.as_batch_predictor().ok_or_else(|| {
+                        LayaError::NotSupported(format!(
+                            "the predictor for '{}' has no predict_batch, so a batch cannot \
+                             share forward passes",
+                            model.subdir()
+                        ))
+                    })?;
+                    let grouped = BatchOptions {
+                        lang,
+                        max_len,
+                        head_max_len,
+                        ..ungated.clone()
+                    };
+                    let states: Vec<Value> = items
+                        .iter()
+                        .map(|&(position, _)| started[position].states[0].clone())
+                        .collect();
+                    let questions = started[items[0].0].questions.clone();
+                    let batch = {
+                        // The router already ran the defaults for these requests.
+                        let _skip = SkipDefaults::enter();
+                        batcher.predict_batch(&states, &questions, &grouped)?
+                    };
+                    if batch.len() != items.len() {
+                        return Err(LayaError::Onnx(format!(
+                            "internal error: predict_batch returned {} results for {} states",
+                            batch.len(),
+                            items.len()
+                        )));
+                    }
+                    for (&(position, index), result) in items.iter().zip(batch) {
+                        started[position].results =
+                            Some(vec![result.with_routing(decisions[index].clone())]);
+                    }
+                }
+
+                // Usage is summed here, not while ending, so a malformed result fails the group
+                // like any other error instead of escaping from the end loop.
+                for ctx in &mut started {
+                    if let Some(results) = ctx.results.as_ref() {
+                        ctx.usage = Some(aggregate_usage(results));
+                    }
+                }
+                Ok(())
+            })();
+
+            // The caller gets the failure and no result, so every started request of the group
+            // failed with it, including a cache hit or one whose question group had run.
+            let error = outcome.err();
+            for ctx in &mut started {
+                if let Some(results) = ctx.results.as_mut() {
+                    apply_confidence_gate(results, min_confidence);
                 }
             }
-
-            for ((_, max_len, head_max_len, lang), items) in question_groups {
-                let grouped = BatchOptions {
-                    lang,
-                    max_len,
-                    head_max_len,
-                    ..ungated.clone()
-                };
-                let states: Vec<Value> = items
-                    .iter()
-                    .map(|&index| requests[index].state.clone())
-                    .collect();
-                let batch =
-                    batcher.predict_batch(&states, &requests[items[0]].questions, &grouped)?;
-                if batch.len() != items.len() {
-                    return Err(LayaError::Onnx(format!(
-                        "internal error: predict_batch returned {} results for {} states",
-                        batch.len(),
-                        items.len()
-                    )));
-                }
-                for (&index, result) in items.iter().zip(batch) {
-                    results[index] = Some(result.with_routing(decisions[index].clone()));
-                }
+            self.end_contexts(&active, &mut started, &policy, error)?;
+            for (&index, ctx) in indices.iter().zip(started) {
+                results[index] = Some(
+                    ctx.results
+                        .and_then(|results| results.into_iter().next())
+                        .ok_or_else(index_error)?,
+                );
             }
         }
 
-        let mut results = results
+        results
             .into_iter()
             .map(|result| {
                 result.ok_or_else(|| {
@@ -1218,9 +1443,53 @@ impl LayaRouter {
                     )
                 })
             })
-            .collect::<Result<Vec<_>>>()?;
-        apply_confidence_gate(&mut results, min_confidence);
-        Ok(results)
+            .collect()
+    }
+
+    /// Ports `Router._end_contexts`: finishes each request of a batch the way `predict` finishes
+    /// one. `error` is the failure of the group, if there was one: every context then fails with it
+    /// and gets `on_error` before `on_predict_end`. Contexts end in reverse of the order they
+    /// started, because all of them started before any ends. Every context gets its events even
+    /// when another's hook fails; the first such failure comes back afterwards, and with `error` set
+    /// a hook failure rides on it instead (the last one, as the one shared `__context__` slot of
+    /// Python's error holds). `elapsed_ms` is set on all of them first.
+    fn end_contexts(
+        &self,
+        active: &[HookRef],
+        contexts: &mut [PredictContext],
+        policy: &DispatchPolicy<'_>,
+        error: Option<LayaError>,
+    ) -> Result<()> {
+        let now = std::time::Instant::now();
+        let error_text = error.as_ref().map(ToString::to_string);
+        for ctx in contexts.iter_mut() {
+            ctx.elapsed_ms = Some(now.duration_since(ctx.started_at).as_secs_f64() * 1000.0);
+            if error_text.is_some() {
+                ctx.error = error_text.clone();
+            }
+        }
+        let mut failure = error;
+        let mut first_error: Option<LayaError> = None;
+        for ctx in contexts.iter_mut().rev() {
+            let events: &[HookEvent] = if ctx.error.is_some() {
+                &[HookEvent::Error, HookEvent::PredictEnd]
+            } else {
+                &[HookEvent::PredictEnd]
+            };
+            for &event in events {
+                if let Err(hook_error) = dispatch(active, event, ctx, policy) {
+                    match failure.take() {
+                        Some(error) => failure = Some(error.with_hook_error(hook_error)),
+                        None if first_error.is_none() => first_error = Some(hook_error),
+                        None => {}
+                    }
+                }
+            }
+        }
+        match failure.or(first_error) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// Route once, on the original state, then scan the whole state on the chosen checkpoint with
@@ -1259,23 +1528,154 @@ impl LayaRouter {
         let state = state.into();
         // Python's `Router.predict` refuses `None` before it routes or loads anything.
         refuse_null_states(std::slice::from_ref(&state))?;
-        let decision =
-            self.route_with_lang_guess(&state, Some(questions), model, task, lang, lang_guess)?;
-        let engine = self.load_checkpoint(decision.model)?;
-        // Python hands the scan the explicit language, else the one detected.
-        let options = LongOptions {
-            lang: effective_lang(lang, &decision),
-            ..options.clone()
-        };
-        let scanner = engine.as_long_predictor().ok_or_else(|| {
-            LayaError::NotSupported(format!(
-                "the predictor for '{}' has no predict_long, so a state longer than its window \
-                 cannot be scanned",
-                decision.model.subdir()
-            ))
-        })?;
-        let result = scanner.predict_long(state, questions, &options)?;
-        Ok(result.with_routing(decision))
+        self.predict_run(
+            state,
+            questions,
+            model,
+            task,
+            lang,
+            lang_guess,
+            &PredictOptions::default().hooks(options.hooks.clone()),
+            Some(options),
+        )
+    }
+
+    /// Ports `Router.predict` (which `predict_long` calls with the scan to run in place of
+    /// `system_one`): route, load, `on_predict_start`, inference, then the gate, `on_error` on a
+    /// failure and `on_predict_end` always. `options.hooks` are the per-call hooks; `scan` is
+    /// `predict_long`'s command, run only when no hook answered.
+    ///
+    /// Everything from the routing on is inside the try, as in Python: a failing route or load
+    /// fires `on_error` and `on_predict_end`. The inference runs with the process-wide defaults
+    /// suppressed, since this call already ran them.
+    #[allow(clippy::too_many_arguments)]
+    fn predict_run(
+        &self,
+        state: Value,
+        questions: &QuestionSet,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &PredictOptions,
+        scan: Option<&LongOptions>,
+    ) -> Result<LayaResult> {
+        let min_confidence = options.min_confidence.as_ref();
+        if let Some(min_confidence) = min_confidence {
+            min_confidence.validate()?;
+        }
+        let policy = self.hooks.policy(&options.hooks, "LayaRouter::predict")?;
+        let active = compose_hooks(&self.hooks.registry.hooks(), &options.hooks);
+        let mut ctx = PredictContext::new(vec![state.clone()], questions.clone());
+        ctx.max_len = options.max_len;
+        ctx.head_max_len = options.head_max_len;
+
+        let outcome: Result<()> = (|| {
+            // Per-call hooks apply to the whole call, including on_route inside route().
+            let decision = self.route_with_hooks(
+                &state,
+                Some(questions),
+                model,
+                task,
+                lang,
+                lang_guess,
+                &options.hooks,
+            )?;
+            ctx.decision = Some(decision.clone());
+            ctx.model = Some(decision.model.subdir().to_string());
+            let engine = self.load_checkpoint(decision.model)?;
+
+            // elapsed_ms starts here, after route and load and just before the start hooks.
+            ctx.started_at = std::time::Instant::now();
+            dispatch(&active, HookEvent::PredictStart, &mut ctx, &policy)?;
+            match ctx.results.take() {
+                None => {
+                    let result = {
+                        let _skip = SkipDefaults::enter();
+                        let first = ctx.states.first().cloned().ok_or_else(index_error)?;
+                        match scan {
+                            // After the start chain, not inside it: the scan is the engine's own
+                            // pass, so it is not bounded by `hooks_timeout` and holds no hooks
+                            // lock. It reads the language from `ctx.decision` as the hooks left it.
+                            Some(scan) => {
+                                let scanner = engine.as_long_predictor().ok_or_else(|| {
+                                    LayaError::NotSupported(format!(
+                                        "the predictor for '{}' has no predict_long, so a state \
+                                         longer than its window cannot be scanned",
+                                        decision.model.subdir()
+                                    ))
+                                })?;
+                                let scan = LongOptions {
+                                    lang: lang
+                                        .map(str::to_string)
+                                        .or_else(|| detected_lang(ctx.decision.as_ref())),
+                                    hooks: CallHooks::new(),
+                                    ..scan.clone()
+                                };
+                                let result = scanner.predict_long(first, &ctx.questions, &scan)?;
+                                keep_routing(result, &decision)
+                            }
+                            // Python passes `lang` always, and the token budgets only when set
+                            // (a start hook may have set them); the gate is the router's own.
+                            None => {
+                                let forwarded = PredictOptions {
+                                    min_confidence: None,
+                                    lang: effective_lang(lang, &decision),
+                                    max_len: ctx.max_len,
+                                    head_max_len: ctx.head_max_len,
+                                    ..PredictOptions::default()
+                                };
+                                engine
+                                    .predict_with_options(first, &ctx.questions, &forwarded)?
+                                    .with_routing(decision)
+                            }
+                        }
+                    };
+                    ctx.results = Some(vec![result]);
+                }
+                Some(cached) => {
+                    // A cache hit short-circuits inference, but `predict` still promises a
+                    // `routing` key: add it without overwriting one the cached result has.
+                    ctx.results = Some(
+                        cached
+                            .into_iter()
+                            .map(|result| keep_routing(result, &decision))
+                            .collect(),
+                    );
+                }
+            }
+            Ok(())
+        })();
+
+        let mut failure = None;
+        if let Err(error) = outcome {
+            ctx.error = Some(error.to_string());
+            failure = Some(
+                match dispatch(&active, HookEvent::Error, &mut ctx, &policy) {
+                    Ok(()) => error,
+                    Err(hook_error) => error.with_hook_error(hook_error),
+                },
+            );
+        }
+
+        ctx.elapsed_ms = Some(ctx.started_at.elapsed().as_secs_f64() * 1000.0);
+        if let Some(results) = ctx.results.as_mut() {
+            ctx.usage = Some(aggregate_usage(results));
+            apply_confidence_gate(results, min_confidence);
+        }
+        if let Err(hook_error) = dispatch(&active, HookEvent::PredictEnd, &mut ctx, &policy) {
+            match failure {
+                Some(error) => failure = Some(error.with_hook_error(hook_error)),
+                None => return Err(hook_error),
+            }
+        }
+        match failure {
+            Some(error) => Err(error),
+            None => ctx
+                .results
+                .and_then(|results| results.into_iter().next())
+                .ok_or_else(index_error),
+        }
     }
 }
 
@@ -1368,13 +1768,40 @@ impl LayaLongPredictor for LayaRouter {
 /// The language a call hands the predictor: the explicit `lang`, else the language the routing
 /// detection found (`router.py`'s `effective_lang`). An empty detected language counts as none.
 fn effective_lang(lang: Option<&str>, decision: &RouteDecision) -> Option<String> {
-    lang.map(str::to_string).or_else(|| {
-        decision
-            .detection
-            .as_ref()
-            .and_then(|detection| detection.language.clone())
-            .filter(|language| !language.is_empty())
-    })
+    lang.map(str::to_string)
+        .or_else(|| detected_lang(Some(decision)))
+}
+
+/// The language `decision`'s detection found, if any and not empty.
+fn detected_lang(decision: Option<&RouteDecision>) -> Option<String> {
+    decision
+        .and_then(|decision| decision.detection.as_ref())
+        .and_then(|detection| detection.language.clone())
+        .filter(|language| !language.is_empty())
+}
+
+/// Python's `result.setdefault("routing", dict(decision))`: the decision, unless the result
+/// already carries one.
+fn keep_routing(result: LayaResult, decision: &RouteDecision) -> LayaResult {
+    if result.routing().is_some() {
+        result
+    } else {
+        result.with_routing(decision.clone())
+    }
+}
+
+/// What `results[0]` is in Python when an end hook leaves a call with no result: an `IndexError`
+/// with this text, which is the one a caller sees.
+fn index_error() -> LayaError {
+    LayaError::Onnx("list index out of range".to_string())
+}
+
+/// An `on_route` hook that left `ctx.decision` unset. Python goes on with `None` and fails on the
+/// next subscript; a decision is not optional here, so the call fails where the hook left it.
+fn no_decision() -> LayaError {
+    LayaError::HookFailed(crate::hooks::HookError::new(
+        "on_route left ctx.decision unset; a hook may replace the decision but not remove it",
+    ))
 }
 
 /// Python `repr()` for a string: single-quoted unless the string itself contains a `'` and no

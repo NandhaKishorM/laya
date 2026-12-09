@@ -63,7 +63,9 @@ read, and a file may mix them:
 - `expected` holds one answer per question, the format `laya-evals` reads, so the same file can
   train a checkpoint and evaluate it: a choice label, `true`/`false` for a noul, and a level for a
   score (a fractional level such as `1.5` splits its weight between levels 1 and 2).
-  `--label-smoothing 0.1` moves a tenth of each answer's weight to the other options.
+  `--label-smoothing 0.1` spreads a tenth of each answer's weight uniformly over all K options,
+  the answer's own included, so a noul answer keeps 0.95 (`[0.05, 0.95]`) and a three-option
+  choice keeps 0.9333 (`[0.9333, 0.0333, 0.0333]`).
 - `gold` holds a teacher's probabilities per question, the notebook's schema:
   `{"department": {"probabilities": {"billing": 0.9, "technical": 0.1}}}`. Noul probabilities are
   keyed `"false"`/`"true"` and score probabilities by the level index as a string.

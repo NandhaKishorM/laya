@@ -475,3 +475,26 @@ describe("lang/short unaccented Spanish & Portuguese", () => {
     expect(new Router().route(text, {}).model).toBe("english");
   });
 });
+
+describe("lang/combining-class marks in non-Latin words", () => {
+  it("keeps zero-ccc Indic vowel signs (p0411/devanagari_matras) inside non-Latin words", () => {
+    // U+0941 DEVANAGARI VOWEL SIGN U is category Mn with canonical combining class 0, so Python
+    // keeps it as part of each two-character word "मु" rather than skipping it.
+    const state = "please call मु मु मु मु मु मु now";
+    const got = analyse(state);
+    expect(got.script).toBe("devanagari");
+    expect(got.isEnglish).toBe(false);
+    expect(got.language).toBeNull();
+    expect(new Router().route(state, {}).model).toBe("multilingual");
+  });
+
+  it("still skips non-zero-ccc combining accents so capitalized names do not split", () => {
+    // U+0301 COMBINING ACUTE ACCENT has canonical combining class 230; skipping it keeps
+    // "Владимир" one capitalized run (discarded) instead of splitting out lowercase "мир".
+    const state = "please call Влади\u0301мир about the order";
+    const got = analyse(state);
+    expect(got.script).toBe("latin");
+    expect(got.isEnglish).toBe(true);
+    expect(new Router().route(state, {}).model).toBe("english");
+  });
+});

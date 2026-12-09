@@ -129,6 +129,19 @@ describe("OptionStabilityHook through the local runtime", () => {
     stability.onError(ctx);
   });
 
+  it("preserves list order for array criteria with integer-like labels", async () => {
+    const stability = new OptionStabilityHook({ accept: null, escalate: null, variants: ["reversed"], seed: "n" });
+    const { agent } = semanticAgent({ hooks: [stability] });
+    const result = await agent.predict("state", question(["approve", "10", "reject", "2"]));
+    expect(result.answers.action).toMatchObject({ choice: "approve", reliability: { stability: 1, n_variants: 2 } });
+    const ctx = new PredictContext({ states: ["state"], questions: question(["approve", "10", "reject", "2"]) });
+    stability.onPredictStart(ctx);
+    const variant = ctx.questions["action::rel1"] as QuestionDef;
+    expect(variant.criteria).toEqual(["2", "reject", "10", "approve"]);
+    expect(Object.hasOwn(variant, "option_order")).toBe(false);
+    stability.onError(ctx);
+  });
+
   it("keeps concurrent calls isolated when a hook instance is shared", async () => {
     const stability = hook();
     const { agent } = semanticAgent({ hooks: [stability] });

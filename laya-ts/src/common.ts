@@ -90,10 +90,26 @@ export function serializeState(state: unknown): string {
 export function renderCriterion(v: unknown): string {
   return typeof v === "string" ? v : pyJson(v) ?? String(v);
 }
+export function choiceEntries(crit: unknown): [string, unknown][] {
+  if (crit instanceof Map) {
+    return Array.from(crit.entries(), ([k, v]) => [String(k), v]);
+  }
+  if (Array.isArray(crit)) {
+    const seen = new Set<string>();
+    const out: [string, unknown][] = [];
+    for (const c of crit) {
+      const k = String(c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push([k, null]);
+    }
+    return out;
+  }
+  return Object.entries((crit ?? {}) as Record<string, unknown>);
+}
 export function renderOptions(q: InternalQ): string[] {
   if (q.t === "choice") {
-    const crit = q.crit as Record<string, unknown>;
-    return Object.entries(crit).map(([k, v]) =>
+    return choiceEntries(q.crit).map(([k, v]) =>
       v === null || v === undefined || v === "" ? k : `${k}: ${renderCriterion(v)}`);
   }
   if (q.t === "score") {

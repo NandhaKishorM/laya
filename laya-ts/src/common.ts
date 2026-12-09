@@ -427,6 +427,37 @@ function intFromText(text: string): number | null {
   return negative ? -value : value;
 }
 
+/**
+ * What Python's `str.isspace()` matches (takes U+0085 and leaves out the BOM, unlike JS `\s`).
+ */
+const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const PY_TRIM = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "gu");
+const PY_DIGITS = "(?:\\p{Nd}+(?:_\\p{Nd}+)*)";
+const PY_FLOAT_STRING = new RegExp(
+  `^[+-]?(?:${PY_DIGITS}(?:\\.${PY_DIGITS}?)?|\\.${PY_DIGITS})(?:[eE][+-]?${PY_DIGITS})?$`,
+  "u",
+);
+
+/**
+ * Python's `float()` read of a string, or null for a string `float()` rejects.
+ *
+ * `Number()` diverges in both directions: it reads `"0b11"` / `"0x10"` / `"0o10"` and BOM-padded
+ * strings where `float()` raises, and gives NaN for `"inf"`, `"1_5"`, `"٢"` and U+0085 padding
+ * where `float()` parses a number.
+ */
+export function floatFromText(text: string): number | null {
+  const body = text.replace(PY_TRIM, "");
+  if (/^[+-]?nan$/i.test(body)) return NaN;
+  if (/^[+-]?(?:inf|infinity)$/i.test(body)) return body.startsWith("-") ? -Infinity : Infinity;
+  if (!PY_FLOAT_STRING.test(body)) return null;
+  let ascii = "";
+  for (const ch of body) {
+    if (ch === "_") continue;
+    ascii += DECIMAL_DIGIT.test(ch) ? String(decimalValue(ch)) : ch;
+  }
+  return Number(ascii);
+}
+
 /** Every refusal `checkMaxLoaded` makes names the value the way CPython's `repr` would. */
 function refuseMaxLoaded(v: unknown): never {
   throw new Error(`max_loaded must be a count of checkpoints to keep resident, got ${pyRepr(v)}`);
@@ -634,11 +665,11 @@ export const TEMP_MIN = 0.5, TEMP_MAX = 5.0;
  * `Number()` happened to coerce it. Only a number, or a string that holds one, reaches the clamp.
  */
 export function clampTemperature(t: unknown): number {
-  let f: number;
+  let f: number | null;
   if (typeof t === "number" || typeof t === "bigint") f = Number(t);
-  else if (typeof t === "string" && t.trim() !== "") f = Number(t);
+  else if (typeof t === "string") f = floatFromText(t);
   else return 1.0;
-  if (!Number.isFinite(f)) return 1.0;
+  if (f === null || !Number.isFinite(f)) return 1.0;
   return Math.min(TEMP_MAX, Math.max(TEMP_MIN, f));
 }
 export function tempBucket(qtype: number, k: number): string {
@@ -701,10 +732,8 @@ export interface CalibrationPayload {
 
 /**
  * What Python's `int()` reads from a str: an optional sign, decimal digits of any script with
- * single underscores between, padded with what `str.isspace` calls whitespace (which takes U+0085
- * and leaves out the BOM, unlike JS `\s`).
+ * single underscores between, padded with `PY_SPACE`.
  */
-const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
 const PY_INT_STRING = new RegExp(`^${PY_SPACE}*[+-]?\\p{Nd}+(?:_\\p{Nd}+)*${PY_SPACE}*$`, "u");
 
 /** Python's `isinstance(x, dict)` for a value `JSON.parse` returns. */
@@ -787,7 +816,10 @@ export function readCalibrationPayload(payload: unknown): CalibrationPayload {
  */
 export function temperatureRejected(raw: unknown, applied: number): boolean {
   if (typeof raw === "number" || typeof raw === "bigint") return Number(raw) !== applied;
-  if (typeof raw === "string" && raw.trim() !== "") return Number(raw) !== applied;
+  if (typeof raw === "string") {
+    const f = floatFromText(raw);
+    return f === null || f !== applied;
+  }
   return true;
 }
 

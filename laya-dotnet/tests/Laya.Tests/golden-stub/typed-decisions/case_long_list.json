@@ -1,0 +1,273 @@
+{
+  "name": "long_list",
+  "state": [
+    {
+      "role": "assistant",
+      "content": "Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. "
+    },
+    {
+      "role": "user",
+      "content": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+    }
+  ],
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {
+    "window": 96,
+    "stride": 48
+  },
+  "state_tokens": 244,
+  "effective_window": 96,
+  "effective_stride": 48,
+  "effective_room": 990,
+  "windows": [
+    {
+      "token_start": 0,
+      "token_end": 96,
+      "text": "[{\"role\": \"assistant\", \"content\": \"Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we"
+    },
+    {
+      "token_start": 48,
+      "token_end": 144,
+      "text": " check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we"
+    },
+    {
+      "token_start": 96,
+      "token_end": 192,
+      "text": " check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. \"}, {\"role\": \"user\", \"content\": \"Subject: Double charged on invoice 882"
+    },
+    {
+      "token_start": 144,
+      "token_end": 240,
+      "text": " check the account. Please wait while we check the account. Please wait while we check the account. Please wait while we check the account. \"}, {\"role\": \"user\", \"content\": \"Subject: Double charged on invoice 88213\\n\\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling"
+    },
+    {
+      "token_start": 192,
+      "token_end": 244,
+      "text": "13\\n\\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.\"}]"
+    }
+  ],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "topic": {
+        "type": "choice",
+        "choice": "refund",
+        "probabilities": {
+          "refund": 0.9153,
+          "technical": 0.0084,
+          "other": 0.0762
+        },
+        "confidence": 0.711,
+        "answer_confidence": 0.9153,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 2,
+          "token_start": 96,
+          "token_end": 192,
+          "count": 5
+        }
+      },
+      "urgency": {
+        "type": "score",
+        "score": 0.9581,
+        "legend": {
+          "0": "not urgent",
+          "1": "this week",
+          "2": "today"
+        },
+        "probabilities": {
+          "0": 0.0432,
+          "1": 0.9555,
+          "2": 0.0013
+        },
+        "confidence": 0.8289,
+        "answer_confidence": 0.9555,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 2,
+          "token_start": 96,
+          "token_end": 192,
+          "count": 5
+        }
+      },
+      "cancel": {
+        "type": "noul",
+        "noul": 0.8759,
+        "confidence": 0.8759,
+        "answer_confidence": 0.8759,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 4,
+          "token_start": 192,
+          "token_end": 244,
+          "count": 5
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 1778,
+      "output_tokens": 0,
+      "state_tokens": 436,
+      "state_tokens_dropped": 0,
+      "truncated": 0,
+      "truncated_questions": [],
+      "windows": 5
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 3,
+      "length": 130,
+      "markers": 3,
+      "id_sums": [
+        695638,
+        662824,
+        631637
+      ],
+      "tokens": [
+        126,
+        126,
+        130
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 130,
+      "markers": 3,
+      "id_sums": [
+        677310,
+        644496,
+        613309
+      ],
+      "tokens": [
+        126,
+        126,
+        130
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 130,
+      "markers": 3,
+      "id_sums": [
+        772774,
+        739960,
+        708773
+      ],
+      "tokens": [
+        126,
+        126,
+        130
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 130,
+      "markers": 3,
+      "id_sums": [
+        795854,
+        763040,
+        731853
+      ],
+      "tokens": [
+        126,
+        126,
+        130
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 86,
+      "markers": 3,
+      "id_sums": [
+        608753,
+        575939,
+        544752
+      ],
+      "tokens": [
+        82,
+        82,
+        86
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

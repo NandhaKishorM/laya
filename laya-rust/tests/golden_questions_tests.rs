@@ -4,6 +4,9 @@
 //! [`SequenceBuilder::render_instructions`] agree with the real Python `_to_internal` /
 //! `render_options` pipeline, not just with each other. Also checks `serialized_state` against
 //! [`PythonJson::state`]. This is a Rust-specific addition.
+//!
+//! Reads the stub goldens (`tests/golden-stub`): they record every plain case, and the questions,
+//! their rendering and the serialized state do not depend on the model.
 
 mod common;
 
@@ -26,9 +29,9 @@ fn golden_questions_render_exactly_as_recorded() {
     let mut checked_any = false;
 
     for checkpoint in checkpoints() {
-        let data = CheckpointGoldenData::for_checkpoint(checkpoint);
+        let data = CheckpointGoldenData::for_stub_checkpoint(checkpoint);
         if !data.available() {
-            eprintln!("skip: no golden data for '{checkpoint}'");
+            eprintln!("skip: no stub golden data for '{checkpoint}'");
             continue;
         }
 

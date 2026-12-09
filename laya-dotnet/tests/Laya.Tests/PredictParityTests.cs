@@ -9,7 +9,9 @@ namespace Laya.Tests;
 /// <remarks>
 /// The goldens come from the real <c>laya.Agent.system_one</c> over the same ONNX graph, so any gap
 /// here is this port's, not the model's. Recorded values are rounded to four decimals on both sides,
-/// which is why the tolerances sit a little above 1e-4 rather than at zero.
+/// which is why the tolerances sit a little above 1e-4 rather than at zero. Only the
+/// <see cref="SplitLayoutSubset"/> is replayed here; every other case, the refusals included, is replayed on the
+/// parity stub (<see cref="ParityStubTests"/>).
 /// </remarks>
 [Collection(AllEnginesCollection.Name)]
 public sealed partial class PredictParityTests(AllEnginesFixture fixture)
@@ -23,8 +25,9 @@ public sealed partial class PredictParityTests(AllEnginesFixture fixture)
     // ── cross-checkpoint theory data ──────────────────────────────────────────
 
     /// <summary>
-    /// All success cases across every checkpoint whose golden data is available, each paired
-    /// with its checkpoint. Cases for checkpoints without golden data are omitted.
+    /// The <see cref="SplitLayoutSubset"/> success cases of every checkpoint whose golden data is available, each
+    /// paired with its checkpoint; cases outside the subset are not listed at all (never skipped). The goldens also
+    /// hold the router cases, which only the router end-to-end tests read.
     /// </summary>
     public static IEnumerable<object[]> AllSuccessCases() =>
         from c in TestArtifacts.ParityCheckpoints
@@ -32,42 +35,21 @@ public sealed partial class PredictParityTests(AllEnginesFixture fixture)
         // Kind is null for a standard parity case; a "shortlist" case's `result` comes from
         // predict_shortlist over a reduced criteria set, so it is not comparable to a plain
         // engine.Predict over the full (unreduced) criteria recorded in its `questions` — see
-        // ShortlistEndToEndTests instead.
+        // ParityStubTests.ReplaysShortlistCase instead.
         from info in GoldenData.For(c).Index.Where(i => i.Kind is null && !i.ExpectsError)
-        select new object[] { c, info };
-
-    /// <summary>All error cases across every checkpoint whose golden data is available.</summary>
-    public static IEnumerable<object[]> AllErrorCases() =>
-        from c in TestArtifacts.ParityCheckpoints
-        where GoldenData.For(c).Available
-        from info in GoldenData.For(c).Index.Where(i => i.Kind is null && i.ExpectsError)
+        where SplitLayoutSubset.Contains(info)
         select new object[] { c, info };
 
     /// <summary>
-    /// The <see cref="SplitLayoutSubset"/> of <see cref="AllSuccessCases"/>, for the split ONNX
-    /// layout. The golden answers are recorded once per checkpoint (not once per layout), so the
-    /// same expected values apply: the split graph is mathematically the fused graph cut in two,
-    /// not a different model. Cases outside the subset are not listed at all (never skipped).
-    /// Skips per-checkpoint at run time via <see cref="AllEnginesFixture.RequireSplit"/>
+    /// The same cases for the split ONNX layout. The golden answers are recorded once per checkpoint (not once per
+    /// layout), so the same expected values apply: the split graph is mathematically the fused graph cut in two,
+    /// not a different model. Skips per-checkpoint at run time via <see cref="AllEnginesFixture.RequireSplit"/>
     /// when <c>&lt;repo&gt;/onnx-split/&lt;checkpoint&gt;</c> is absent, exactly like the fused
     /// theories below skip when <c>onnx/&lt;checkpoint&gt;</c> is absent.
     /// </summary>
-    public static IEnumerable<object[]> AllSuccessCasesSplit() =>
-        AllSuccessCases().Where(values => SplitLayoutSubset.Contains((GoldenCaseInfo)values[1]));
-
-    /// <summary>Structured score levels whose legend must retain the exact rendered JSON text.</summary>
-    public static IEnumerable<object[]> StructuredScoreCases() =>
-        AllSuccessCases().Where(values => ((GoldenCaseInfo)values[1]).Name == "criterion_shapes");
+    public static IEnumerable<object[]> AllSuccessCasesSplit() => AllSuccessCases();
 
     // ── theory tests ──────────────────────────────────────────────────────────
-
-    [Theory]
-    [MemberData(nameof(StructuredScoreCases))]
-    public void StructuredScoreLegendsAreRenderedText(LayaCheckpoint checkpoint, GoldenCaseInfo info)
-    {
-        // Fused only: rendered legend text does not depend on the artifact layout.
-        ReproducesTheRecordedAnswers(checkpoint, info);
-    }
 
     [Theory]
     [MemberData(nameof(AllSuccessCases))]
@@ -180,25 +162,6 @@ public sealed partial class PredictParityTests(AllEnginesFixture fixture)
                     throw new InvalidOperationException($"{where}: unexpected type {got.Type}");
             }
         }
-    }
-
-    [Theory]
-    [MemberData(nameof(AllErrorCases))]
-    public void RejectsTheSameQuestionsPythonRejects(LayaCheckpoint checkpoint, GoldenCaseInfo info)
-    {
-        var engine = fixture.Require(checkpoint);
-        var golden = GoldenData.For(checkpoint);
-        using var doc = golden.Load(info);
-        var root = doc.RootElement;
-
-        var state     = GoldenData.ToClr(root.GetProperty("state"));
-        var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-
-        var options = CallOptions.Predict(root);
-        var error = Assert.Throws<ArgumentException>(() => engine.Predict(state, questions, options));
-        // ArgumentException appends the parameter name, so the recorded text is a prefix of the
-        // message rather than all of it.
-        Assert.StartsWith(root.GetProperty("error_message").GetString()!, error.Message, StringComparison.Ordinal);
     }
 
     // ── fact tests (multilingual checkpoint) ─────────────────────────────────

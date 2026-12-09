@@ -1,0 +1,426 @@
+{
+  "name": "long_special_tokens",
+  "state": "The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos> [MASK] <mask> and emojis 😀 🚀. ",
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {
+    "window": 64,
+    "batch_size": 2
+  },
+  "state_tokens": 421,
+  "effective_window": 64,
+  "effective_stride": 32,
+  "effective_room": 478,
+  "windows": [
+    {
+      "token_start": 0,
+      "token_end": 64,
+      "text": "The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <"
+    },
+    {
+      "token_start": 32,
+      "token_end": 96,
+      "text": "[CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <e"
+    },
+    {
+      "token_start": 64,
+      "token_end": 128,
+      "text": "bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <"
+    },
+    {
+      "token_start": 96,
+      "token_end": 160,
+      "text": "os>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and em"
+    },
+    {
+      "token_start": 128,
+      "token_end": 192,
+      "text": "mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀"
+    },
+    {
+      "token_start": 160,
+      "token_end": 224,
+      "text": "ojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀."
+    },
+    {
+      "token_start": 192,
+      "token_end": 256,
+      "text": " 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes "
+    },
+    {
+      "token_start": 224,
+      "token_end": 288,
+      "text": " The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <"
+    },
+    {
+      "token_start": 256,
+      "token_end": 320,
+      "text": "[CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <e"
+    },
+    {
+      "token_start": 288,
+      "token_end": 352,
+      "text": "bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <"
+    },
+    {
+      "token_start": 320,
+      "token_end": 384,
+      "text": "os>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and em"
+    },
+    {
+      "token_start": 352,
+      "token_end": 416,
+      "text": "mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀"
+    },
+    {
+      "token_start": 384,
+      "token_end": 421,
+      "text": "ojis 😀 🚀. The text includes [CLS] [SEP] <bos> <eos>   <mask> and emojis 😀 🚀. "
+    }
+  ],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "topic": {
+        "type": "choice",
+        "choice": "refund",
+        "probabilities": {
+          "refund": 0.9153,
+          "technical": 0.0084,
+          "other": 0.0762
+        },
+        "confidence": 0.711,
+        "answer_confidence": 0.9153,
+        "action": {
+          "act_probability": 1.0
+        },
+        "window": {
+          "index": 0,
+          "token_start": 0,
+          "token_end": 64,
+          "count": 13
+        }
+      },
+      "urgency": {
+        "type": "score",
+        "score": 0.0601,
+        "legend": {
+          "0": "not urgent",
+          "1": "this week",
+          "2": "today"
+        },
+        "probabilities": {
+          "0": 0.9693,
+          "1": 0.0013,
+          "2": 0.0294
+        },
+        "confidence": 0.8701,
+        "answer_confidence": 0.9693,
+        "action": {
+          "act_probability": 1.0
+        },
+        "window": {
+          "index": 12,
+          "token_start": 384,
+          "token_end": 421,
+          "count": 13
+        }
+      },
+      "cancel": {
+        "type": "noul",
+        "noul": 0.8759,
+        "confidence": 0.8759,
+        "answer_confidence": 0.8759,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 0,
+          "token_start": 0,
+          "token_end": 64,
+          "count": 13
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 3637,
+      "output_tokens": 0,
+      "state_tokens": 805,
+      "state_tokens_dropped": 0,
+      "truncated": 0,
+      "truncated_questions": [],
+      "windows": 13
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        1165831,
+        1133017,
+        1101830,
+        1196863,
+        1164049,
+        1132862
+      ],
+      "tokens": [
+        94,
+        94,
+        98,
+        94,
+        94,
+        98
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        1146147,
+        1113333,
+        1082146,
+        1121689,
+        1088875,
+        1057688
+      ],
+      "tokens": [
+        94,
+        94,
+        98,
+        94,
+        94,
+        98
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        1134004,
+        1101190,
+        1070003,
+        1143564,
+        1110750,
+        1079563
+      ],
+      "tokens": [
+        94,
+        94,
+        98,
+        94,
+        94,
+        98
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        1087430,
+        1054616,
+        1023429,
+        1165701,
+        1132887,
+        1101700
+      ],
+      "tokens": [
+        94,
+        94,
+        98,
+        94,
+        94,
+        98
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        1196863,
+        1164049,
+        1132862,
+        1146147,
+        1113333,
+        1082146
+      ],
+      "tokens": [
+        94,
+        94,
+        98,
+        94,
+        94,
+        98
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 98,
+      "markers": 3,
+      "id_sums": [
+        1121689,
+        1088875,
+        1057688,
+        1134004,
+        1101190,
+        1070003
+      ],
+      "tokens": [
+        94,
+        94,
+        98,
+        94,
+        94,
+        98
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 71,
+      "markers": 3,
+      "id_sums": [
+        846918,
+        814104,
+        782917
+      ],
+      "tokens": [
+        67,
+        67,
+        71
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

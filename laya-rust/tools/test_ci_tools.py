@@ -243,7 +243,7 @@ class SelfCheckTests(unittest.TestCase):
 
 
 class FamilyFilterTests(unittest.TestCase):
-    """--family: the CI shards each regenerate only the case families they replay."""
+    """--family: record only some families of the cases."""
 
     def setUp(self):
         import dump_golden
@@ -253,11 +253,12 @@ class FamilyFilterTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.tmp_dir = Path(self.tmp.name)
 
-    def record(self, families=None, out=None):
-        """Run dump_golden.run_checkpoint with every model-backed step replaced by a stub."""
+    def record(self, families=None, out=None, name="onnx", subset_only=False):
+        """Run dump_golden.run_checkpoint with every model-backed step replaced by a stub. Unless `subset_only`,
+        every case is kept (as the stub records them), so the family filter is tested on its own."""
         dump = self.dump
         out = out or self.tmp_dir / "out"
-        (self.tmp_dir / "onnx").mkdir(exist_ok=True)
+        (self.tmp_dir / name).mkdir(exist_ok=True)
         class Tok(types.SimpleNamespace):
             def __call__(self, *args, **kwargs):
                 return {"input_ids": []}
@@ -270,10 +271,13 @@ class FamilyFilterTests(unittest.TestCase):
             stack.enter_context(patch.object(dump, "build_agent", return_value=agent))
             stack.enter_context(patch.object(dump, "self_check", return_value={}))
             # Every recorder, so a case family added later (tournament, calibration, ...) is stubbed too.
-            recorders = sorted(n for n in vars(dump) if n.startswith("record_") and callable(getattr(dump, n)))
-            for name in recorders + ["build_repr_probe"]:
-                stack.enter_context(patch.object(dump, name, side_effect=stub))
-            dump.run_checkpoint(str(self.tmp_dir / "onnx"), str(out), families)
+            recorders = sorted(n for n in vars(dump)
+                               if n.startswith("record_") and n != "record_index" and callable(getattr(dump, n)))
+            for fn in recorders + ["build_repr_probe"]:
+                stack.enter_context(patch.object(dump, fn, side_effect=stub))
+            if not subset_only:
+                stack.enter_context(patch.object(dump, "real_weights_wanted", return_value=True))
+            dump.run_checkpoint(str(self.tmp_dir / name), str(out), families)
         with open(out / "index.json", encoding="utf-8") as f:
             index = json.load(f)
         with open(out / "meta.json", encoding="utf-8") as f:
@@ -358,6 +362,248 @@ class FamilyFilterTests(unittest.TestCase):
         _, _, meta = self.record(None, out)
         self.assertNotIn("families", meta)
         self.assertEqual(everything, sorted(p.name for p in out.glob("case_*.json")))
+
+
+
+    def test_a_full_recording_removes_case_files_its_index_no_longer_names(self):
+        out = self.tmp_dir / "out"
+        out.mkdir()
+        (out / "case_left_the_subset.json").write_text("{}")
+        _, index, _ = self.record(None, out)
+        on_disk = sorted(p.name for p in out.glob("case_*.json"))
+        self.assertEqual(on_disk, sorted(entry["file"] for entry in index))
+
+
+class RealWeightsSubsetTests(unittest.TestCase):
+    """With real weights only the named subset is recorded, no error case among it (one list, also read by the Rust tests)."""
+
+    def setUp(self):
+        self.family = FamilyFilterTests("test_selection_parsing")
+        self.family.setUp()
+        self.addCleanup(self.family.tmp.cleanup)
+
+    def names(self, index):
+        return {e["name"] for e in index}
+
+    def test_every_family_records_only_the_subset_and_no_error_case(self):
+        dump = self.family.dump
+        subset = {"standard": {"quickstart", "dict_state", "list_state", "single_option", "many_options",
+                               "sample_app_english", "sample_app_hindi"},
+                  "batch": {"batch_one_state", "batch_sort_partial_window", "batch_sorted"},
+                  "long": {"long_punctuation", "long_list"}}
+        for family, names in subset.items():
+            self.assertEqual(names, dump.subset_names(family))
+            _, index, _ = self.family.record([family], self.family.tmp_dir / family, subset_only=True)
+            self.assertEqual(names, self.names(index))
+        _, everything, _ = self.family.record(None, self.family.tmp_dir / "all", subset_only=True)
+        self.assertEqual(set().union(*subset.values()), self.names(everything))
+        self.assertFalse(any(e["expects_error"] for e in everything))
+        # Without the subset (the stub) the same recording holds the error cases of every kind.
+        _, stub_like, _ = self.family.record(None, self.family.tmp_dir / "stub")
+        self.assertTrue({"batch", "long"} <= {e.get("kind") for e in stub_like if e["expects_error"]})
+        self.assertTrue(any(e["expects_error"] and "kind" not in e for e in stub_like))
+
+    def test_the_subset_file_names_every_family_once(self):
+        with open(Path(__file__).resolve().parents[1] / "tests" / "real_weights_subset.json", encoding="utf-8") as f:
+            doc = json.load(f)
+        cases = doc["cases"]
+        names = [c["name"] for c in cases]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual({"standard", "batch", "long"}, {c["family"] for c in cases})
+        self.assertNotIn("router", doc)
+        # The sample app's two states are plain standard cases, recorded for every checkpoint.
+        dump = FamilyFilterTests("test_selection_parsing")
+        dump.setUp()
+        self.addCleanup(dump.tmp.cleanup)
+        plain = {c["name"] for c in dump.dump.CASES}
+        self.assertTrue({"sample_app_english", "sample_app_hindi"} <= plain & set(names))
+
+
+class StubTests(unittest.TestCase):
+    """--stub: every family on the real agents over Go's stub session, with no graph."""
+
+    def setUp(self):
+        import dump_golden
+
+        self.dump = dump_golden
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_dir = Path(self.tmp.name)
+
+    def test_the_stub_is_go_s_formula_over_the_ids_the_mask_keeps(self):
+        import numpy as np
+
+        log = []
+        feed = {"input_ids": np.array([[5, 6, 7, 99]], dtype=np.int64),
+                "attention_mask": np.array([[1, 1, 1, 0]], dtype=np.int64),
+                "marker_pos": np.array([[0, 2, 9]], dtype=np.int64),
+                "marker_mask": np.array([[True, True, False]]), "qtype": np.array([1], dtype=np.int64)}
+        logits, acts = self.dump.stub_session_factory()(log).run(["logits", "act_logits"], feed)
+        # s = 5 + 6 + 7 = 18: ((18 + 31j) % 97 - 48) / 8 and ((18 + 17c) % 97 - 48) / 8
+        self.assertEqual([[-3.75, 0.125, 4.0]], logits.tolist())
+        self.assertEqual([[-3.75, -1.625]], acts.tolist())
+        self.assertEqual(np.float32, logits.dtype)
+        self.assertEqual([{"rows": 1, "length": 4, "markers": 3, "id_sums": [18], "tokens": [3],
+                           "marker_sums": [2], "qtypes": [1]}], log)
+
+    def test_port_vectors_carry_the_feeds_and_what_the_stub_answered(self):
+        vectors = self.dump.stub_port_vectors()
+        self.assertGreaterEqual(len(vectors), 5)
+        for v in vectors:
+            self.assertEqual(len(v["input_ids"]), len(v["logits"]))
+            self.assertEqual(len(v["input_ids"]), v["call"]["rows"])
+            self.assertTrue(all(len(row) == 2 for row in v["act_logits"]))
+
+    def test_the_agent_is_the_real_one_and_the_patch_does_not_outlive_it(self):
+        import onnxruntime
+        from laya.onnx_agent import ONNXAgent
+
+        checkpoint = self.tmp_dir / "checkpoint"
+        (checkpoint / "tokenizer").mkdir(parents=True)
+        (checkpoint / "rl_agent_config.json").write_text('{"temperature": [1.0, 2.0, 3.0]}', encoding="utf-8")
+        real = onnxruntime.InferenceSession
+        log = []
+        with patch("transformers.AutoTokenizer.from_pretrained", return_value=types.SimpleNamespace()):
+            agent = self.dump.build_stub_agent(str(checkpoint), log)
+        self.assertIsInstance(agent, ONNXAgent)
+        self.assertIs(real, onnxruntime.InferenceSession)
+        self.assertEqual([1.0, 2.0, 3.0], agent.temperature)
+        self.assertEqual([], log)
+
+    def test_the_plain_agent_feeds_the_stub_what_the_graph_would_get(self):
+        import torch
+
+        log = []
+        onnx = types.SimpleNamespace(cfg={}, tok=None, temperature=[1.0], temperature_by_options={},
+                                     session=self.dump.stub_session_factory()(log))
+        agent = self.dump.build_stub_plain_agent(onnx)
+        self.assertIsInstance(agent, self.dump.Agent)
+        logits, acts = agent.model(torch.tensor([[5, 6, 7]]), torch.tensor([[1, 1, 1]]), torch.tensor([[0]]),
+                                   torch.tensor([[True]]), torch.tensor([0]))
+        # One marker is padded to the graph's minimum of two before the session sees it.
+        self.assertTrue(agent.model.padded_markers)
+        self.assertEqual([[-3.75, 0.125]], logits.tolist())
+        self.assertEqual([2], [call["markers"] for call in log])
+        self.assertEqual([-3.75, -1.625], acts.tolist()[0])
+        self.assertEqual(18, int(agent.model.last["feeds"]["input_ids"].sum()))
+
+    def test_every_case_is_recorded_ok_and_error_with_the_call_log(self):
+        dump = self.dump
+        seen = []
+
+        def plain(name):
+            def record(agent, case, *args):
+                seen.append((name, case["name"], args))
+                return {"name": case["name"]}
+
+            return record
+
+        def batch(onnx, session, case, expects_error=False, log=None):
+            seen.append(("batch", case["name"], (expects_error,)))
+            return {"name": case["name"], "stub_calls": []}
+
+        tok = types.SimpleNamespace(pad_token_id=0, cls_token_id=1, sep_token_id=2, mask_token_id=3,
+                                    unk_token_id=4, mask_token="m")
+        onnx = types.SimpleNamespace(cfg={}, tok=tok, temperature=[1.0], temperature_by_options={},
+                                     session=types.SimpleNamespace(run=lambda *a: None))
+        out = self.tmp_dir / "stub"
+        out.mkdir()
+        (out / "case_stale.json").write_text("{}", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(dump, "build_stub_agent", return_value=onnx))
+            stack.enter_context(patch.object(dump, "build_stub_plain_agent", return_value="agent"))
+            for fn, name in (("record_case", "plain"), ("record_error_case", "error"),
+                             ("record_shortlist_case", "shortlist"), ("record_long_case", "long")):
+                stack.enter_context(patch.object(dump, fn, side_effect=plain(name)))
+            stack.enter_context(patch.object(dump, "record_batch_on", side_effect=batch))
+            dump.run_stub_checkpoint(str(self.tmp_dir), str(out))
+        self.assertFalse((out / "case_stale.json").exists())
+        index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+        # Nothing is left out: not an error case, not a case of any family.
+        every = (dump.CASES + dump.ERROR_CASES + dump.SHORTLIST_E2E_CASES + dump.LONG_CASES + dump.LONG_ERROR_CASES
+                 + dump.BATCH_CASES + dump.BATCH_ERROR_CASES + dump.MIN_CONFIDENCE_CASES
+                 + dump.MIN_CONFIDENCE_ERROR_CASES + dump.LANG_CASES + dump.BUDGET_CASES + dump.BUDGET_ERROR_CASES
+                 + dump.LANG_BATCH_CASES + dump.LANG_BATCH_ERROR_CASES + dump.LANG_LONG_CASES)
+        self.assertEqual(sorted(c["name"] for c in every), sorted(e["name"] for e in index))
+        self.assertEqual(len(every), len(seen))
+        errors = dump.ERROR_CASES + dump.BATCH_ERROR_CASES + dump.LONG_ERROR_CASES + dump.LANG_BATCH_ERROR_CASES + \
+            dump.MIN_CONFIDENCE_ERROR_CASES + dump.BUDGET_ERROR_CASES
+        self.assertEqual(len(errors), sum(e["expects_error"] for e in index))
+        self.assertEqual({None, "long", "batch", "shortlist"}, {e.get("kind") for e in index})
+        kinds = {case: name for name, case, _ in seen}
+        self.assertEqual("shortlist", kinds["shortlist_many_options"])
+        recorded = {c["name"]: json.loads((out / c["file"]).read_text(encoding="utf-8")) for c in index}
+        # Every recording carries the calls its case made.
+        self.assertTrue(all("stub_calls" in rec for rec in recorded.values()))
+        meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(3, meta["special_tokens"]["mask_id"])
+
+    def test_a_case_records_only_the_calls_it_made(self):
+        log = [{"rows": 99}]
+
+        def record(agent, case):
+            log.append({"rows": 1})
+            return {"name": case["name"]}
+
+        with patch.object(self.dump, "record_case", side_effect=record):
+            recorders = self.dump.stub_recorders("agent", "onnx", "session", log)
+            rec = recorders.plain({"name": "x"})
+        # The log is cleared before the case runs, so only this case's calls are kept.
+        self.assertEqual([{"rows": 1}], rec["stub_calls"])
+        with patch.object(self.dump, "record_error_case", return_value={"name": "y"}):
+            self.assertEqual([], self.dump.stub_recorders("agent", "onnx", "session", log).error({"name": "y"})["stub_calls"])
+
+    def test_a_batch_error_case_records_the_calls_it_made(self):
+        log = [{"rows": 99}]
+
+        def predict_batch(*args, **kwargs):
+            log.append({"rows": 1})
+            raise ValueError("no")
+
+        onnx = types.SimpleNamespace(cfg={}, predict_batch=predict_batch)
+        session = types.SimpleNamespace(runs=[])
+        case = {"name": "x", "states": ["s"], "questions": {}, "error_type": "ValueError"}
+        with patch.object(self.dump, "with_lang_temperatures"):
+            rec = self.dump.record_batch_on(onnx, session, case, True, log)
+        self.assertEqual("ValueError", rec["error_type"])
+        # The log is cleared before the case runs, so only this case's calls are kept.
+        self.assertEqual([{"rows": 1}], rec["stub_calls"])
+
+    def test_regen_stages_config_and_tokenizer_and_runs_the_stub_dump(self):
+        model_dir = self.tmp_dir / "snapshot"
+        (model_dir / "tokenizer").mkdir(parents=True)
+        (model_dir / "rl_agent_config.json").write_text("{}", encoding="utf-8")
+        (model_dir / "tokenizer" / "tokenizer.json").write_text("{}", encoding="utf-8")
+        with patch.object(regen, "snapshot", return_value=str(model_dir)) as snapshot, patch.object(
+            regen, "run"
+        ) as run:
+            regen.regen_stub_checkpoint("english", str(self.tmp_dir / "root"), "revision")
+        # Only the config and the tokenizer are fetched: no weights, no export.
+        self.assertEqual(regen.STUB_FILES, snapshot.call_args.args[2])
+        self.assertNotIn("model.safetensors", regen.STUB_FILES)
+        staged = self.tmp_dir / "root" / "onnx-stub" / "english"
+        self.assertTrue((staged / "rl_agent_config.json").is_file())
+        self.assertTrue((staged / "tokenizer" / "tokenizer.json").is_file())
+        cmd = run.call_args.args[0]
+        self.assertIn("dump_golden.py", cmd[1])
+        self.assertEqual(["--checkpoint", "english", "--stub", "--onnx", str(staged)], cmd[2:])
+
+    def test_regen_stub_selects_checkpoints_and_refuses_what_it_cannot_do(self):
+        with patch("sys.argv", ["regen", "--stub", "--checkpoint", "multilingual"]), patch.object(
+            regen, "regen_stub_checkpoint"
+        ) as one, patch.object(regen, "regen_checkpoint") as real:
+            self.assertEqual(0, regen.main())
+        self.assertEqual(["multilingual"], [c.args[0] for c in one.call_args_list])
+        real.assert_not_called()
+        with patch("sys.argv", ["regen", "--stub"]), patch.object(regen, "regen_stub_checkpoint") as one:
+            self.assertEqual(0, regen.main())
+        self.assertEqual(regen.CHECKPOINTS, [c.args[0] for c in one.call_args_list])
+        for extra in (["--family", "batch"], ["--force-export"], ["--checkpoint", "routing"]):
+            with self.subTest(extra=extra), patch("sys.argv", ["regen", "--stub"] + extra), patch.object(
+                regen, "regen_stub_checkpoint"
+            ) as one, contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                regen.main()
+            one.assert_not_called()
 
 
 if __name__ == "__main__":

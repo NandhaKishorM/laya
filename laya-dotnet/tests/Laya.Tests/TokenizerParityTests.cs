@@ -18,17 +18,6 @@ public sealed class TokenizerParityTests
     /// <summary>All checkpoints to test against, one theory case per enum value.</summary>
     public static TheoryData<LayaCheckpoint> Checkpoints => new(TestArtifacts.ParityCheckpoints);
 
-    /// <summary>
-    /// Cross-product of every checkpoint with every success case in its golden data. Cases for a
-    /// checkpoint are omitted entirely when its golden data has not been generated yet.
-    /// </summary>
-    public static IEnumerable<object[]> CheckpointCases() =>
-        from c in TestArtifacts.ParityCheckpoints
-        where GoldenData.For(c).Available
-        // Kind is null for a standard parity case; see the comment in PredictParityTests.
-        from info in GoldenData.For(c).Index.Where(i => i.Kind is null && !i.ExpectsError)
-        select new object[] { c, info };
-
     [Theory]
     [MemberData(nameof(Checkpoints))]
     public void SpecialTokenIdsMatchTheRecordedValues(LayaCheckpoint checkpoint)
@@ -97,58 +86,5 @@ public sealed class TokenizerParityTests
         var artifacts = TestArtifacts.For(checkpoint);
         using var tok = new HfTokenizer(artifacts.RequireTokenizer());
         Assert.Empty(tok.Encode(""));
-    }
-
-    [Theory]
-    [MemberData(nameof(CheckpointCases))]
-    public void BuildsTheRecordedSequenceForEveryQuestion(LayaCheckpoint checkpoint, GoldenCaseInfo info)
-    {
-        var artifacts = TestArtifacts.For(checkpoint);
-        var golden    = GoldenData.For(checkpoint);
-        using var tok = new HfTokenizer(artifacts.RequireTokenizer());
-        using var doc = golden.Load(info);
-        var root      = doc.RootElement;
-        var state     = GoldenData.ToClr(root.GetProperty("state"));
-        var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-        var maxLen     = golden.Meta.GetProperty("max_len").GetInt32();
-        var headMaxLen = golden.Meta.GetProperty("head_max_len").GetInt32();
-        // A case that passes its own token budget was recorded with it (Python: system_one(max_len=...)).
-        if (root.TryGetProperty("options", out var options))
-        {
-            maxLen     = CallOptions.Budget(options, "max_len") ?? maxLen;
-            headMaxLen = CallOptions.Budget(options, "head_max_len") ?? headMaxLen;
-        }
-
-        foreach (var recorded in root.GetProperty("per_question").EnumerateArray())
-        {
-            var id       = recorded.GetProperty("id").GetString()!;
-            var question = questions[id];
-
-            // The rendered option strings come first: they are the readable form of the divergence,
-            // so a mismatch here explains a mismatch in the ids below.
-            Assert.Equal([.. recorded.GetProperty("options").EnumerateArray().Select(e => e.GetString()!)],
-                         SequenceBuilder.RenderOptions(question));
-            Assert.Equal(recorded.GetProperty("instructions").GetString(),
-                         SequenceBuilder.RenderInstructions(question));
-
-            var (ids, markers) = SequenceBuilder.Build(tok, state, question, maxLen, headMaxLen);
-            Assert.Equal(GoldenData.Ints(recorded.GetProperty("markers")), markers);
-            Assert.Equal(GoldenData.Ints(recorded.GetProperty("input_ids")), ids);
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(CheckpointCases))]
-    public void SerializesStateExactlyAsPythonDoes(LayaCheckpoint checkpoint, GoldenCaseInfo info)
-    {
-        // State serialization is checkpoint-independent (it is the same JSON serializer for all),
-        // but exercising it across checkpoints gives coverage over diverse state shapes in the
-        // golden corpus of every checkpoint.
-        _ = TestArtifacts.For(checkpoint); // not needed here, but keeps the method signature consistent
-        var golden = GoldenData.For(checkpoint);
-        using var doc = golden.Load(info);
-        var root  = doc.RootElement;
-        var state = GoldenData.ToClr(root.GetProperty("state"));
-        Assert.Equal(root.GetProperty("serialized_state").GetString(), PythonJson.State(state));
     }
 }

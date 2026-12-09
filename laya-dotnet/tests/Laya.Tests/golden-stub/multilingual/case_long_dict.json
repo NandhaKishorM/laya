@@ -1,0 +1,206 @@
+{
+  "name": "long_dict",
+  "state": {
+    "notes": "Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. ",
+    "message": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+  },
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {
+    "window": 96
+  },
+  "state_tokens": 157,
+  "effective_window": 96,
+  "effective_stride": 48,
+  "effective_room": 990,
+  "windows": [
+    {
+      "token_start": 0,
+      "token_end": 96,
+      "text": " {\"notes\": \"Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. \", \"message\":"
+    },
+    {
+      "token_start": 48,
+      "token_end": 144,
+      "text": " Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. Routine checks completed. \", \"message\": \"Subject: Double charged on invoice 88213\\n\\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in."
+    },
+    {
+      "token_start": 96,
+      "token_end": 157,
+      "text": " \"Subject: Double charged on invoice 88213\\n\\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.\"}"
+    }
+  ],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "topic": {
+        "type": "choice",
+        "choice": "technical",
+        "probabilities": {
+          "refund": 0.0203,
+          "technical": 0.9794,
+          "other": 0.0003
+        },
+        "confidence": 0.9074,
+        "answer_confidence": 0.9794,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 1,
+          "token_start": 48,
+          "token_end": 144,
+          "count": 3
+        }
+      },
+      "urgency": {
+        "type": "score",
+        "score": 0.9799,
+        "legend": {
+          "0": "not urgent",
+          "1": "this week",
+          "2": "today"
+        },
+        "probabilities": {
+          "0": 0.0203,
+          "1": 0.9794,
+          "2": 0.0003
+        },
+        "confidence": 0.9074,
+        "answer_confidence": 0.9794,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 1,
+          "token_start": 48,
+          "token_end": 144,
+          "count": 3
+        }
+      },
+      "cancel": {
+        "type": "noul",
+        "noul": 0.9797,
+        "confidence": 0.9797,
+        "answer_confidence": 0.9797,
+        "action": {
+          "act_probability": 0.1067
+        },
+        "window": {
+          "index": 1,
+          "token_start": 48,
+          "token_end": 144,
+          "count": 3
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 1047,
+      "output_tokens": 0,
+      "state_tokens": 253,
+      "state_tokens_dropped": 0,
+      "truncated": 0,
+      "truncated_questions": [],
+      "windows": 3
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 3,
+      "length": 130,
+      "markers": 3,
+      "id_sums": [
+        9100068,
+        10342628,
+        9221861
+      ],
+      "tokens": [
+        125,
+        129,
+        130
+      ],
+      "marker_sums": [
+        55,
+        54,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 130,
+      "markers": 3,
+      "id_sums": [
+        8897273,
+        10139833,
+        9019066
+      ],
+      "tokens": [
+        125,
+        129,
+        130
+      ],
+      "marker_sums": [
+        55,
+        54,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 3,
+      "length": 95,
+      "markers": 3,
+      "id_sums": [
+        5472891,
+        6715451,
+        5594684
+      ],
+      "tokens": [
+        90,
+        94,
+        95
+      ],
+      "marker_sums": [
+        55,
+        54,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

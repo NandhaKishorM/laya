@@ -1,0 +1,117 @@
+{
+  "name": "long_short",
+  "state": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {},
+  "state_tokens": 56,
+  "effective_window": 760,
+  "effective_stride": 380,
+  "effective_room": 990,
+  "windows": [],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "topic": {
+        "type": "choice",
+        "choice": "technical",
+        "probabilities": {
+          "refund": 0.0203,
+          "technical": 0.9794,
+          "other": 0.0003
+        },
+        "confidence": 0.9074,
+        "answer_confidence": 0.9794,
+        "action": {
+          "act_probability": 0.1067
+        }
+      },
+      "urgency": {
+        "type": "score",
+        "score": 1.9788,
+        "legend": {
+          "0": "not urgent",
+          "1": "this week",
+          "2": "today"
+        },
+        "probabilities": {
+          "0": 0.0004,
+          "1": 0.0203,
+          "2": 0.9793
+        },
+        "confidence": 0.9063,
+        "answer_confidence": 0.9793,
+        "action": {
+          "act_probability": 0.1067
+        }
+      },
+      "cancel": {
+        "type": "noul",
+        "noul": 0.9797,
+        "confidence": 0.9797,
+        "answer_confidence": 0.9797,
+        "action": {
+          "act_probability": 0.1067
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 264,
+      "output_tokens": 0,
+      "state_tokens": 56,
+      "state_tokens_dropped": 0,
+      "truncated": false,
+      "truncated_questions": [],
+      "windows": 1
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 3,
+      "length": 90,
+      "markers": 3,
+      "id_sums": [
+        4550896,
+        5793456,
+        4672689
+      ],
+      "tokens": [
+        85,
+        89,
+        90
+      ],
+      "marker_sums": [
+        55,
+        54,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

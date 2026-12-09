@@ -6,7 +6,7 @@
  * overridden per call. Port of `laya/hooks.py`.
  */
 
-import { pyRepr } from "./common.js";
+import { floatFromText, pyRepr } from "./common.js";
 
 /** Mutable state passed to every hook for one call. */
 export class PredictContext {
@@ -376,22 +376,6 @@ function reportHookFailure(hook: Hook, event: HookEvent, err: unknown): void {
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
   return typeof (value as PromiseLike<unknown> | null | undefined)?.then === "function";
-}
-
-/**
- * Python's `float()` read of a string, or null for a string `float()` rejects.
- *
- * `Number()` is looser in both directions: it reads `"inf"` as NaN where `float()` reads infinity,
- * and it reads `"0x10"` as 16 where `float()` raises. Decimal, exponent and the `inf`/`nan`
- * spellings are what a JSON body can hold; a `_`-grouped digit like `"1_000"`, which CPython does
- * read, is refused here as unconvertible rather than passed through `Number()`, which gives NaN.
- */
-function floatFromText(text: string): number | null {
-  const body = text.trim().toLowerCase();
-  if (body === "nan" || body === "+nan" || body === "-nan") return NaN;
-  if (/^[+-]?(inf|infinity)$/.test(body)) return body.startsWith("-") ? -Infinity : Infinity;
-  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(body)) return null;
-  return Number(body);
 }
 
 /**

@@ -275,6 +275,103 @@ export function answerConfidence(p: number[]): number {
 }
 
 /**
+ * Python's builtin `sum()` over floats as CPython 3.12 computes it (`builtin_sum_impl` in
+ * `Python/bltinmodule.c`): Neumaier compensated summation, not a plain left-to-right add.
+ */
+function pythonSum(values: readonly number[]): number {
+  let f = 0.0;
+  let c = 0.0;
+  for (let i = 0; i < values.length; i++) {
+    const x = values[i];
+    const t = f + x;
+    c += Math.abs(f) >= Math.abs(x) ? (f - t) + x : (x - t) + f;
+    f = t;
+  }
+  return c !== 0.0 && Number.isFinite(c) ? f + c : f;
+}
+
+/**
+ * The `confidence` Jev would report for this answer's `probabilities`, or null (#302).
+ *
+ * Port of Python `laya.confidence.jev_confidence` (and .NET `ConfidenceGate.Jev`):
+ *
+ * - `choice`: `(max(p) - 1/n) / (1 - 1/n)`
+ * - `score`: `max(0, 1 - sum(p_i * |i - mode|) / D)`, `D` the same sum for a uniform distribution
+ *
+ * Both are 1.0 for a single option, and a zero total is read as uniform. A `noul` answer has no
+ * Jev confidence, and a malformed answer -- non-dict or empty probabilities, a probability that
+ * does not read as a number as Python `float()` would, a boolean, a non-finite or negative value,
+ * or a non-integer score key -- returns null rather than a guess.
+ */
+export function jevConfidence(answer: object | null | undefined): number | null {
+  if (!isPlainDict(answer)) return null;
+  const kind = answer.type;
+  const probabilities = answer.probabilities;
+  if ((kind !== "choice" && kind !== "score") || !isPlainDict(probabilities)) return null;
+  const entries = Object.entries(probabilities);
+  if (entries.length === 0) return null;
+
+  let rawValues: unknown[];
+  if (kind === "score") {
+    const keyed: Array<{ order: number; value: unknown }> = [];
+    for (const [key, value] of entries) {
+      const parsed = intFromText(key);
+      if (parsed === null) return null;
+      keyed.push({ order: parsed, value });
+    }
+    keyed.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+    rawValues = keyed.map((entry) => entry.value);
+  } else {
+    rawValues = entries.map(([, value]) => value);
+  }
+
+  let p = new Array<number>(rawValues.length);
+  for (let i = 0; i < rawValues.length; i++) {
+    const raw = rawValues[i];
+    if (typeof raw === "boolean") return null;
+    let num: number | null;
+    if (typeof raw === "number") num = raw;
+    else if (typeof raw === "bigint") num = Number(raw);
+    else if (typeof raw === "string") num = floatFromText(raw);
+    else return null;
+    if (num === null || !Number.isFinite(num) || num < 0.0) return null;
+    p[i] = num;
+  }
+
+  const n = p.length;
+  if (n === 1) return 1.0;
+
+  let total = pythonSum(p);
+  if (!Number.isFinite(total)) {
+    // Individually finite weights can still overflow when added. A common scale cancels
+    // in the normalization, and scaling by the maximum keeps every addend at most 1.
+    const scale = maxOf(p, 0);
+    p = p.map((v) => v / scale);
+    total = pythonSum(p);
+  }
+  p = total !== 0.0 ? p.map((v) => v / total) : Array<number>(n).fill(1.0 / n);
+
+  if (kind === "choice") {
+    return (maxOf(p, 0) - 1.0 / n) / (1.0 - 1.0 / n);
+  }
+
+  let mode = 0;
+  for (let i = 1; i < n; i++) {
+    if (p[i] > p[mode]) mode = i;
+  }
+  const spreadTerms = new Array<number>(n);
+  const center = (n - 1) / 2;
+  const uniformTerms = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    spreadTerms[i] = p[i] * Math.abs(i - mode);
+    uniformTerms[i] = Math.abs(i - center);
+  }
+  const spread = pythonSum(spreadTerms);
+  const uniformSpread = pythonSum(uniformTerms) / n;
+  return Math.max(0.0, 1.0 - spread / uniformSpread);
+}
+
+/**
  * The value as CPython's `repr` renders it, for a refusal that has to name what was passed.
  *
  * Exported because `hooks.ts` needs it for the `hooks_timeout` refusals, whose messages are
@@ -425,6 +522,37 @@ function intFromText(text: string): number | null {
     value = value * 10 + decimalValue(ch);
   }
   return negative ? -value : value;
+}
+
+/**
+ * What Python's `str.isspace()` matches (takes U+0085 and leaves out the BOM, unlike JS `\s`).
+ */
+const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const PY_TRIM = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "gu");
+const PY_DIGITS = "(?:\\p{Nd}+(?:_\\p{Nd}+)*)";
+const PY_FLOAT_STRING = new RegExp(
+  `^[+-]?(?:${PY_DIGITS}(?:\\.${PY_DIGITS}?)?|\\.${PY_DIGITS})(?:[eE][+-]?${PY_DIGITS})?$`,
+  "u",
+);
+
+/**
+ * Python's `float()` read of a string, or null for a string `float()` rejects.
+ *
+ * `Number()` diverges in both directions: it reads `"0b11"` / `"0x10"` / `"0o10"` and BOM-padded
+ * strings where `float()` raises, and gives NaN for `"inf"`, `"1_5"`, `"٢"` and U+0085 padding
+ * where `float()` parses a number.
+ */
+export function floatFromText(text: string): number | null {
+  const body = text.replace(PY_TRIM, "");
+  if (/^[+-]?nan$/i.test(body)) return NaN;
+  if (/^[+-]?(?:inf|infinity)$/i.test(body)) return body.startsWith("-") ? -Infinity : Infinity;
+  if (!PY_FLOAT_STRING.test(body)) return null;
+  let ascii = "";
+  for (const ch of body) {
+    if (ch === "_") continue;
+    ascii += DECIMAL_DIGIT.test(ch) ? String(decimalValue(ch)) : ch;
+  }
+  return Number(ascii);
 }
 
 /** Every refusal `checkMaxLoaded` makes names the value the way CPython's `repr` would. */
@@ -634,11 +762,11 @@ export const TEMP_MIN = 0.5, TEMP_MAX = 5.0;
  * `Number()` happened to coerce it. Only a number, or a string that holds one, reaches the clamp.
  */
 export function clampTemperature(t: unknown): number {
-  let f: number;
+  let f: number | null;
   if (typeof t === "number" || typeof t === "bigint") f = Number(t);
-  else if (typeof t === "string" && t.trim() !== "") f = Number(t);
+  else if (typeof t === "string") f = floatFromText(t);
   else return 1.0;
-  if (!Number.isFinite(f)) return 1.0;
+  if (f === null || !Number.isFinite(f)) return 1.0;
   return Math.min(TEMP_MAX, Math.max(TEMP_MIN, f));
 }
 export function tempBucket(qtype: number, k: number): string {
@@ -701,10 +829,8 @@ export interface CalibrationPayload {
 
 /**
  * What Python's `int()` reads from a str: an optional sign, decimal digits of any script with
- * single underscores between, padded with what `str.isspace` calls whitespace (which takes U+0085
- * and leaves out the BOM, unlike JS `\s`).
+ * single underscores between, padded with `PY_SPACE`.
  */
-const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
 const PY_INT_STRING = new RegExp(`^${PY_SPACE}*[+-]?\\p{Nd}+(?:_\\p{Nd}+)*${PY_SPACE}*$`, "u");
 
 /** Python's `isinstance(x, dict)` for a value `JSON.parse` returns. */
@@ -787,7 +913,10 @@ export function readCalibrationPayload(payload: unknown): CalibrationPayload {
  */
 export function temperatureRejected(raw: unknown, applied: number): boolean {
   if (typeof raw === "number" || typeof raw === "bigint") return Number(raw) !== applied;
-  if (typeof raw === "string" && raw.trim() !== "") return Number(raw) !== applied;
+  if (typeof raw === "string") {
+    const f = floatFromText(raw);
+    return f === null || f !== applied;
+  }
   return true;
 }
 

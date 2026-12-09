@@ -11,6 +11,23 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
 
 ### Added
 
+- Language diagnostics, ported from Python's `analyse(state, explain=True)` and
+  `route(..., explain=True)` / `route_batch(..., explain=True)`:
+  `LanguageDetection::analyse_explained` fills the new `LanguageAnalysis::diagnostic`
+  (`LanguageDiagnostic`: `stage`, `reason`, and for a segment or value a `DiagnosticSource` with the
+  leaf index, `Option<Vec<PathKey>>` path and 1-based line). `PathKey` is `Key(String)` or
+  `Index(i64)`, so a mapping key and a sequence index stay apart as in Python's path list. The
+  router takes `RouteOptions { explain }` through the new `route_with_options`,
+  `route_bytes_with_options` and `route_batch_with_options` (batch-wide, as Python); `route`,
+  `route_with_lang_guess` and `route_batch` are unchanged. The diagnostic exists only when
+  built-in detection ran. Without `explain` nothing changes: no path is collected and
+  `LanguageAnalysis::diagnostic` is `None`. API note: `LanguageAnalysis` gained a public field; it
+  is `#[non_exhaustive]`, so only code that listed its fields in a pattern needs `..`.
+- The router's sort report, ported from Python's `Router.predict_batch(diagnostics=...)` (#1111):
+  `LayaRouter::predict_batch_with_diagnostics` fills `BatchDiagnostics::sort_by_length`
+  (`SortByLengthReport`: `groups`, `reordered`, `smallest`, `largest`) once every request is
+  answered, and leaves the sink alone when `sort_by_length` is off, when there are no requests and
+  on any error. `predict_batch` is unchanged and delegates to it.
 - Cargo features `download-binaries` (on by default) and `load-dynamic`. `download-binaries` forwards `ort`'s `download-binaries`, `tls-native` and `copy-dylibs`, so a default build still fetches a prebuilt ONNX Runtime. `load-dynamic` forwards `ort`'s `load-dynamic`: `--no-default-features --features load-dynamic` skips that download and loads the shared library from `ORT_DYLIB_PATH` (offline builds, and Windows-GNU, which has no prebuilt binary). The existing `download` feature stays on by default.
 - Per-language temperatures and per-call overrides, ported from `laya/common.py`
   `resolve_lang_temperatures` and `ONNXAgent`: `LayaOptions::lang_temperatures` (a table of
@@ -74,8 +91,8 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
   `route_batch` loads nothing. New `BatchOptions`, `BatchRequest` (both `#[non_exhaustive]`, with
   chained setters, so hooks can be added later), `LayaBatchPredictor` with the provided method `LayaPredictor::as_batch_predictor` (a
   default of `None`, so existing implementors keep compiling) and `LayaError::InvalidState`, raised
-  for a `null` state as Python raises `TypeError`. Hooks and the router's `diagnostics` report are
-  not part of it. `LayaError`
+  for a `null` state as Python raises `TypeError`. Hooks are not part of it (the router's
+  `diagnostics` report is: see the sort report entry below). `LayaError`
   is not `#[non_exhaustive]`, so an exhaustive `match` on it outside the crate needs an arm for the
   new variant.
 - Behaviour change: `LayaEngine::predict` and `predict_serialize` now act as Python's `system_one`,
@@ -150,7 +167,8 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
 - Language detection follows Python 0.4.14: the English stop list counts question words, auxiliaries,
   pronouns and connectives (116 words, up from 34), so a short request such as "Why hasn't my card
   been delivered?" is read as English instead of staying undecided and taking the multilingual
-  checkpoint. The opt-in `explain` diagnostics Python added in 0.4.14 are not ported.
+  checkpoint. The opt-in `explain` diagnostics Python added in 0.4.14 are ported: see the
+  language diagnostics entry under Added.
 - Dependency: `unicode-normalization` (canonical combining classes for `unicodedata.combining`).
 
 ### Known gaps

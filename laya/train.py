@@ -840,6 +840,7 @@ def evaluate_records(records: Sequence[Tuple[int, Any, Any, int]],
     by_type: Dict[int, Dict[str, List[Any]]] = {
         qt: {"losses": [], "corrects": [], "confs": [], "briers_mc": [], "briers_top1": []} for qt in QTYPE_NAMES
     }
+    floored: set = set()    # (qtype, bad scale) already reported; one warning per pair, not per record
 
     for qt, logits, target, k in records:
         z = np.asarray(logits[:k], dtype=float)
@@ -853,6 +854,13 @@ def evaluate_records(records: Sequence[Tuple[int, Any, Any, int]],
             scale = float(temperature)
         else:
             scale = 1.0
+        if scale < 1e-4:
+            # Report every value changed by the floor; it sharply alters the evaluated probabilities.
+            if (qt, scale) not in floored:
+                floored.add((qt, scale))
+                warnings.warn("laya.train: %s evaluated at a floored temperature (%r < 1e-4); "
+                              "reported metrics use 1e-4"
+                              % (QTYPE_NAMES.get(qt, qt), scale), RuntimeWarning, stacklevel=2)
         scale = max(scale, 1e-4)
         z_scaled = z / scale
         z_max = np.max(z_scaled)

@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace Laya;
 
@@ -70,6 +72,36 @@ public sealed class LayaRouterOptions
     /// See <see cref="Laya.LangGuess"/>.
     /// </summary>
     public LangGuess? LangGuess { get; init; }
+
+    /// <summary>
+    /// Hooks installed on the router, run for every route, prediction and lifecycle event; see <see cref="ILayaHook"/>. They
+    /// belong here, not on <see cref="EngineOptions"/>, which refuses them. Python's <c>Router(hooks=)</c>.
+    /// </summary>
+    public IEnumerable<ILayaHook>? Hooks { get; set; }
+
+    /// <summary>A start hook installed on the router, after <see cref="Hooks"/> (Python's <c>on_predict_start=</c>).</summary>
+    public Action<PredictContext>? OnPredictStart { get; set; }
+
+    /// <summary>An end hook installed on the router, after <see cref="Hooks"/> (Python's <c>on_predict_end=</c>).</summary>
+    public Action<PredictContext>? OnPredictEnd { get; set; }
+
+    /// <summary>
+    /// When <see langword="false"/>, a failing hook warns (through <see cref="System.Diagnostics.Trace"/>, once per call site) and
+    /// the call continues; the default, <see langword="true"/>, lets the failure reach the caller. Python's <c>hooks_raise</c>.
+    /// </summary>
+    public bool HooksRaise { get; set; } = true;
+
+    /// <summary>
+    /// When <see langword="false"/>, hook calls are serialised with a re-entrant lock, for hooks that are not safe to run
+    /// concurrently. Python's <c>hooks_concurrent</c>.
+    /// </summary>
+    public bool HooksConcurrent { get; set; } = true;
+
+    /// <summary>
+    /// Bounds each hook call, in seconds; <see langword="null"/> means no limit. See <see cref="LayaOptions.HooksTimeout"/>.
+    /// The router refuses a non-positive or non-finite value with Python's <c>ValueError</c> text.
+    /// </summary>
+    public double? HooksTimeout { get; set; }
 }
 
 /// <summary>
@@ -104,7 +136,7 @@ public sealed class LayaRouterOptions
 /// <see cref="Attach"/> to hand the router an instance you own and will dispose yourself.
 /// </para>
 /// </remarks>
-public sealed class LayaRouter : ILayaLongPredictor, IDisposable
+public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
 {
     // Checkpoint keys people are likely to type, mapped to their canonical name. Matches
     // Python's _ALIASES exactly.
@@ -131,6 +163,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
 
     private sealed class Slot
     {
+        public required LayaCheckpoint Key { get; init; }
         public required ILayaPredictor Predictor { get; init; }
         public int Leases;
         public bool Retired;
@@ -176,6 +209,12 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     {
         ArgumentNullException.ThrowIfNull(engineFactory);
         options ??= new LayaRouterOptions();
+        RefuseTemplateHooks(options.EngineOptions);
+        var (hooks, timeout) = HookSettings(options);
+        _hooks = new HookRegistry(hooks);
+        _hooksRaise = options.HooksRaise;
+        _hooksLock = options.HooksConcurrent ? null : new object();
+        _hooksTimeout = timeout;
         _engineFactory = engineFactory;
         _maxLoaded = Math.Max(1, options.MaxLoaded);
         Default = options.Default;
@@ -269,6 +308,41 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     public RouteDecision Route(
         object? state, QuestionSet? questions,
         string? model, string? task, string? lang, LangGuess? langGuess)
+        => Route(state, questions, model, task, lang, langGuess, (LayaRouteOptions?)null);
+
+    /// <summary>
+    /// <see cref="Route(object?, QuestionSet?, string?, string?, string?, LangGuess?)"/> with the hooks of one call. Ports the
+    /// <c>on_route</c> dispatch of Python's <c>Router.route</c> (router.py:1292): after the decision is made, the defaults, the
+    /// installed hooks and <paramref name="options"/>' hooks run <see cref="ILayaHook.OnRoute"/> with the decision in
+    /// <see cref="PredictContext.Decision"/>, and the decision they leave there is what is returned. A hook may replace it, with
+    /// another <see cref="RouteDecision"/>. Nothing runs, not even a context, unless at least one of the hooks implements
+    /// <c>OnRoute</c> itself, as Python skips the dispatch for hooks that only inherit the default.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An <c>OnRoute</c> hook cleared <see cref="PredictContext.Decision"/>.</exception>
+    public RouteDecision Route(
+        object? state, QuestionSet? questions,
+        string? model, string? task, string? lang, LangGuess? langGuess, LayaRouteOptions? options)
+    {
+        var decision = RouteCore(state, questions, model, task, lang, langGuess);
+        var raiseErrors = options?.HooksRaise ?? _hooksRaise;
+        var active = LayaHooks.Compose(_hooks.Snapshot, options);
+        var timeout = options?.HooksTimeout is { } perCall ? LayaHooks.ValidateTimeout(perCall) : HooksTimeout;
+        if (active.Count == 0 || !HasOnRoute(active)) return decision;
+        return DispatchRoute(active, state, questions ?? new QuestionSet(), decision, raiseErrors, timeout);
+    }
+
+    private RouteDecision DispatchRoute(
+        IReadOnlyList<ILayaHook> active, object? state, QuestionSet questions, RouteDecision decision, bool raiseErrors, double? timeout)
+    {
+        var ctx = new PredictContext([state], questions) { Decision = decision, Router = this };
+        LayaHooks.Dispatch(active, HookEvent.Route, ctx, raiseErrors, _hooksLock, timeout);
+        return ctx.Decision ?? throw new InvalidOperationException("an on_route hook cleared ctx.Decision");
+    }
+
+    // The decision itself, before any hook (Python's `_route`).
+    private RouteDecision RouteCore(
+        object? state, QuestionSet? questions,
+        string? model, string? task, string? lang, LangGuess? langGuess)
     {
         if (model is not null)
             return new RouteDecision(NormaliseName(model), $"explicit model={PythonStr.Repr(model)}", null, null);
@@ -356,17 +430,34 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     /// Return the predictor for <paramref name="name"/>, downloading and building it on first
     /// use. Concurrent callers share a single build instead of racing duplicates.
     /// </summary>
-    /// <remarks>See the lifetime note on <see cref="LayaRouter"/>: the returned reference is not leased.</remarks>
+    /// <remarks>
+    /// See the lifetime note on <see cref="LayaRouter"/>: the returned reference is not leased.
+    /// A build fires <see cref="ILayaHook.OnEvict"/> for each checkpoint it pushed out, then <see cref="ILayaHook.OnLoad"/>
+    /// (router.py:1084), after the router's lock is released, so a hook may call the router. A checkpoint that was already
+    /// resident fires nothing.
+    /// </remarks>
     public ILayaPredictor Load(string name)
     {
         var key = NormaliseName(name);
+        Slot slot;
+        bool built;
+        List<LayaCheckpoint> evicted;
         lock (_lock)
         {
             ThrowIfDisposed();
-            var slot = FindOrBuild(key);
-            Evict();
-            return slot.Predictor;
+            built = !_slots.ContainsKey(key);
+            slot = FindOrBuild(key);
+            evicted = Evict();
         }
+        Announce(slot, built, evicted);
+        return slot.Predictor;
+    }
+
+    // Lifecycle hooks fire after the lock is released, so a hook can safely call the router (router.py:1083).
+    private void Announce(Slot slot, bool built, List<LayaCheckpoint> evicted)
+    {
+        DispatchLifecycle(HookEvent.Evict, evicted);
+        if (built) DispatchLifecycle(HookEvent.Load, [slot.Key], slot.Predictor);
     }
 
     // Must be called with _lock held.
@@ -378,7 +469,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             return existing;
         }
         var predictor = _engineFactory(key);
-        var slot = new Slot { Predictor = predictor, OwnsDisposal = true };
+        var slot = new Slot { Key = key, Predictor = predictor, OwnsDisposal = true };
         _slots[key] = slot;
         _order.Add(key);
         return slot;
@@ -391,16 +482,22 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
         _order.Add(key);
     }
 
-    // Must be called with _lock held. Evicts down to _maxLoaded; a victim still leased (an
+    // Must be called with _lock held. Returns what it evicted, for the caller to announce once the lock is released. Evicts down to _maxLoaded; a victim still leased (an
     // in-flight router-driven Predict) is marked retired instead of disposed immediately.
-    private void Evict()
+    private List<LayaCheckpoint> Evict()
     {
+        var evicted = new List<LayaCheckpoint>();
         while (_order.Count > _maxLoaded)
         {
             var victim = _order[0];
             _order.RemoveAt(0);
-            if (_slots.Remove(victim, out var slot)) RetireOrDispose(slot);
+            if (_slots.Remove(victim, out var slot))
+            {
+                RetireOrDispose(slot);
+                evicted.Add(victim);
+            }
         }
+        return evicted;
     }
 
     // Must be called with _lock held.
@@ -427,7 +524,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
         {
             ThrowIfDisposed();
             if (_slots.TryGetValue(key, out var old)) RetireOrDispose(old);
-            _slots[key] = new Slot { Predictor = predictor, OwnsDisposal = false };
+            _slots[key] = new Slot { Key = key, Predictor = predictor, OwnsDisposal = false };
             Touch(key);
             _maxLoaded = Math.Max(_maxLoaded, _slots.Count);
         }
@@ -448,24 +545,35 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
         {
             ThrowIfDisposed();
             _maxLoaded = Math.Max(_maxLoaded, Math.Max(keys.Length, _slots.Count));
-            foreach (var key in keys)
+        }
+        // One load per checkpoint, as Python's preload calls load(): each announces itself (OnLoad) outside the lock.
+        foreach (var key in keys)
+        {
+            Slot slot;
+            List<LayaCheckpoint> evicted;
+            lock (_lock)
             {
+                ThrowIfDisposed();
                 if (_slots.ContainsKey(key)) continue; // an attached predictor is already built
-                FindOrBuild(key);
-                Evict();
+                slot = FindOrBuild(key);
+                evicted = Evict();
             }
+            Announce(slot, true, evicted);
         }
         return this;
     }
 
     /// <summary>Free one checkpoint, or all of them when <paramref name="name"/> is omitted.</summary>
+    /// <remarks>Fires <see cref="ILayaHook.OnEvict"/> for each checkpoint it freed (router.py:1258), after the lock is released.</remarks>
     public void Unload(string? name = null)
     {
+        var freed = new List<LayaCheckpoint>();
         lock (_lock)
         {
             ThrowIfDisposed();
             if (name is null)
             {
+                freed.AddRange(_order);
                 foreach (var slot in _slots.Values) RetireOrDispose(slot);
                 _slots.Clear();
                 _order.Clear();
@@ -473,10 +581,15 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             else
             {
                 var key = NormaliseName(name);
-                if (_slots.Remove(key, out var slot)) RetireOrDispose(slot);
+                if (_slots.Remove(key, out var slot))
+                {
+                    RetireOrDispose(slot);
+                    freed.Add(key);
+                }
                 _order.Remove(key);
             }
         }
+        DispatchLifecycle(HookEvent.Evict, freed);
     }
 
     /// <summary>Checkpoints currently resident, least-recently-used first.</summary>
@@ -507,8 +620,7 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     public LayaResult Predict(
         object? state, QuestionSet questions,
         string? model, string? task, string? lang, LangGuess? langGuess)
-        => PredictRouted(state, questions, model, task, lang, langGuess,
-            (predictor, decision) => CallPredict(predictor, state, questions, EffectiveLang(lang, decision), null, null));
+        => Predict(state, questions, model, task, lang, langGuess, (LayaPredictOptions?)null);
 
     // router.py:1367-1369: the language the caller gave, else the one routing detected. A hint (lang_guess) or an explicit
     // code leaves the detection empty, so only a state that was actually analysed offers one.
@@ -555,10 +667,11 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             throw new ArgumentException(
                 "LayaPredictOptions.Lang is not accepted by a router; pass the lang argument of Predict, which routes and "
                 + "selects the language's temperatures");
+        // The state and questions are read from the context, where a start hook may have rewritten them (router.py:1604-1615).
         return PredictRouted(state, questions, model, task, lang, langGuess,
-            (predictor, decision) => CallPredict(
-                predictor, state, questions, EffectiveLang(lang, decision), options?.MaxLen, options?.HeadMaxLen),
-            options?.MinConfidence);
+            (predictor, decision, ctx) => CallPredict(
+                predictor, StateOf(ctx), ctx.Questions, EffectiveLang(lang, decision), ctx.MaxLen, ctx.HeadMaxLen),
+            options?.MinConfidence, options, options?.MaxLen, options?.HeadMaxLen, scan: false);
     }
 
     [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
@@ -587,27 +700,63 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
         object state, QuestionSet questions, int? window, int? stride,
         string aggregate, int? batchSize,
         string? model, string? task, string? lang, LangGuess? langGuess)
+        => PredictLongRouted(state, questions, window, stride, aggregate, batchSize, model, task, lang, langGuess, null);
+
+    /// <summary>
+    /// <see cref="PredictLong(object, QuestionSet, int?, int?, string, int?, string?, string?, string?, LangGuess?)"/> with per-call
+    /// options: the scan's window, stride, aggregate and batch size, and the hooks of the call (they wrap the whole route and
+    /// scan, as they wrap <c>Predict</c>: a start hook that answers with <see cref="PredictContext.Skip"/> or rewrites the state
+    /// wins over the scan). Routes with the <paramref name="model"/>, <paramref name="task"/>, <paramref name="lang"/> and
+    /// <paramref name="langGuess"/> hints.
+    /// </summary>
+    /// <exception cref="ArgumentException"><see cref="LayaLongOptions.Lang"/> is set (use <paramref name="lang"/>).</exception>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    public LayaResult PredictLong(
+        object state, QuestionSet questions, string? model, string? task, string? lang, LangGuess? langGuess,
+        LayaLongOptions? options)
+    {
+        if (options?.Lang is not null)
+            throw new ArgumentException(
+                "LayaLongOptions.Lang is not accepted by a router; pass the lang argument of PredictLong, which routes and "
+                + "selects the language's temperatures");
+        return PredictLongRouted(state, questions, options?.Window, options?.Stride, options?.Aggregate ?? "auto",
+            options?.BatchSize, model, task, lang, langGuess, options);
+    }
+
+    /// <summary><see cref="PredictLong(object, QuestionSet, string?, string?, string?, LangGuess?, LayaLongOptions?)"/> with no routing hints.</summary>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    public LayaResult PredictLong(object state, QuestionSet questions, LayaLongOptions? options)
+        => PredictLong(state, questions, null, null, null, null, options);
+
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    private LayaResult PredictLongRouted(
+        object state, QuestionSet questions, int? window, int? stride, string aggregate, int? batchSize,
+        string? model, string? task, string? lang, LangGuess? langGuess, LayaHookCallOptions? call)
     {
         StateGuard.NotNull(state);
-        return PredictRouted(state, questions, model, task, lang, langGuess, (predictor, decision) =>
+        // router.py:277: the scan reads the agent, the state, the questions and the decision from the context, where a start
+        // hook may have changed them, and runs only when nothing answered.
+        return PredictRouted(state, questions, model, task, lang, langGuess, (_, _, ctx) =>
         {
-            if (predictor is not ILayaLongPredictor scanner)
+            var agent = ctx.Agent;
+            if (agent is not ILayaLongPredictor scanner)
                 throw new NotSupportedException(
-                    $"{predictor.GetType().Name} has no PredictLong, so a state longer than its window cannot be scanned");
+                    $"{agent?.GetType().Name ?? "NoneType"} has no PredictLong, so a state longer than its window cannot be scanned");
+            var scanned = StateOf(ctx)!;
             // router.py:331-333: the caller's language, else the detected one (no truthiness test here, unlike predict).
-            var effective = lang ?? decision.Detection?.Language;
+            var effective = lang ?? ctx.Decision?.Detection?.Language;
             if (scanner is ILayaLongLangPredictor takesLang)
-                return takesLang.PredictLong(state, questions, new LayaLongOptions
+                return takesLang.PredictLong(scanned, ctx.Questions, new LayaLongOptions
                 {
                     Window = window, Stride = stride, Aggregate = aggregate, BatchSize = batchSize, Lang = effective,
                 });
             if (effective is not null)
                 WarnOnce.Warn(
-                    $"laya: Router.predict_long: {predictor.GetType().Name}.predict_long has no `lang` parameter, so the "
+                    $"laya: Router.predict_long: {agent.GetType().Name}.predict_long has no `lang` parameter, so the "
                     + $"{(lang is not null ? "requested" : "detected")} language {ShownLang(effective)} is not reaching it "
                     + "and the scan runs without it");
-            return scanner.PredictLong(state, questions, window, stride, aggregate, batchSize);
-        });
+            return scanner.PredictLong(scanned, ctx.Questions, window, stride, aggregate, batchSize);
+        }, null, call, null, null, scan: true);
     }
 
     // router.py:350-353: bounded to 32 code points before it is rendered, `...` after a longer one.
@@ -617,46 +766,149 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
         return PythonStr.Repr(LanguageDetection.SliceCodePoints(lang, 32)) + (runes > 32 ? "..." : "");
     }
 
+    // router.py:1463-1609. `infer` is what runs on the routed checkpoint, after the start hooks, from the context they may have
+    // rewritten; `scan` marks predict_long's, whose result keeps a routing of its own (router.py:1590).
     private LayaResult PredictRouted(
         object? state, QuestionSet questions, string? model, string? task, string? lang, LangGuess? langGuess,
-        Func<ILayaPredictor, RouteDecision, LayaResult> predict, MinConfidence? minConfidence = null)
+        Func<ILayaPredictor, RouteDecision, PredictContext, LayaResult> infer, MinConfidence? minConfidence,
+        LayaHookCallOptions? call, int? maxLen, int? headMaxLen, bool scan)
     {
         StateGuard.NotNull(state);
         ArgumentNullException.ThrowIfNull(questions);
         // router.py:1338: validated after the state and questions, before routing or loading anything.
         var gate = minConfidence?.Check();
-        var decision = Route(state, questions, model, task, lang, langGuess);
-        // Inference runs outside the lock, exactly as Python's predict() calls
-        // agent.system_one after load() has already returned and released the lock — so
-        // concurrent predictions on a shared checkpoint are not serialised by the router.
-        var result = WithLease(decision.Model, predictor => predict(predictor, decision));
-        return (gate is { } g ? ConfidenceGate.Apply(result, g) : result).WithRouting(decision);
-    }
+        var active = LayaHooks.Compose(_hooks.Snapshot, call);
+        var raiseErrors = call?.HooksRaise ?? _hooksRaise;
+        var timeout = call?.HooksTimeout is { } perCall ? LayaHooks.ValidateTimeout(perCall) : HooksTimeout;
+        var ctx = new PredictContext([state], questions) { Router = this, MaxLen = maxLen, HeadMaxLen = headMaxLen };
 
-    // Loads (or finds) the checkpoint, holds a lease so eviction cannot dispose it mid-call, and
-    // runs `run` on it outside the lock.
-    private T WithLease<T>(LayaCheckpoint checkpoint, Func<ILayaPredictor, T> run)
-    {
-        Slot slot;
-        lock (_lock)
+        void NotifyError(Exception exc)
         {
-            ThrowIfDisposed();
-            slot = FindOrBuild(checkpoint);
-            slot.Leases++;
-            Evict();
+            ctx.Error = exc;
+            try
+            {
+                LayaHooks.Dispatch(active, HookEvent.Error, ctx, raiseErrors, _hooksLock, timeout);
+            }
+            catch (Exception hookExc)
+            {
+                exc.Data[LayaEngine.HookErrorKey] = hookExc;
+            }
         }
+
+        Slot? slot = null;
+        Exception? failure = null;
         try
         {
-            return run(slot.Predictor);
+            try
+            {
+                // Per-call hooks apply to the whole call, including on_route inside route() (router.py:1559).
+                var decision = Route(state, questions, model, task, lang, langGuess, call is null ? null : new LayaRouteOptions
+                {
+                    Hooks = call.Hooks, HooksRaise = call.HooksRaise, HooksTimeout = call.HooksTimeout,
+                });
+                ctx.Decision = decision;
+                ctx.Model = CheckpointName(decision.Model);
+                // Inference runs outside the lock, exactly as Python's predict() calls agent.system_one after load() has
+                // already returned and released the lock, so concurrent predictions on a shared checkpoint are not
+                // serialised by the router; the lease keeps the checkpoint from being disposed under the call.
+                slot = Lease(decision.Model);
+                ctx.Agent = slot.Predictor;
+                // elapsed_ms starts here, after route/load and immediately before the start hooks (router.py:1572).
+                ctx.StartedAt = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+                LayaHooks.Dispatch(active, HookEvent.PredictStart, ctx, raiseErrors, _hooksLock, timeout);
+                if (ctx.Results is null)
+                {
+                    // The checkpoint's own hooks still run; the process-wide defaults already did (router.py:1577).
+                    LayaResult result;
+                    using (LayaHooks.SuppressDefaults()) result = infer(slot.Predictor, decision, ctx);
+                    // predict_long keeps a routing the scan's own result carries.
+                    ctx.Results = [scan && result.Routing is not null ? result : result.WithRouting(decision)];
+                }
+                else
+                {
+                    // A cache hit short-circuits inference, but predict still promises a `routing`: add it without
+                    // overwriting a routing the cached result has (router.py:1126).
+                    ctx.Results = [.. ctx.Results.Select(r => r.Routing is null ? r.WithRouting(decision) : r)];
+                }
+            }
+            catch (Exception exc)
+            {
+                failure = exc;
+                NotifyError(exc);
+            }
+
+            ctx.ElapsedMs = (Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency - ctx.StartedAt) * 1000.0;
+            try
+            {
+                if (ctx.Results is not null)
+                {
+                    ctx.Usage = LayaHooks.AggregateUsage(ctx.Results);
+                    if (gate is { } g) ctx.Results = [.. ctx.Results.Select(r => ConfidenceGate.Apply(r, g))];
+                }
+            }
+            catch (Exception exc)
+            {
+                if (ctx.Error is null)
+                {
+                    failure = exc;
+                    NotifyError(exc);
+                }
+                // A secondary result error must not replace the prediction failure (router.py:1145).
+                else if (!ReferenceEquals(exc, ctx.Error))
+                    ctx.Error.Data[LayaEngine.HookErrorKey] = exc;
+            }
+            try
+            {
+                LayaHooks.Dispatch(active, HookEvent.PredictEnd, ctx, raiseErrors, _hooksLock, timeout);
+            }
+            catch (Exception hookExc)
+            {
+                if (ctx.Error is not null) ctx.Error.Data[LayaEngine.HookErrorKey] = hookExc;
+                else throw;
+            }
+            if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+            return FirstResult(ctx);
         }
         finally
         {
-            lock (_lock)
-            {
-                slot.Leases--;
-                if (slot.Retired && slot.Leases == 0 && slot.OwnsDisposal && slot.Predictor is IDisposable disposable)
-                    disposable.Dispose();
-            }
+            if (slot is not null) Release(slot);
+        }
+    }
+
+    // Loads (or finds) the checkpoint and takes a lease, so eviction cannot dispose it mid-call. The lifecycle events of a build
+    // fire once the lock is released; a failing hook gives the lease back.
+    private Slot Lease(LayaCheckpoint checkpoint)
+    {
+        Slot slot;
+        bool built;
+        List<LayaCheckpoint> evicted;
+        lock (_lock)
+        {
+            ThrowIfDisposed();
+            built = !_slots.ContainsKey(checkpoint);
+            slot = FindOrBuild(checkpoint);
+            slot.Leases++;
+            evicted = Evict();
+        }
+        try
+        {
+            Announce(slot, built, evicted);
+        }
+        catch
+        {
+            Release(slot);
+            throw;
+        }
+        return slot;
+    }
+
+    private void Release(Slot slot)
+    {
+        lock (_lock)
+        {
+            slot.Leases--;
+            if (slot.Retired && slot.Leases == 0 && slot.OwnsDisposal && slot.Predictor is IDisposable disposable)
+                disposable.Dispose();
         }
     }
 
@@ -670,9 +922,28 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     /// </summary>
     /// <exception cref="ArgumentException">A request is null, has a null state or null questions, or names an unknown model or task.</exception>
     public IReadOnlyList<RouteDecision> RouteBatch(IReadOnlyList<LayaBatchRequest> requests)
+        => RouteBatch(requests, (LayaRouteOptions?)null);
+
+    /// <summary>
+    /// <see cref="RouteBatch(IReadOnlyList{LayaBatchRequest})"/> with the hooks of one call: each request's decision goes through
+    /// the <see cref="ILayaHook.OnRoute"/> hooks (the defaults, the installed ones, then <paramref name="options"/>' own) as
+    /// <see cref="Route(object?, QuestionSet?, string?, string?, string?, LangGuess?, LayaRouteOptions?)"/> does, and the
+    /// decision a hook leaves is the one returned. The hook list is read once for the whole batch.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An <c>OnRoute</c> hook cleared <see cref="PredictContext.Decision"/>.</exception>
+    public IReadOnlyList<RouteDecision> RouteBatch(IReadOnlyList<LayaBatchRequest> requests, LayaRouteOptions? options)
+        => RouteBatchCore(requests, options);
+
+    private List<RouteDecision> RouteBatchCore(IReadOnlyList<LayaBatchRequest> requests, LayaHookCallOptions? call)
     {
         ArgumentNullException.ThrowIfNull(requests);
         var decisions = new List<RouteDecision>(requests.Count);
+        if (requests.Count == 0) return decisions;
+        // router.py:1788-1793: composed once for the batch.
+        var timeout = call?.HooksTimeout is { } perCall ? LayaHooks.ValidateTimeout(perCall) : HooksTimeout;
+        var active = LayaHooks.Compose(_hooks.Snapshot, call);
+        var raiseErrors = call?.HooksRaise ?? _hooksRaise;
+        var hasOnRoute = HasOnRoute(active);
         for (var i = 0; i < requests.Count; i++)
         {
             var request = requests[i]
@@ -681,8 +952,11 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
                 throw new ArgumentNullException(null, $"request {i} 'state' must not be None; pass a string, dict, or list");
             if (request.Questions is null)
                 throw new ArgumentException($"request {i} 'questions' must be a dict, got NoneType");
-            decisions.Add(Route(request.State, request.Questions, request.Model, request.Task,
-                                request.Lang, request.LangGuess));
+            var decision = RouteCore(request.State, request.Questions, request.Model, request.Task,
+                                     request.Lang, request.LangGuess);
+            decisions.Add(hasOnRoute
+                ? DispatchRoute(active, request.State, request.Questions, decision, raiseErrors, timeout)
+                : decision);
         }
         return decisions;
     }
@@ -690,15 +964,24 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     /// <summary>
     /// Route and answer a heterogeneous request batch with minimal checkpoint churn. Ports Python
     /// <c>Router.predict_batch</c> (router.py:1603): requests are routed first
-    /// (<see cref="RouteBatch"/>), grouped by routed checkpoint in first-seen order, and within a
+    /// (<see cref="RouteBatch(IReadOnlyList{LayaBatchRequest})"/>), grouped by routed checkpoint in first-seen order, and within a
     /// checkpoint split again by question schema (order-sensitive, router.py:221) so states sharing
     /// a schema share forward passes via <see cref="ILayaBatchPredictor.PredictBatch"/>. Results are
     /// returned in input order, each carrying its <see cref="LayaResult.Routing"/>.
     /// </summary>
+    /// <remarks>
+    /// Predict hooks run per request, as <see cref="Predict(object?, QuestionSet)"/> runs them: each request has its own
+    /// <see cref="PredictContext"/> (router.py:1858), the start hooks run before the requests are grouped for the forward pass, so a
+    /// hook can rewrite a request's state, questions or token budget or <see cref="PredictContext.Skip"/> it, and the end hooks run
+    /// in reverse of the order the requests started. If a checkpoint group fails, every request of it whose start hook ran fails with
+    /// the exception, a cached one included: each gets <c>OnError</c> and then <c>OnPredictEnd</c> before the exception
+    /// propagates. The checkpoint is loaded before any of its start hooks run, and outside that handling.
+    /// </remarks>
     /// <param name="requests">The requests; an empty list returns an empty list and loads nothing.</param>
     /// <param name="options">Passed to every checkpoint batch; <see cref="LayaBatchOptions.SortByLength"/>
     /// acts per question group, as in Python. <see cref="LayaBatchOptions.MinConfidence"/> is batch-wide: it is
-    /// applied by the router to every result, is not passed to the checkpoints, and is not part of the grouping.</param>
+    /// applied by the router to every result, is not passed to the checkpoints, and is not part of the grouping. Its hooks wrap the
+    /// whole call, <c>OnRoute</c> included, and are not passed to the checkpoints.</param>
     /// <exception cref="NotSupportedException">A routed checkpoint (an attached predictor) has no batch support.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="options"/> sets <see cref="LayaBatchOptions.Lang"/>, <see cref="LayaBatchOptions.MaxLen"/> or
@@ -715,11 +998,15 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
                     $"Router.predict_batch() got an unexpected keyword argument '{name}'; set it on each LayaBatchRequest");
         // router.py:1669: validated before any request is looked at.
         var gate = options?.MinConfidence?.Check();
-        // router.py:1789 calls the agent without min_confidence and gates the results itself.
-        var inner = options is { MinConfidence: not null }
-            ? new LayaBatchOptions { BatchSize = options.BatchSize, SortByLength = options.SortByLength }
-            : options;
-        var decisions = RouteBatch(requests);
+        // router.py:1789 calls the agent without min_confidence and the hooks, which are the router's own.
+        var inner = options is { MinConfidence: null, Hooks: null, OnPredictStart: null, OnPredictEnd: null, HooksRaise: null, HooksTimeout: null }
+            ? options
+            : options is null ? null : new LayaBatchOptions { BatchSize = options.BatchSize, SortByLength = options.SortByLength };
+        // router.py:1873: the per-call hooks, not the start/end callables, reach on_route.
+        var decisions = RouteBatchCore(requests, options is null ? null : new LayaRouteOptions
+        {
+            Hooks = options.Hooks, HooksRaise = options.HooksRaise, HooksTimeout = options.HooksTimeout,
+        });
         if (decisions.Count == 0) return [];
 
         // First-seen order, so cache effects stay deterministic and an interleaved workload costs at
@@ -736,39 +1023,99 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             indices.Add(i);
         }
 
+        // The composition Predict uses: defaults, installed, then this call's (router.py:1904).
+        var active = LayaHooks.Compose(_hooks.Snapshot, options);
+        var raiseErrors = options?.HooksRaise ?? _hooksRaise;
+        var timeout = options?.HooksTimeout is { } perCall ? LayaHooks.ValidateTimeout(perCall) : HooksTimeout;
+
         var results = new LayaResult[requests.Count];
         foreach (var checkpoint in checkpoints)
         {
             var indices = byCheckpoint[checkpoint];
-            WithLease(checkpoint, predictor =>
+            // Loaded outside the handling below: a load failure ran no start hook, so there is nothing to end (router.py:1922).
+            var slot = Lease(checkpoint);
+            try
             {
-                if (predictor is not ILayaBatchPredictor batcher)
-                    throw new NotSupportedException(
-                        $"{predictor.GetType().Name} has no PredictBatch, so requests cannot share forward passes");
-                // router.py:1751: a language only matters to a checkpoint that has per-language temperatures.
-                var langAware = predictor is ILayaLangTemperatures { HasLangTemperatures: true };
-                foreach (var (questions, group, key) in GroupBySchema(requests, indices, decisions, langAware))
+                var started = new List<PredictContext>();
+                try
                 {
-                    // Passed only when set, as Python passes its keyword arguments (router.py:1769-1773).
-                    var groupOptions = key.Lang is null && key.MaxLen is null && key.HeadMaxLen is null
-                        ? inner
-                        : new LayaBatchOptions
+                    // One context per request, built and started the way Predict does it, so a start hook sees, and can
+                    // redact, rewrite or skip, each request before it joins a shared forward pass. A request's own budget
+                    // seeds the context; this is the only place it can enter (router.py:1927).
+                    foreach (var i in indices)
+                    {
+                        var ctx = new PredictContext([requests[i].State], requests[i].Questions)
                         {
-                            BatchSize = inner?.BatchSize, SortByLength = inner?.SortByLength ?? false,
-                            Lang = key.Lang, MaxLen = key.MaxLen, HeadMaxLen = key.HeadMaxLen,
+                            Decision = decisions[i], Model = CheckpointName(checkpoint), Agent = slot.Predictor, Router = this,
+                            MaxLen = requests[i].MaxLen, HeadMaxLen = requests[i].HeadMaxLen,
                         };
-                    var batch = batcher.PredictBatch([.. group.Select(i => requests[i].State)], questions, groupOptions);
-                    if (batch.Count != group.Count)
-                        throw new InvalidOperationException(
-                            $"internal error: Agent.predict_batch returned {batch.Count} results for {group.Count} states");
-                    for (var k = 0; k < batch.Count; k++)
-                        results[group[k]] = (gate is { } g ? ConfidenceGate.Apply(batch[k], g) : batch[k])
-                            .WithRouting(decisions[group[k]]);
+                        started.Add(ctx);
+                        LayaHooks.Dispatch(active, HookEvent.PredictStart, ctx, raiseErrors, _hooksLock, timeout);
+                    }
+
+                    // A cache hit short-circuits inference; the questions that remain are grouped on what the start hooks left.
+                    foreach (var (ctx, i) in started.Zip(indices))
+                        if (ctx.Results is not null)
+                            ctx.Results = [.. ctx.Results.Select(r => r.Routing is null ? r.WithRouting(decisions[i]) : r)];
+                    var langAware = slot.Predictor is ILayaLangTemperatures { HasLangTemperatures: true };
+                    foreach (var (questions, group, key) in GroupBySchema(
+                                 started.Zip(indices).Where(p => p.First.Results is null).Select(p => (p.Second, p.First)).ToList(),
+                                 requests, decisions, langAware))
+                    {
+                        // router.py:1946-1956: passed only when set, and the capability is read when a group needs it.
+                        if (slot.Predictor is not ILayaBatchPredictor batcher)
+                            throw new NotSupportedException(
+                                $"{slot.Predictor.GetType().Name} has no PredictBatch, so requests cannot share forward passes");
+                        var groupOptions = key.Lang is null && key.MaxLen is null && key.HeadMaxLen is null
+                            ? inner
+                            : new LayaBatchOptions
+                            {
+                                BatchSize = inner?.BatchSize, SortByLength = inner?.SortByLength ?? false,
+                                Lang = key.Lang, MaxLen = key.MaxLen, HeadMaxLen = key.HeadMaxLen,
+                            };
+                        IReadOnlyList<LayaResult> batch;
+                        using (LayaHooks.SuppressDefaults())
+                            batch = batcher.PredictBatch([.. group.Select(item => StateOf(item.Ctx))], questions, groupOptions);
+                        if (batch.Count != group.Count)
+                            throw new InvalidOperationException(
+                                $"internal error: Agent.predict_batch returned {batch.Count} results for {group.Count} states");
+                        for (var k = 0; k < batch.Count; k++)
+                            group[k].Ctx.Results = [batch[k].WithRouting(decisions[group[k].Index])];
+                    }
+
+                    // Usage is summed here, not while ending, so a malformed usage block fails the group like any other
+                    // error instead of escaping from the end loop before a single end hook has run (router.py:2000).
+                    var usages = started.Select(c => LayaHooks.AggregateUsage(c.Results ?? [])).ToList();
+                    for (var k = 0; k < started.Count; k++) started[k].Usage = usages[k];
                 }
-                return 0;
-            });
+                catch (Exception exc)
+                {
+                    // The caller gets this exception and no result, so every started request of the group failed with it,
+                    // including a cache hit or one whose question group had already run. Each is still ended, so a hook that
+                    // opens something in start always sees the matching end (router.py:2008).
+                    GateAll(started, gate);
+                    EndContexts(active, started, raiseErrors, timeout, exc);
+                    throw;
+                }
+
+                GateAll(started, gate);
+                EndContexts(active, started, raiseErrors, timeout);
+                foreach (var (ctx, i) in started.Zip(indices)) results[i] = FirstResult(ctx);
+            }
+            finally
+            {
+                // Dropped before the next load can evict this checkpoint (router.py:2021).
+                Release(slot);
+            }
         }
         return results;
+    }
+
+    private static void GateAll(List<PredictContext> contexts, MinConfidence.Resolved? gate)
+    {
+        if (gate is not { } g) return;
+        foreach (var ctx in contexts)
+            if (ctx.Results is { Count: > 0 } results) ctx.Results = [.. results.Select(r => ConfidenceGate.Apply(r, g))];
     }
 
     // What a forward pass shares besides the question schema: the token budgets and, for a checkpoint with per-language
@@ -776,16 +1123,19 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
     private readonly record struct GroupKey(string? Lang, int? MaxLen, int? HeadMaxLen);
 
     // Splits one checkpoint's requests by question schema, token budgets and language, first-seen order
-    // (router.py:1726-1776).
-    private static List<(QuestionSet Questions, List<int> Indices, GroupKey Key)> GroupBySchema(
-        IReadOnlyList<LayaBatchRequest> requests, List<int> indices, IReadOnlyList<RouteDecision> decisions, bool langAware)
+    // (router.py:1726-1776), on what the start hooks left in each context.
+    private static List<(QuestionSet Questions, List<(int Index, PredictContext Ctx)> Items, GroupKey Key)> GroupBySchema(
+        List<(int Index, PredictContext Ctx)> items, IReadOnlyList<LayaBatchRequest> requests,
+        IReadOnlyList<RouteDecision> decisions, bool langAware)
     {
-        var groups = new List<(string Schema, QuestionSet Questions, List<int> Indices, GroupKey Key)>();
+        var groups = new List<(string Schema, QuestionSet Questions, List<(int Index, PredictContext Ctx)> Items, GroupKey Key)>();
         QuestionSet? lastQuestions = null;
         string? lastSchema = null;
-        foreach (var i in indices)
+        foreach (var item in items)
         {
-            var questions = requests[i].Questions;
+            var (i, ctx) = item;
+            var questions = ctx.Questions
+                ?? throw new ArgumentNullException(null, "questions must be a dict of question id -> definition, got NoneType");
             string schema;
             if (ReferenceEquals(questions, lastQuestions)) schema = lastSchema!;
             else
@@ -796,12 +1146,12 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             }
             // The request's own language, else the detection's (router.py:1751-1756); none for a checkpoint without any.
             var lang = langAware ? requests[i].Lang ?? decisions[i].Detection?.Language : null;
-            var key = new GroupKey(lang, requests[i].MaxLen, requests[i].HeadMaxLen);
+            var key = new GroupKey(lang, ctx.MaxLen, ctx.HeadMaxLen);
             var at = groups.FindIndex(g => g.Schema == schema && g.Key == key);
-            if (at < 0) groups.Add((schema, questions, [i], key));
-            else groups[at].Indices.Add(i);
+            if (at < 0) groups.Add((schema, questions, [item], key));
+            else groups[at].Items.Add(item);
         }
-        return [.. groups.Select(g => (g.Questions, g.Indices, g.Key))];
+        return [.. groups.Select(g => (g.Questions, g.Items, g.Key))];
     }
 
     /// <summary>
@@ -846,13 +1196,19 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 
-    /// <inheritdoc/>
+    /// <summary>Free every checkpoint the router owns.</summary>
+    /// <remarks>
+    /// Python's <c>with Router(): ...</c> ends in <c>unload()</c>, so disposing fires <see cref="ILayaHook.OnEvict"/> for every
+    /// resident checkpoint once they are freed; a failing hook then throws from here under <see cref="HooksRaise"/>.
+    /// </remarks>
     public void Dispose()
     {
+        List<LayaCheckpoint> freed;
         lock (_lock)
         {
             if (_disposed) return;
             _disposed = true;
+            freed = [.. _order];
             foreach (var slot in _slots.Values)
             {
                 if (slot.Leases == 0 && slot.OwnsDisposal && slot.Predictor is IDisposable disposable)
@@ -863,5 +1219,6 @@ public sealed class LayaRouter : ILayaLongPredictor, IDisposable
             _slots.Clear();
             _order.Clear();
         }
+        DispatchLifecycle(HookEvent.Evict, freed);
     }
 }

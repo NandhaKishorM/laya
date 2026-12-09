@@ -11,12 +11,37 @@ goldens: 0.4.12).
 
 ### Added
 
+- Hooks on the engine, ported from Python `laya.hooks` and the `predict_batch` / `predict_long` dispatch of `ONNXAgent`
+  (0.5.12): `ILayaHook` (six events with empty defaults), `BaseHook`, `PredictContext` (with `Skip`), `AsyncHook` over
+  `IAsyncLayaHook`, the process-wide defaults (`LayaHooks.SetDefaultHooks`, `AddDefaultHook`, `ClearDefaultHooks`),
+  `LayaHooks.ValidateTimeout` and `AggregateUsage`; `LayaOptions.Hooks`, `OnPredictStart`, `OnPredictEnd`, `HooksRaise`,
+  `HooksConcurrent` and `HooksTimeout`; `LayaEngine.AddHook`, `RemoveHook`, `HooksInstalled`; and per-call `Hooks`,
+  `OnPredictStart`, `OnPredictEnd`, `HooksRaise` and `HooksTimeout` on `LayaPredictOptions`, `LayaBatchOptions` and
+  `LayaLongOptions`. `OnPredictStart` runs before the input checks, the abstention gate runs before `OnPredictEnd`, a hook failure
+  reaches the caller or warns under `HooksRaise = false` (the original error carries the hook's own in
+  `Data["laya.hook_error"]`), `HooksTimeout` runs each hook on its own thread, and `PredictLong` fires the hooks once with every
+  window as a state, answers a document from a start hook's `Skip` with `Usage.Windows == 0`, and refuses a start hook that shrinks
+  the room after the windows were sized. `Decide` hooks and `OptionStabilityHook` are not ported yet. The hook cases Python recorded in
+  `laya-java/fixtures/hooks.json` are replayed without a checkpoint.
+- Hooks on the router, ported from Python `Router.route`, `load`, `unload`, `predict`, `predict_long`, `route_batch` and
+  `predict_batch` (0.5.12, including the router hooks closed on failure of #1558): `LayaRouterOptions.Hooks`, `OnPredictStart`,
+  `OnPredictEnd`, `HooksRaise`, `HooksConcurrent` and `HooksTimeout`; `LayaRouter.AddHook`, `AddHooks`, `RemoveHook`,
+  `HooksInstalled` and the matching properties; `LayaRouteOptions`, `Route(..., LayaRouteOptions?)`,
+  `RouteBatch(requests, LayaRouteOptions?)` and `PredictLong(..., LayaLongOptions?)` overloads; and the per-call hooks of
+  `LayaPredictOptions`, `LayaLongOptions` and `LayaBatchOptions` now reach `LayaRouter.Predict`, `PredictLong` and
+  `PredictBatch`. `OnRoute` fires only for a hook that implements it (a replaced decision is honoured), `OnLoad` / `OnEvict`
+  fire on `Load`, `Preload`, `Unload`, `Dispose` and the load of a prediction (not on `Attach`), a failure in route, load, a hook or
+  inference fires `OnError` then `OnPredictEnd`, `PredictBatch` gives each request its own context, ends them in reverse and
+  raises the first end-hook failure only after all ran, and the checkpoint a router calls skips the process-wide defaults, which
+  the router already ran. `LayaRouterOptions.EngineOptions` refuses hooks, as Python refuses them in `agent_kwargs`. The route and
+  route-batch hook cases Python recorded in `laya-go/fixtures/go_extra.json` are replayed without a checkpoint. Existing
+  signatures are unchanged.
 - `LayaEngine.PredictBatch` (`ILayaBatchPredictor`), `LayaBatchOptions` (`BatchSize`, `SortByLength`),
   `LayaRouter.PredictBatch` and `LayaRouter.RouteBatch` over `LayaBatchRequest`, ported from Python
   `ONNXAgent.predict_batch` and `Router.predict_batch` / `route_batch`: shared forward passes, `batch_size`
   chunking, `sort_by_length` inside windows of eight batches (effective only for `1 < batch_size < len(states)`),
   routing grouped by checkpoint then question schema with input order restored, and per-request `lang_guess`.
-  Hooks and the router `diagnostics` dictionary are not ported yet. Existing signatures are unchanged.
+  The router `diagnostics` dictionary is not ported yet. Existing signatures are unchanged.
 - Per-language temperatures and per-call overrides, ported from Python `lang_temperatures` /
   `resolve_lang_temperatures` and the `lang`, `max_len` and `head_max_len` arguments: `LayaOptions.LangTemperatures`
   (a table of `LayaLangTemperature`, resolved when the engine is created, with Python's key normalisation, clamping,
@@ -147,5 +172,5 @@ goldens: 0.4.12).
 
 ### Known gaps
 
-- Python-only opt-in features are not yet ported: hooks, question option ordering, digest controls and
-  calibration binning (`load_calibration`). Batching is ported without hooks.
+- Python-only opt-in features are not yet ported: question option ordering, digest controls, the router's hooks and
+  calibration binning (`load_calibration`). Batching and engine hooks are ported.

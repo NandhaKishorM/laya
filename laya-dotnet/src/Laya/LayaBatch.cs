@@ -8,7 +8,7 @@ namespace Laya;
 /// added without changing any signature. A router takes <c>lang</c>, <c>max_len</c> and <c>head_max_len</c> per request
 /// (<see cref="LayaBatchRequest"/>), as Python's <c>Router.predict_batch</c> does, and refuses them here.
 /// </summary>
-public sealed class LayaBatchOptions
+public sealed class LayaBatchOptions : LayaHookCallOptions
 {
     /// <summary>
     /// Cap on states per session run. <see langword="null"/>, zero or a negative value sends them all
@@ -66,7 +66,7 @@ public interface ILayaBatchPredictor : ILayaPredictor
 }
 
 /// <summary>
-/// One request of a heterogeneous <see cref="LayaRouter.PredictBatch"/> / <see cref="LayaRouter.RouteBatch"/>
+/// One request of a heterogeneous <see cref="LayaRouter.PredictBatch"/> / <see cref="LayaRouter.RouteBatch(IReadOnlyList{LayaBatchRequest})"/>
 /// call. Python passes these as dicts with <c>state</c> and <c>questions</c> plus the optional routing
 /// overrides <c>model</c>, <c>task</c>, <c>lang</c> and <c>lang_guess</c>, and the token-budget overrides
 /// <c>max_len</c> and <c>head_max_len</c>.

@@ -182,6 +182,39 @@ public sealed class LayaOptions
     /// </remarks>
     public string? Calibration { get; set; }
 
+    /// <summary>
+    /// Hooks installed on the engine, run after the process-wide defaults (<see cref="LayaHooks"/>) and before a call's own.
+    /// Ports Python's <c>hooks=</c> argument. More can be added and removed later with <see cref="LayaEngine.AddHook"/>,
+    /// <see cref="LayaEngine.RemoveHook"/> and <see cref="LayaEngine.HooksInstalled(ILayaHook[])"/>.
+    /// </summary>
+    public IEnumerable<ILayaHook>? Hooks { get; set; }
+
+    /// <summary>A start hook installed on the engine, after <see cref="Hooks"/> (Python's <c>on_predict_start=</c>).</summary>
+    public Action<PredictContext>? OnPredictStart { get; set; }
+
+    /// <summary>An end hook installed on the engine, after <see cref="Hooks"/> (Python's <c>on_predict_end=</c>).</summary>
+    public Action<PredictContext>? OnPredictEnd { get; set; }
+
+    /// <summary>
+    /// When <see langword="false"/>, a failing hook warns (through <see cref="System.Diagnostics.Trace"/>, once per call site) and
+    /// the call continues; the default, <see langword="true"/>, lets the failure reach the caller. Python's <c>hooks_raise</c>.
+    /// </summary>
+    public bool HooksRaise { get; set; } = true;
+
+    /// <summary>
+    /// When <see langword="false"/>, hook calls are serialised with a re-entrant lock, for hooks that are not safe to run
+    /// concurrently. Python's <c>hooks_concurrent</c>.
+    /// </summary>
+    public bool HooksConcurrent { get; set; } = true;
+
+    /// <summary>
+    /// Bounds each hook call, in seconds; <see langword="null"/> means no limit. A hook that overruns makes the call throw a
+    /// <see cref="TimeoutException"/> (or warn, with <see cref="HooksRaise"/> false) and keeps running on its own thread.
+    /// Python's <c>hooks_timeout</c>; <see cref="LayaEngine.Create"/> refuses a non-positive or non-finite value with
+    /// Python's <c>ValueError</c> text.
+    /// </summary>
+    public double? HooksTimeout { get; set; }
+
     // ── internal helpers ──────────────────────────────────────────────────────
 
     /// <summary>

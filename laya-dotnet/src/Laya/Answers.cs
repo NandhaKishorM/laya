@@ -131,6 +131,14 @@ public abstract class Answer
         return answer;
     }
 
+    /// <summary>A copy that names no deciding window (a scan whose windows were rewritten cannot attribute one).</summary>
+    internal Answer WithoutWindow()
+    {
+        var answer = (Answer)MemberwiseClone();
+        answer.Window = null;
+        return answer;
+    }
+
     /// <summary>
     /// True only when a <see cref="MinConfidence"/> was set for the call and this answer's confidence fell
     /// below its threshold (Python's <c>low_confidence: True</c>, which is absent otherwise). False for an
@@ -321,6 +329,9 @@ public sealed class LayaResult
 
     /// <summary>A copy of this result with <see cref="Routing"/> set. Used internally by <see cref="LayaRouter"/>.</summary>
     internal LayaResult WithRouting(RouteDecision routing) => new(Model, _order, _byId, Usage, routing, Shortlist);
+
+    /// <summary>A copy of this result with its usage replaced.</summary>
+    internal LayaResult WithUsage(Usage usage) => new(Model, _order, _byId, usage, Routing, Shortlist);
 
     /// <summary>A copy of this result with <see cref="Shortlist"/> set. Used internally by <see cref="LayaShortlist"/>.</summary>
     internal LayaResult WithShortlist(IReadOnlyDictionary<string, ShortlistInfo> shortlist) =>

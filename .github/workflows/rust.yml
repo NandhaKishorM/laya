@@ -54,7 +54,7 @@ jobs:
           # --family: the others are removed from the directory, never read from a committed copy),
           # runs its own tests, and passes its own --min-passed floor, so a shard that loaded no
           # checkpoint cannot pass. The cargo test-name filters match the fused and the
-          # split-layout replay. `rest` skips both replays and runs everything else, including every
+          # split-layout replay. `rest` skips both replays and runs everything else (the engine hook tests, `engine_hooks::`, only in english-rest: they are the same on every checkpoint), including every
           # error case: those are recorded in the `standard` family because they are refused before
           # any forward pass. The one library unit test that reads batch goldens
           # (plans_the_recorded_session_runs) runs in the batch cell. Each cell must also finish from
@@ -91,7 +91,7 @@ jobs:
             test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 389
+            min-passed: 491
           - name: multilingual-batch
             cache: multilingual
             checkpoints: multilingual
@@ -115,10 +115,10 @@ jobs:
             checkpoints: multilingual
             families: standard
             test-args: --workspace
-            test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
+            test-filter: "--skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs --skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 40
-            min-passed: 389
+            min-passed: 434
           - name: typed-decisions-batch
             cache: typed-decisions
             checkpoints: typed-decisions
@@ -142,10 +142,10 @@ jobs:
             checkpoints: typed-decisions
             families: standard
             test-args: --workspace
-            test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
+            test-filter: "--skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs --skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 389
+            min-passed: 434
           # The router end-to-end tests load english and multilingual side by side, so they run
           # only in a cell that selects both. Only that test binary runs here: the checkpoint
           # cells above own everything else.

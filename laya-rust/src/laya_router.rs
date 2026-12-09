@@ -1025,6 +1025,7 @@ impl LayaRouter {
             lang: effective_lang(lang, &decision),
             max_len: options.max_len,
             head_max_len: options.head_max_len,
+            ..PredictOptions::default()
         };
         let mut results = [engine.predict_with_options(state, questions, &forwarded)?];
         apply_confidence_gate(&mut results, min_confidence);

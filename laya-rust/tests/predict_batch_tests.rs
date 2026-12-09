@@ -502,14 +502,14 @@ fn check_batch_case(engine: &LayaEngine, where_case: &str, root: &Value) {
 }
 
 fn run_success_cases(
-    load: fn(LayaCheckpoint) -> Option<LayaEngine>,
+    load: fn(LayaCheckpoint) -> Option<engines::CaseEngines>,
     only: fn(&common::golden_data::GoldenCaseInfo) -> bool,
     label: &str,
     unavailable: &str,
 ) {
     let mut checked_any = false;
     for checkpoint in engines::checkpoints() {
-        let Some(engine) = load(checkpoint) else {
+        let Some(mut engines) = load(checkpoint) else {
             continue;
         };
         let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
@@ -521,7 +521,7 @@ fn run_success_cases(
             checked_any = true;
             let root = golden.load_case(&case);
             check_batch_case(
-                &engine,
+                engines.for_case(&root),
                 &format!("{}/{case}{label}", checkpoint.subdir()),
                 &root,
             );
@@ -535,7 +535,7 @@ fn run_success_cases(
 #[test]
 fn reproduces_the_recorded_batch_predictions() {
     run_success_cases(
-        engines::load,
+        engines::CaseEngines::fused,
         common::split_subset::all,
         "",
         "no batch golden data + artifacts found for any checkpoint",
@@ -546,7 +546,7 @@ fn reproduces_the_recorded_batch_predictions() {
 fn reproduces_the_recorded_batch_predictions_for_the_split_layout() {
     // Only the subset (see `common::split_subset`); the fused test above replays every case.
     run_success_cases(
-        engines::load_split,
+        engines::CaseEngines::split,
         common::split_subset::contains,
         " (split layout)",
         "no split-layout ONNX artifacts + batch golden data found for any checkpoint",
@@ -592,6 +592,15 @@ fn rejects_the_same_batch_requests_python_rejects() {
                     // A rejected threshold: Python's text, whole, checked before any state.
                     assert!(
                         matches!(error, LayaError::InvalidMinConfidence(_)),
+                        "{}/{case}: wrong error variant: {error:?}",
+                        checkpoint.subdir()
+                    );
+                    assert_eq!(message, error.to_string(), "{}/{case}", checkpoint.subdir());
+                }
+                "ValueError" if golden_data::is_option_order_error(message) => {
+                    // An invalid `option_order`: Python's text, whole, naming the question.
+                    assert!(
+                        matches!(error, LayaError::InvalidQuestion(_)),
                         "{}/{case}: wrong error variant: {error:?}",
                         checkpoint.subdir()
                     );

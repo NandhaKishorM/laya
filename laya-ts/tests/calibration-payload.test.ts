@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Agent } from "../src/agent.js";
+import { applyBinningMap } from "../src/common.js";
 
 // `calibration_probe.json` is `laya.calibrate.apply_calibration_payload` over the synthetic inputs of `laya-dotnet/tools/calibration_cases.py`, shared with the .NET
 // and Rust ports.
@@ -70,6 +71,30 @@ describe("calibration_probe.json payloads", () => {
       // model id or subfolder a Python agent compares against.
       const expected = row.warnings.map((w: any) => w.message).filter((m: string) => !m.startsWith(IDENTITY));
       expect(warn.mock.calls.length).toBe(expected.length);
+    });
+  }
+});
+
+function decodeFloat(v: number | string): number {
+  if (v === "nan") return Number.NaN;
+  if (v === "inf") return Number.POSITIVE_INFINITY;
+  if (v === "-inf") return Number.NEGATIVE_INFINITY;
+  return v as number;
+}
+
+describe("calibration_probe.json lookups", () => {
+  for (const row of probe.lookups) {
+    it(row.label, () => {
+      const map = probe.maps[row.map];
+      const confidence = decodeFloat(row.confidence);
+      const call = () => applyBinningMap(confidence, row.bucket, map);
+      if (row.error_message !== undefined) {
+        expect(call).toThrow(row.error_message);
+        return;
+      }
+      const expected = decodeFloat(row.result);
+      if (Number.isNaN(expected)) expect(call()).toBeNaN();
+      else expect(call()).toBe(expected);
     });
   }
 });

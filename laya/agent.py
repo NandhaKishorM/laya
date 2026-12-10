@@ -1015,7 +1015,7 @@ class Agent(HookRegistry):
     def _forward(self, b: Dict):
         """Run the model on a collated batch, with the GPU->CPU OOM fallback, and return numpy outputs."""
         logits, act = self._infer(b)
-        return logits.float().cpu().numpy(), torch.softmax(act.float(), -1).cpu().numpy()
+        return logits.detach().float().cpu().numpy(), torch.softmax(act.detach().float(), -1).cpu().numpy()
 
     def _decode_answers(self, logits, act, items: List[Dict], ids: List[str],
                         internal: Dict[str, Dict], offset: int, lang: Optional[str] = None) -> Dict[str, Any]:

@@ -1,4 +1,5 @@
 """Regression tests for fixes found during the cross-runtime audit."""
+import copy
 import io
 import json
 from contextlib import redirect_stdout
@@ -260,3 +261,36 @@ def test_fast_top_two_handles_one_option():
     values = _top_two(torch.tensor([[0.75]]))
     assert values.shape == (1, 2)
     assert torch.allclose(values, torch.tensor([[0.75, 0.0]]))
+
+
+def test_fitted_head_matches_option_labels_with_case_and_spacing_changed():
+    """laya.fitted promises case- and spacing-insensitive options; a restyled choice must
+    still route to its shipped head and keep the head columns in the caller's order."""
+    import pytest
+
+    from laya import fitted as lf
+
+    name = qid = None
+    for candidate in lf.names():
+        for question_id, question in lf.questions(candidate).items():
+            if (question.get("type") == "choice"
+                    and question_id in lf._index()["policies"][candidate]["heads"]):
+                name, qid = candidate, question_id
+                break
+        if name:
+            break
+    if not name:
+        pytest.skip("this build ships no fitted choice head")
+
+    original = lf.questions(name)[qid]
+    restyled = copy.deepcopy(original)
+    restyled["criteria"] = {"  %s  " % k.upper(): v for k, v in original["criteria"].items()}
+
+    assert lf.fingerprint(restyled) == lf.fingerprint(original)
+    assert lf.match({qid: restyled}) == {qid: {"policy": name, "question": qid}}
+
+    want = lf.FittedQuestion(name, qid, list(original["criteria"]))
+    got = lf.FittedQuestion(name, qid, list(restyled["criteria"]))
+    assert got.labels == list(restyled["criteria"])
+    assert got.A.tolist() == want.A.tolist()
+    assert got.a0.tolist() == want.a0.tolist()

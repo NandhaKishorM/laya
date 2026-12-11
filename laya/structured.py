@@ -320,7 +320,17 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
         elif f.kind == "score":
             probs = answer.get("probabilities") or {}
             if probs:
-                idx = max(range(len(probs)), key=lambda i: float(probs.get(str(i), probs.get(i, 0.0))))
+                indices = set()
+                for key in probs:
+                    try:
+                        i = int(key)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if key == str(i) or key == i:
+                        indices.add(i)
+                if not indices:
+                    continue
+                idx = max(sorted(indices), key=lambda i: float(probs.get(str(i), probs.get(i))))
             elif "score" not in answer:
                 # Neither `probabilities` nor `score`: the same omission as above. The default
                 # read the missing level index as 0.0, so the field came back as its `minimum`

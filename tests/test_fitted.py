@@ -238,6 +238,57 @@ def test_fitted_routes_says_what_predict_would_do(monkeypatch):
     assert all(r["policy"] == name for r in routes.values())
 
 
+def test_inflight_shipped_head_is_invisible_to_routing_and_export(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    a, _ = _agent(monkeypatch)
+    a.target_precision = 0.95
+    router = laya.Router(vega=a, vega_default=False)
+    sheet = {"q": lf.questions("tool-calling")["tool"]}
+    entered, resume = threading.Event(), threading.Event()
+
+    def features(self, state, question):
+        entered.set()
+        assert resume.wait(10)
+        return X
+
+    monkeypatch.setattr(vegaml.Vega, "features", features)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(a.predict, "refund order 99120", sheet)
+        try:
+            assert entered.wait(10)
+            # Another request reuses the id for an unrelated question.
+            route = router.route("Where is my refund?", PLAIN, lang="en")
+            routes = a.fitted_routes(sheet)
+            saved = a.save_calibration(str(tmp_path))
+        finally:
+            resume.set()
+        answer = pending.result()["answers"]["q"]
+    assert answer["fitted"]["policy"] == "tool-calling"
+    assert route.model == "english"
+    assert routes == lf.match(sheet)
+    assert saved["heads"] == []
+
+
+def test_building_a_second_shipped_head_can_fail_without_leaving_the_first(monkeypatch):
+    a, _ = _agent(monkeypatch)
+    q = lf.questions("tool-calling")["tool"]
+    build = lf.FittedQuestion.head
+    calls = []
+
+    def fail_second(fq):
+        calls.append(fq)
+        if len(calls) == 2:
+            raise RuntimeError("second head failed")
+        return build(fq)
+
+    monkeypatch.setattr(lf.FittedQuestion, "head", fail_second)
+    with pytest.raises(RuntimeError, match="second head failed"):
+        a.predict("refund order 99120", {"first": q, "second": q})
+    assert not a.vega.heads
+    assert a.predict("retry", {"first": q})["answers"]["first"]["fitted"]["policy"] == "tool-calling"
+
+
 # ----------------------------------------------------------------------------- the routers
 SENT = ("ai-ops-triage", "model-routing", "tool-calling")   # vega with heads beat the encoder by 10+ points
 PLAIN = {"q": {"type": "noul", "instructions": "Is this about money?"}}

@@ -1117,37 +1117,42 @@ class VegaAgent(Agent):
         z = policy.npz(files)
         meta = json.loads(str(z["meta"]))
         guarded = _guarded_head_class(TTTHead)
-        loaded, limits = [], {}
+        # Even a policy whose hashes match can fail to decode. Build the whole update
+        # before replacing any head or its calibration on the serving agent.
+        heads, limits = {}, {}
         for qid, m in meta["heads"].items():
             head = guarded(m["labels"], k=m["k"], l2=m["l2"])
             for name in HEAD_ARRAYS:
                 setattr(head, name, z["%s::%s" % (qid, name)])
             head.ready = True
             head.engine_accuracy = m.get("engine_accuracy")
-            self.vega.heads[qid] = (head, m.get("cv"))
-            loaded.append(qid)
+            heads[qid] = (head, m.get("cv"))
             if m.get("novelty_max") is not None:
                 limits[qid] = float(m["novelty_max"])
         if "calibration.json" in files:
-            self.calibration = Calibration.from_payload(json.loads(files["calibration.json"]))
+            calibration = Calibration.from_payload(json.loads(files["calibration.json"]))
         else:
             # A heads-only policy is a valid artefact (`save_calibration` omits calibration.json
             # when the agent was never calibrated). Loading one onto an agent that carried a
             # previous fit used to keep that fit's calibration and report `calibrated: True` for
             # a state this directory never held -- and the route then rode a band the directory's
             # heads were never measured against. What was loaded is what the directory holds.
-            self.calibration = None
-        out: Dict[str, Any] = {"heads": loaded, "calibrated": self.calibration is not None,
+            calibration = None
+        out: Dict[str, Any] = {"heads": list(heads), "calibrated": calibration is not None,
                                "verified": report}
         if "questions.json" in files:
             out["questions"] = json.loads(files["questions.json"])
-            self.policy_questions = out["questions"]
         # The routing question is the policy's first; Studio measures the limit on its head.
-        order = list(out.get("questions") or {}) or loaded
+        order = list(out.get("questions") or {}) or out["heads"]
         routing = next((q for q in order if q in limits), None)
-        self._novelty = (routing, limits[routing]) if routing else None
         out["outbound"] = ({"question": routing, "limit": limits[routing]} if routing
                            else None)
+        with self._lock:
+            self.vega.heads.update(heads)
+            self.calibration = calibration
+            if "questions" in out:
+                self.policy_questions = out["questions"]
+            self._novelty = (routing, limits[routing]) if routing else None
         return out
 
     # ------------------------------------------------------------------ readers

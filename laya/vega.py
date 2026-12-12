@@ -85,6 +85,7 @@ import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from .agent import Agent, _refuse_classic_only
+from .confidence import check_min_confidence, resolve_min_confidence
 from .hooks import PredictContext, compose_hooks, dispatch, validate_timeout
 
 __all__ = ["VegaAgent", "Router", "is_available", "HEAD_ARRAYS"]
@@ -479,6 +480,7 @@ class VegaAgent(Agent):
         active = compose_hooks(self.hooks, hooks, on_predict_start, on_predict_end)
         raise_errors = self.hooks_raise if hooks_raise is None else bool(hooks_raise)
         timeout = self.hooks_timeout if hooks_timeout is None else validate_timeout(hooks_timeout)
+        mc = check_min_confidence(min_confidence) if min_confidence is not None else None
         ctx = PredictContext(states=state, questions=questions, model=self.model_id, agent=self,
                              max_len=max_len, head_max_len=head_max_len)
         try:
@@ -496,7 +498,7 @@ class VegaAgent(Agent):
             else:
                 out = self._decide(ctx.states, ctx.questions, lang=lang, image=image,
                                    audio=audio, video=video, frames=frames, mode=mode,
-                                   views=views, min_confidence=min_confidence, asr=asr,
+                                   views=views, min_confidence=mc, asr=asr,
                                    language=language, sampling_rate=sampling_rate)
                 ctx.results = out
                 ctx.usage = out.get("usage")
@@ -773,7 +775,8 @@ class VegaAgent(Agent):
         """``route`` and why, decided without a user-set number. See the module docstring.
 
         ``band_q`` is the review line of a shipped head's answer; otherwise the line comes from
-        the agent's own calibration."""
+        the agent's own calibration. ``min_confidence`` is a validated float or a per-bucket map,
+        resolved against the answer's own option count as on ``Agent.predict``."""
         if band_q is None:
             cal = getattr(self, "calibration", None)
             if cal is not None and getattr(cal, "band", None) is not None:
@@ -801,9 +804,11 @@ class VegaAgent(Agent):
                 why = ("band could not hold precision %s on %s calibration rows, so the conformal "
                        "rule decides: %s" % (band_q.get("target_precision"), band_q.get("examples"), why))
         if min_confidence is not None and route == "auto":
+            threshold = (resolve_min_confidence(folded, min_confidence)
+                         if isinstance(min_confidence, dict) else min_confidence)
             c = folded.get("answer_confidence")
-            if c is None or c < float(min_confidence):
-                route, why = "review", "min_confidence %.3f not met (%s)" % (min_confidence, c)
+            if c is None or c < threshold:
+                route, why = "review", "min_confidence %.3f not met (%s)" % (threshold, c)
         return {"route": route, "route_reason": why}
 
     def thresholds(self) -> Dict[str, Any]:

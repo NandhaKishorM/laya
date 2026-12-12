@@ -329,6 +329,44 @@ def test_min_confidence_is_applied_on_top_only_when_given():
     assert r["route"] == "review" and "min_confidence" in r["route_reason"]
 
 
+@pytest.mark.parametrize("bad", [True, False, float("nan"), float("inf"), -0.1, 1.1, "0.9",
+                                 10 ** 400, {"noul:2": True}, {"bogus": 0.9}])
+def test_predict_refuses_an_invalid_min_confidence_before_inference(monkeypatch, bad):
+    answer = {"answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0}}
+    calls = []
+    a = _hook_agent(monkeypatch, answer, calls)
+    with pytest.raises(ValueError, match="min_confidence"):
+        a.predict("s", {"flag": {"type": "noul", "instructions": "?"}}, min_confidence=bad)
+    assert calls == []
+
+
+def test_predict_honours_a_per_bucket_min_confidence_map():
+    a = _bare_agent()
+    a.model_id, a.hooks, a.hooks_raise, a.hooks_timeout, a._hooks_lock = "vega-test", [], True, None, None
+    a.fitted, a.calibration, a._novelty = False, None, None
+    a._lock = threading.RLock()
+    a.vega = type("V", (), {
+        "mode": "auto",
+        "heads": {},
+        "decide": lambda self, state, vq, **kw: {
+            "mode": "auto",
+            "n_tokens": 4,
+            "answers": {
+                qid: {"probs": {"false": 0.2, "true": 0.8}, "confidence": 0.8,
+                      "prediction_set": ["true"], "abstain": False, "unbound": False,
+                      "choice": "true", "boolean": 0.8}
+                for qid in vq
+            },
+        },
+    })()
+    q = {"flag": {"type": "noul", "instructions": "Is it urgent?"}}
+    assert a.predict("s", q, min_confidence={"noul:2": 0.7})["answers"]["flag"]["route"] == "auto"
+    gated = a.predict("s", q, min_confidence={"noul:2": 0.9, "default": 0.1})["answers"]["flag"]
+    assert gated["route"] == "review" and "min_confidence 0.900 not met" in gated["route_reason"]
+    assert a.predict("s", q, min_confidence=0.7)["answers"]["flag"]["route"] == "auto"
+    assert a.predict("s", q, min_confidence=0.9)["answers"]["flag"]["route"] == "review"
+
+
 # ----------------------------------------------------------------------------- switching
 class _StubAgent:
     def __init__(self, name):

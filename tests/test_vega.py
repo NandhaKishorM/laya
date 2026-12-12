@@ -754,6 +754,7 @@ def test_load_calibration_resets_a_calibration_the_directory_does_not_hold(tmp_p
     # heads-only directory is a valid artefact. Loading one onto an agent that still carried a
     # previous fit used to keep that fit's calibration and report `calibrated: True`.
     a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
     a.calibration = object()
     import types
     a.vega = types.SimpleNamespace(heads={})
@@ -778,6 +779,7 @@ def test_load_calibration_loads_the_calibration_the_directory_holds(tmp_path, mo
 
     _fake_vegaml(monkeypatch, FakeCal)
     a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
     a.calibration = None
     import types
     a.vega = types.SimpleNamespace(heads={})
@@ -790,6 +792,45 @@ def test_load_calibration_loads_the_calibration_the_directory_holds(tmp_path, mo
     assert out["calibrated"] is True
     assert isinstance(a.calibration, FakeCal)
     assert FakeCal.payload == cal_data
+
+
+@pytest.mark.parametrize("broken", ["heads.npz", "calibration.json", "questions.json"])
+def test_failed_policy_load_leaves_the_serving_policy_intact(tmp_path, monkeypatch, broken):
+    import json
+    import types
+
+    import numpy as np
+
+    from laya import policy
+
+    _fake_vegaml(monkeypatch, types.SimpleNamespace(from_payload=dict))
+    a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
+    old_head, old_calibration = object(), object()
+    a.vega = types.SimpleNamespace(heads={"dept": (old_head, 0.91)})
+    a.calibration = old_calibration
+    a.policy_questions = Q
+    a._novelty = ("dept", 0.8)
+
+    path = _heads_dir(tmp_path)
+    # A valid manifest checks the bytes, but decoding a later file can still fail.
+    if broken == "heads.npz":
+        with np.load(tmp_path / broken) as z:
+            arrays = dict(z)
+        meta = json.loads(str(arrays["meta"]))
+        meta["heads"]["second"] = meta["heads"]["dept"]  # no arrays for this head
+        arrays["meta"] = np.array(json.dumps(meta))
+        np.savez(tmp_path / broken, **arrays)
+    else:
+        (tmp_path / broken).write_bytes(b"{")
+    files = policy.read(path)
+    (tmp_path / "manifest.json").write_bytes(policy.manifest_for(files))
+    with pytest.raises(KeyError if broken == "heads.npz" else json.JSONDecodeError):
+        a.load_calibration(path)
+    assert a.vega.heads == {"dept": (old_head, 0.91)}
+    assert a.calibration is old_calibration
+    assert a.policy_questions is Q
+    assert a._novelty == ("dept", 0.8)
 
 
 @pytest.mark.skipif(not MEDIA_TESTS, reason="set LAYA_VEGA_MEDIA_TESTS=1 (pulls the vision tower)")

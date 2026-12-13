@@ -12,6 +12,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import warnings
 from unittest.mock import patch
 
 os.environ.setdefault("USE_TF", "0")
@@ -225,8 +226,11 @@ class CalibrationPersistenceTests(unittest.TestCase):
         self.write_config()
         with patch("huggingface_hub.snapshot_download",
                    side_effect=AssertionError("unexpected download")), \
-                self.assertWarnsRegex(RuntimeWarning, "choise:3-5"):
+                warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             agent = load(str(self.checkpoint), device="cpu")
+        messages = [str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)]
+        self.assertTrue(any("choise:3-5" in message for message in messages), messages)
         # The reachable entry beside it still applies; the name is what the warning is about.
         self.assertEqual(agent.temperature_by_options["choice:2"], 1.5)
         self.assertEqual(agent.temperature_by_options_raw["choise:3-5"], 1.5)

@@ -53,7 +53,7 @@ env:
   # not the one first recorded for that version.
   STATICCHECK_VERSION: v0.8.1
   GOVULNCHECK_VERSION: v1.9.0
-  # Every setup-go below pins Go 1.27.1 and NOT `stable`: staticcheck reads the toolchain's
+  # Every setup-go below pins Go 1.27.5 and NOT `stable`: staticcheck reads the toolchain's
   # export data, so a Go release newer than the pinned staticcheck knows ("export data version
   # 5 is greater than maximum supported version 4") breaks the job on a day nothing in this repo
   # changed. Bump Go, staticcheck and govulncheck together.
@@ -74,7 +74,7 @@ jobs:
           cache-dependency-path: laya-dotnet/tools/requirements-regen.txt
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.1"
+          go-version: "1.27.5"
           cache: false
       - name: Install the Python toolchain the goldens are recorded with
         run: |
@@ -131,7 +131,7 @@ jobs:
           LAYA_CHECKPOINTS: ${{ github.workspace }}/laya-java/.work/checkpoints
         run: go test -race -count=1 -json ./... > "$RUNNER_TEMP/go-test.json"
       # A FLOOR, not the exact count. 6195 is what this lane reports with the router digest pins on
-      # top of the router lifecycle (go 1.27.1, go 1.22.12 and the committed goldens), so it also catches a
+      # top of the router lifecycle (go 1.27.5, go 1.22.12 and the committed goldens), so it also catches a
       # package going missing. Restore "exactly" on the next green run.
       - name: No test was skipped
         if: ${{ !cancelled() }}
@@ -174,7 +174,7 @@ jobs:
           cache-dependency-path: laya-dotnet/tools/requirements-regen.txt
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.1"
+          go-version: "1.27.5"
           cache: false
       # requirements-regen.txt pins onnxruntime, which also supplies libonnxruntime.so.*: nothing
       # else is downloaded.
@@ -270,7 +270,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.1"
+          go-version: "1.27.5"
           cache: false
       - name: gofmt
         working-directory: laya-go
@@ -319,7 +319,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.1"
+          go-version: "1.27.5"
           cache: false
 
       # Standard library only, so no install step.

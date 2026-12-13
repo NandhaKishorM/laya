@@ -388,16 +388,15 @@ const DECIMAL_DIGIT = /\p{Nd}/u;
 /**
  * The digit value of a Unicode decimal digit.
  *
- * `\p{Nd}` runs are contiguous sequences of ten, so a run's first code point is its zero: ASCII
- * takes the direct path and any other script walks back at most nine places. That is the same
- * fact CPython reads out of its `Py_UNICODE_TODECIMAL` table, which is why `int('٢')` is 2.
+ * Unicode decimal digits come in ordered sets of ten. Several sets can touch, as the five
+ * mathematical styles do, so count from the start of the whole run and take the last digit.
  */
 function decimalValue(ch: string): number {
   const code = ch.codePointAt(0)!;
   if (code >= 0x30 && code <= 0x39) return code - 0x30;
-  let zero = code;
-  while (zero > 0 && code - zero < 9 && DECIMAL_DIGIT.test(String.fromCodePoint(zero - 1))) zero--;
-  return code - zero;
+  let start = code;
+  while (start > 0 && DECIMAL_DIGIT.test(String.fromCodePoint(start - 1))) start--;
+  return (code - start) % 10;
 }
 
 /**

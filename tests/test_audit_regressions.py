@@ -260,3 +260,41 @@ def test_fast_top_two_handles_one_option():
     values = _top_two(torch.tensor([[0.75]]))
     assert values.shape == (1, 2)
     assert torch.allclose(values, torch.tensor([[0.75, 0.0]]))
+
+
+def test_a_temperature_bucket_no_question_can_ask_for_is_reported():
+    """#1622: inference builds its lookup key with `common.temp_bucket`, so a
+    `temperature_by_options` entry under any other name is never read -- and no path that
+    fills the table said so."""
+    import warnings
+    from types import SimpleNamespace
+
+    import pytest
+
+    from laya import common
+    from laya.calibrate import apply_calibration_payload
+
+    reachable = {common.temp_bucket(qtype, k)
+                 for qtype in common.QTYPES.values() for k in (1, 2, 3, 5, 6, 10, 11, 20)}
+    assert len(reachable) == 12
+
+    typo = {"en": {"temperature_by_options": {"choise:3-5": 2.5, "choice:3-5": 1.75}}}
+    with pytest.warns(RuntimeWarning, match="choise:3-5"):
+        resolved = common.resolve_lang_temperatures(typo, [1.0, 1.0, 1.0])
+    # The table still loads unchanged; the warning is about the name that cannot be looked up,
+    # and the reachable entry beside it still applies.
+    assert resolved["en"]["temperature_by_options"] == {"choise:3-5": 2.5, "choice:3-5": 1.75}
+
+    payload = {"temperature": [1.0, 1.0, 1.0],
+               "temperature_by_options": {"score:3_5": 2.0, "score:3-5": 1.5}}
+    with pytest.warns(RuntimeWarning, match="score:3_5"):
+        apply_calibration_payload(
+            SimpleNamespace(model_id_or_path=None, subfolder=None, cfg=None), payload)
+
+    # A table that names only reachable buckets stays silent, so the warning is not new noise
+    # on every load.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        common.resolve_lang_temperatures(
+            {"en": {"temperature_by_options": {"choice:3-5": 1.75}}}, [1.0, 1.0, 1.0])
+    assert not [w for w in caught if w.category is RuntimeWarning]

@@ -54,6 +54,8 @@ public sealed class LayaConfig
                 $"laya ONNX: this checkpoint ships temperatures outside [{PythonFloat.FormatG(Calibration.TempMin)}, "
                 + $"{PythonFloat.FormatG(Calibration.TempMax)}] which would distort "
                 + $"confidence; clamping {string.Join(", ", rejected)}. Treat confidence from the affected buckets as uncalibrated.");
+        Calibration.WarnUnreachableTemperatureBuckets(
+            temperatureByOptionsValues.Keys, "this checkpoint", WarnOnce.Warn);
     }
 
     // The numeric view of a raw JSON value kept for TemperatureRaw: a number as itself, a numeric string

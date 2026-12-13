@@ -189,6 +189,7 @@ internal static partial class CalibrationFile
         var appliedByOptions = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var (key, value) in rawByOptions) appliedByOptions[key] = Calibration.ClampTemperature(value);
 
+        Calibration.WarnUnreachableTemperatureBuckets(rawByOptions.Keys, "this calibration JSON", warn);
         var rejected = new List<string>();
         for (var i = 0; i < raw.Count; i++)
             if (Calibration.TemperatureRejected(raw[i], applied[i]))

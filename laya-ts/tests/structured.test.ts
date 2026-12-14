@@ -940,3 +940,84 @@ describe("projection omits missing and out-of-range answers, as Python does", ()
     expect(answersToJson({ level: { type: "score", score: 0 } }, emptySchema)).toEqual({ level: 1 });
   });
 });
+
+describe("structured/choice labels match Python str()", () => {
+  it("labels non-integer floats with Python scientific notation and keeps integer labels unchanged", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        floats: { enum: [0.00001, 2.5, 1.5e-7] },
+        neg: { enum: [-0.00001, 0.0001, 0.00009] },
+        ints: { enum: [1, 2] },
+        single: { const: 0.00001 },
+      },
+    };
+    const q = questionsFromJsonSchema(schema);
+    expect(Object.keys(q.floats.criteria as object)).toEqual(["1e-05", "2.5", "1.5e-07"]);
+    expect(Object.keys(q.neg.criteria as object)).toEqual(["-1e-05", "0.0001", "9e-05"]);
+    expect(Object.keys(q.ints.criteria as object)).toEqual(["1", "2"]);
+    expect(Object.keys(q.single.criteria as object)).toEqual(["1e-05"]);
+  });
+
+  it("labels object and array enum options with Python repr formatting", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        objs: { enum: [{ a: 1 }, { b: 2 }] },
+        lists: { enum: [[1, 2], [3]] },
+        boolObj: { enum: [{ k: true }] },
+        floatObj: { enum: [{ k: 0.00001 }, { k: 1.5e-7 }] },
+      },
+    };
+    const q = questionsFromJsonSchema(schema);
+    expect(Object.keys(q.objs.criteria as object)).toEqual(["{'a': 1}", "{'b': 2}"]);
+    expect(Object.keys(q.lists.criteria as object)).toEqual(["[1, 2]", "[3]"]);
+    expect(Object.keys(q.boolObj.criteria as object)).toEqual(["{'k': True}"]);
+    expect(Object.keys(q.floatObj.criteria as object)).toEqual(["{'k': 1e-05}", "{'k': 1.5e-07}"]);
+  });
+
+  it("projects answers naming Python labels (or raw values) back to schema values", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        floats: { enum: [0.00001, 2.5, 1.5e-7] },
+        objs: { enum: [{ a: 1 }, { b: 2 }] },
+        lists: { enum: [[1, 2], [3]] },
+        boolObj: { enum: [{ k: true }] },
+      },
+    };
+    expect(
+      answersToJson(
+        {
+          floats: { type: "choice", choice: "1e-05" },
+          objs: { type: "choice", choice: "{'b': 2}" },
+          lists: { type: "choice", choice: "[1, 2]" },
+          boolObj: { type: "choice", choice: "{'k': True}" },
+        },
+        schema,
+      ),
+    ).toEqual({
+      floats: 0.00001,
+      objs: { b: 2 },
+      lists: [1, 2],
+      boolObj: { k: true },
+    });
+
+    expect(
+      answersToJson(
+        {
+          floats: { type: "choice", choice: 1.5e-7 },
+          objs: { type: "choice", choice: { a: 1 } },
+          lists: { type: "choice", choice: [3] },
+          boolObj: { type: "choice", choice: { k: true } },
+        },
+        schema,
+      ),
+    ).toEqual({
+      floats: 1.5e-7,
+      objs: { a: 1 },
+      lists: [3],
+      boolObj: { k: true },
+    });
+  });
+});

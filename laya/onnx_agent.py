@@ -28,6 +28,7 @@ from laya.common import (
     window_batch_cap,
     window_budget,
     temp_bucket,
+    warn_unreachable_temperature_buckets,
     uses_parallel_layout,
     temperature_rejected,
     unpermute_probs,
@@ -260,6 +261,9 @@ class ONNXAgent(HookRegistry):
         self.temperature = [clamp_temperature(t) for t in self.temperature_raw]
         self.temperature_by_options = {k: clamp_temperature(v)
                                        for k, v in self.temperature_by_options_raw.items()}
+        # Same rule as the PyTorch Agent: a key `temp_bucket` cannot build is never read.
+        warn_unreachable_temperature_buckets(
+            self.temperature_by_options_raw, "this checkpoint", stacklevel=2)
         # Optional histogram-binning map installed by `load_calibration`; absent/None means
         # answer_confidence is the temperature-scaled one, same as the PyTorch Agent.
         self.binning_map = None

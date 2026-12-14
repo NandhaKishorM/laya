@@ -94,6 +94,9 @@ internal static class LangTemperatures
 
             // An override that omits `temperature` inherits the checkpoint's own list, and the loader that got here has
             // already reported the entries it replaced in it; repeating that line per language would bury the overrides.
+            Calibration.WarnUnreachableTemperatureBuckets(
+                byOptionsRaw?.Keys ?? Enumerable.Empty<string>(),
+                $"language override {PythonStr.Repr(lang)}", WarnOnce.Warn);
             var rejected = new List<string>();
             if (!inherited)
                 for (var i = 0; i < 3; i++)

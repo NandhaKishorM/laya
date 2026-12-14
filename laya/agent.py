@@ -45,6 +45,7 @@ from .common import (
     serialize_state,
     temp_bucket,
     temperature_rejected,
+    warn_unreachable_temperature_buckets,
     unpermute_probs,
     uses_parallel_layout,
     window_batch_cap,
@@ -811,6 +812,10 @@ class Agent(HookRegistry):
         self.temperature = [clamp_temperature(t) for t in self.temperature_raw]
         self.temperature_by_options = {k: clamp_temperature(v)
                                        for k, v in self.temperature_by_options_raw.items()}
+        # `temp_bucket` is the only writer of the lookup key, so an entry under any other name
+        # is never read; the clamp warning below would not say so.
+        warn_unreachable_temperature_buckets(
+            self.temperature_by_options_raw, "this checkpoint", stacklevel=2)
         # Optional histogram-binning map installed by `load_calibration` or fit via
         # `fit_binning`; absent/None means answer_confidence is the temperature-scaled one.
         self.binning_map = None

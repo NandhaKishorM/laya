@@ -60,6 +60,32 @@ public static class Calibration
         return $"{SequenceBuilder.TypeName(type)}:{size}";
     }
 
+    private static readonly HashSet<string> TempBucketNames = new(
+        Enum.GetValues<QuestionType>()
+            .SelectMany(type => new[] { 2, 3, 6, 11 }.Select(count => TempBucket(type, count))),
+        StringComparer.Ordinal);
+
+    /// <summary>
+    /// Python's <c>warn_unreachable_temperature_buckets</c>: name, once per table, the
+    /// <c>temperature_by_options</c> keys <c>temp_bucket</c> can never build. Warning rather than
+    /// refusing keeps every artifact that loaded before loading now; the entries were inert.
+    /// </summary>
+    internal static void WarnUnreachableTemperatureBuckets(
+        IEnumerable<string> keys, string where, Action<string> warn)
+    {
+        var unreachable = keys
+            .Where(key => !TempBucketNames.Contains(key))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(key => key, StringComparer.Ordinal)
+            .ToList();
+        if (unreachable.Count == 0) return;
+        warn(
+            $"laya: {where} has temperature_by_options key(s) no question can ask for: "
+            + string.Join(", ", unreachable.Select(PythonStr.Repr))
+            + "; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' "
+            + "(see common.temp_bucket).");
+    }
+
     /// <summary>The temperature to divide logits by for one question.</summary>
     public static double ResolveTemperature(LayaConfig config, QuestionType type, int optionCount)
     {

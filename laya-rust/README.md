@@ -567,8 +567,14 @@ let results = engine.predict_batch(&states, &questions, &options)?;   // results
 - **Per-call `lang`, `max_len`, `head_max_len`.** On `BatchOptions` for the engine, and per request
   on `BatchRequest` for the router; see
   [Per-language temperatures](#per-language-temperatures-and-per-call-overrides).
-- **Not ported.** Per-call hooks and the router's `diagnostics` report. `BatchOptions` and
-  `BatchRequest` are `#[non_exhaustive]` so those can be added without breaking callers.
+- **Sort report.** `LayaRouter::predict_batch_with_diagnostics(&requests, &options, &mut sink)` is
+  `predict_batch` plus Python's `diagnostics=` dict. With `sort_by_length` set, `sink.sort_by_length`
+  receives a `SortByLengthReport` once every request is answered: how many question groups reached
+  a predictor (`groups`), how many of them could reorder (`reordered`, the engine's own
+  `1 < batch_size < group size` test) and the `smallest` and `largest` group size. The sink is left
+  alone when `sort_by_length` is off, when there are no requests and when the call fails.
+- **Not ported.** Per-call hooks. `BatchOptions` and `BatchRequest` are `#[non_exhaustive]` so they
+  can be added without breaking callers.
 
 ---
 
@@ -692,6 +698,17 @@ println!("{}", result.routing().unwrap().reason);   // "English Latin text"
 
 `router.route(state, Some(&questions), None, None, None)` decides without loading or running
 anything. `router.preload(None)` builds every checkpoint up front for a server or demo.
+
+**Why a state was routed that way.** `LanguageDetection::analyse_explained(&state)` is `analyse`
+plus Python's `explain=True`: `analysis.diagnostic` names the stage that decided (`whole_state`,
+`segment` or `value`), the reason (`language_evidence`, `non_latin_script`, `named_segment`,
+`diacritic_value`, ...) and, for a segment or value, its source: leaf index, path
+(`PathKey::Key` or `PathKey::Index` elements, `None` past a 128-character key) and 1-based line.
+It carries no input text. On the router, pass `RouteOptions::new().explain(true)` to
+`route_with_options` or `route_batch_with_options`; the diagnostic is then in
+`decision.detection`. A request that names a model or task, names a usable language (a blank
+value, or a code that names no language such as `C`, `POSIX` or `und`, falls through to detection), has a hint that answers, or matches a
+typed-decisions workflow with `auto_task_detection` on runs no detection and has none.
 
 A state that reads English as a whole is still checked line by line and field by field, so a
 Portuguese message under an English stack trace goes to the multilingual checkpoint
@@ -949,6 +966,7 @@ Rust port groups the corresponding functions into a unit struct with associated 
   (`tools/regen_golden.py --checkpoint routing`). A later Python change needs them regenerated.
 
 - **Opt-in features are not ported yet:** histogram-binning calibration and per-call hooks.
+  Ported: language diagnostics (`explain`), the router's `diagnostics` sort report,
   `predict_long`, `predict_batch`, the `min_confidence` gate, `lang_temperatures` and the per-call
-  `lang`, `max_len` and `head_max_len` are ported, without hooks. They are off by default in
+  `lang`, `max_len` and `head_max_len`, without hooks. They are off by default in
   Python, so default predictions are unaffected. They are planned as follow-ups.

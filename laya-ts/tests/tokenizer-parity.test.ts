@@ -167,6 +167,25 @@ describe("added tokens (HF parity)", () => {
   ])("Metaspace: %j", (text, ids) => {
     expect(encodeWithData(metaspace, text)).toEqual(ids);
   });
+
+  it("ByteLevel: preserves a 200,000-token segment before [SEP]", () => {
+    const ids = encodeWithData(byteLevel, "a".repeat(200_000) + "[SEP]b");
+    expect(ids).toHaveLength(200_002);
+    expect(ids[0]).toBe(0);
+    expect(ids[199_999]).toBe(0);
+    expect(ids.slice(0, 200_000).every((id) => id === 0)).toBe(true);
+    expect(ids[200_000]).toBe(11);
+    expect(ids[200_001]).toBe(1);
+  });
+
+  it("Metaspace: preserves a 200,000-token segment before <t>", () => {
+    const ids = encodeWithData(metaspace, "a".repeat(200_000) + "<t>b");
+    expect(ids).toHaveLength(200_002);
+    expect(ids[0]).toBe(3);
+    expect(ids.slice(1, 200_000).every((id) => id === 1)).toBe(true);
+    expect(ids[200_000]).toBe(8);
+    expect(ids[200_001]).toBe(4);
+  });
 });
 
 describe("model-ml/tokenizer.json parity (gated on file presence)", () => {

@@ -893,6 +893,21 @@ describe("projection omits missing and out-of-range answers, as Python does", ()
     },
   };
 
+  it("uses the reported level indices when zero probabilities are omitted", () => {
+    const x = { type: "score", score: 3.8, probabilities: { "2": 0.1, "4": 0.9 } };
+    expect(answersToJson({ x }, severitySchema)).toEqual({ x: 7 });
+  });
+
+  it("breaks sparse probability ties at the lowest reported level", () => {
+    const x = { type: "score", probabilities: { "4": 0.5, "2": 0.5 } };
+    expect(answersToJson({ x }, severitySchema)).toEqual({ x: 5 });
+  });
+
+  it("omits a sparse score when the winning level is outside the field", () => {
+    const x = { type: "score", probabilities: { "2": 0.1, "5": 0.9 } };
+    expect(answersToJson({ x }, severitySchema)).toEqual({});
+  });
+
   it("omits scores outside the field's planned levels", () => {
     for (const score of [5, 99, -1, -0.6, 4.6, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(answersToJson({ x: { type: "score", score } }, severitySchema)).toEqual({});

@@ -643,6 +643,9 @@ check("controls/_execute_decision takes every control",
       set(_params(agno_module._execute_decision)) - {"state", "questions", "agent",
                                                      "base_url", "api_key", "model"},
       set(EVERY_CONTROL))
+check("controls/_call_remote takes every body control",
+      _params(agno_module._call_remote) - {"base_url", "state", "questions", "api_key", "model", "timeout"},
+      set(_controls.PREDICT_CONTROLS + _controls.DECISION_CONTROLS + ROUTER_CONTROLS))
 
 # All four integrations must agree on the _execute_decision signature.
 for _mod in (langchain_module, llamaindex_module, crewai_module):
@@ -738,14 +741,22 @@ check_true("controls/forwards the caller's objects",
 
 
 # ---------------------------------------------------------------- 6b. Budgets on a remote node
-def remote_body(controls):
+def _remote_route(controls):
+    LayaAgnoRouter(base_url="http://localhost:8000", **controls).route(
+        "Research the latest AI papers", agents)
+
+
+def _remote_screen(controls):
+    LayaAgnoGuardrail(base_url="http://localhost:8000", **controls).screen("hello")
+
+
+def remote_body(controls, run=_remote_route):
     """POST through the real urllib path with the opener mocked; return the JSON body sent."""
     with patch("urllib.request.build_opener") as mock_build_opener:
         mock_opener = MagicMock()
         mock_opener.open.return_value = DummyHTTPResponse(remote_response)
         mock_build_opener.return_value = mock_opener
-        LayaAgnoRouter(base_url="http://localhost:8000", **controls).route(
-            "Research the latest AI papers", agents)
+        run(controls)
         return json.loads(mock_opener.open.call_args[0][0].data)
 
 
@@ -765,6 +776,36 @@ check("controls/remote body omits unset decision controls",
       [k for k in remote_body({}) if k in _controls.DECISION_CONTROLS], [])
 check("controls/remote body keeps min_confidence=0.0",
       remote_body({"min_confidence": 0.0}).get("min_confidence"), 0.0)
+
+check("routing/remote body carries both hints",
+      {k: v for k, v in remote_body({"task": "typed_decisions", "lang_guess": "de"}).items()
+       if k in ROUTER_CONTROLS},
+      {"task": "typed_decisions", "lang_guess": "de"})
+check("routing/remote body omits unset hints",
+      [k for k in remote_body({}) if k in ROUTER_CONTROLS], [])
+check("routing/remote body keeps an empty lang_guess",
+      remote_body({"lang_guess": ""}).get("lang_guess"), "")
+check("routing/guard remote body carries both hints",
+      {k: v for k, v in remote_body({"task": "typed_decisions", "lang_guess": "de"},
+                                     _remote_screen).items() if k in ROUTER_CONTROLS},
+      {"task": "typed_decisions", "lang_guess": "de"})
+check("routing/guard remote body omits unset hints",
+      [k for k in remote_body({}, _remote_screen) if k in ROUTER_CONTROLS], [])
+
+for _surface, _run in (("router", _remote_route), ("guard", _remote_screen)):
+    with patch("urllib.request.build_opener") as mock_build_opener:
+        try:
+            _run({"lang_guess": lambda state: "de"})
+            check_true("routing/%s remote refuses a callable lang_guess" % _surface,
+                       False, "no error raised")
+        except ValueError as exc:
+            check_true("routing/%s remote refuses a callable lang_guess" % _surface,
+                       "lang_guess" in str(exc) and "laya-serve" in str(exc), str(exc))
+        except Exception as exc:
+            check_true("routing/%s remote refuses a callable lang_guess" % _surface,
+                       False, type(exc).__name__)
+        check_true("routing/%s refuses before building the opener" % _surface,
+                   not mock_build_opener.called)
 
 # Hooks are Python callables that run inside predict; a serve node cannot receive them.
 for _c, _sample in (

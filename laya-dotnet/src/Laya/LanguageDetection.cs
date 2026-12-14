@@ -270,43 +270,82 @@ public static class LanguageDetection
         return SliceCodePoints(string.Join(" ", leaves), maxChars);
     }
 
-    private static void CollectText(object? state, List<string> leaves, int depth)
+    // `paths` is collected only for an explained analysis (lang.py `_iter_text(_paths=...)`): one entry per
+    // leaf, parallel to `leaves`. A null entry is a path that is no longer reported (an unbounded key was
+    // crossed), and it stays null below that point. `path` is null when paths are not being collected.
+    private static void CollectText(object? state, List<string> leaves, int depth,
+        List<object[]?>? paths = null, object[]? path = null)
     {
         if (depth > 6 || state is null) return;
         switch (state)
         {
             case string s:
+                paths?.Add(path);
                 leaves.Add(s);
                 return;
             // bytes: strict UTF-8, and invalid UTF-8 contributes no text (lang.py:253-255).
             case byte[] bytes:
-                try { leaves.Add(StrictUtf8.GetString(bytes)); }
+                try
+                {
+                    var text = StrictUtf8.GetString(bytes);
+                    paths?.Add(path);
+                    leaves.Add(text);
+                }
                 catch (DecoderFallbackException) { }
                 return;
             // Dict-like before generically enumerable, mirroring PythonJson's dispatch order.
             case IEnumerable<KeyValuePair<string, object?>> kvpSeq:
-                foreach (var kv in kvpSeq) CollectText(kv.Value, leaves, depth + 1);
+                foreach (var kv in kvpSeq) CollectText(kv.Value, leaves, depth + 1, paths, KeyPath(paths, path, kv.Key));
                 return;
             case System.Collections.IDictionary dict:
-                foreach (System.Collections.DictionaryEntry entry in dict) CollectText(entry.Value, leaves, depth + 1);
+                foreach (System.Collections.DictionaryEntry entry in dict)
+                    CollectText(entry.Value, leaves, depth + 1, paths, KeyPath(paths, path, entry.Key));
                 return;
             // Any other mapping type (an IReadOnlyDictionary only, say): its values, as Python walks any Mapping.
             case System.Collections.IEnumerable mapping when IsMapping(state):
                 foreach (var entry in mapping)
-                    CollectText(entry!.GetType().GetProperty("Value")!.GetValue(entry), leaves, depth + 1);
+                {
+                    var entryType = entry!.GetType();
+                    CollectText(entryType.GetProperty("Value")!.GetValue(entry), leaves, depth + 1, paths,
+                        paths is null ? null : KeyPath(paths, path, entryType.GetProperty("Key")!.GetValue(entry)));
+                }
                 return;
             // _iter_text walks lists and tuples only. A set, a generator or any other iterable holds no text.
             case System.Collections.IList list:
-                foreach (var item in list) CollectText(item, leaves, depth + 1);
+            {
+                var i = 0;
+                foreach (var item in list) CollectText(item, leaves, depth + 1, paths, IndexPath(paths, path, i++));
                 return;
+            }
             case System.Runtime.CompilerServices.ITuple tuple:
-                for (var i = 0; i < tuple.Length; i++) CollectText(tuple[i], leaves, depth + 1);
+                for (var i = 0; i < tuple.Length; i++) CollectText(tuple[i], leaves, depth + 1, paths, IndexPath(paths, path, i));
                 return;
             default:
                 // Numbers, booleans and other scalars contribute nothing, matching _iter_text.
                 return;
         }
     }
+
+    // The path below a mapping key, or null once a key is not reported: do not stringify arbitrary keys or copy
+    // an unbounded field name into a report (a string of more than 128 code points, an int of more than 63 bits,
+    // any other type, and a bool, which Python's `type(key) is int` excludes).
+    private static object[]? KeyPath(List<object[]?>? paths, object[]? path, object? key)
+    {
+        if (paths is null || path is null) return null;
+        object? bounded = key switch
+        {
+            string s => CodePointCount(s) <= 128 ? s : null,
+            sbyte or byte or short or ushort or int or uint or long => Convert.ToInt64(key, CultureInfo.InvariantCulture) == long.MinValue
+                ? null : Convert.ToInt64(key, CultureInfo.InvariantCulture),
+            ulong u => u <= long.MaxValue ? (long)u : null,
+            System.Numerics.BigInteger big => System.Numerics.BigInteger.Abs(big).GetBitLength() <= 63 ? (long)big : null,
+            _ => null,
+        };
+        return bounded is null ? null : [.. path, bounded];
+    }
+
+    private static object[]? IndexPath(List<object[]?>? paths, object[]? path, int index) =>
+        paths is null || path is null ? path : [.. path, (long)index];
 
     private static bool IsMapping(object state) =>
         state.GetType().GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>));
@@ -408,7 +447,7 @@ public static class LanguageDetection
     /// <summary>
     /// Evidence behind the Latin-script language guess: <see cref="Language"/> (may be
     /// <see langword="null"/> when undecided), <see cref="EnglishHits"/>,
-    /// <see cref="DiacriticRate"/> and <see cref="LooksNonEnglish"/>. <see cref="LanguageDetection.Analyse"/>
+    /// <see cref="DiacriticRate"/> and <see cref="LooksNonEnglish"/>. <see cref="LanguageDetection.Analyse(object?)"/>
     /// needs the evidence and not just the verdict, because "undecided" and "English" are
     /// different answers and only one of them is safe to send to the English checkpoint.
     /// </summary>
@@ -429,7 +468,9 @@ public static class LanguageDetection
     /// <summary>
     /// Evidence behind the Latin-script language guess. See <see cref="LatinProfileResult"/>.
     /// </summary>
-    public static LatinProfileResult LatinProfile(string text)
+    public static LatinProfileResult LatinProfile(string text) => LatinProfile(text, null);
+
+    private static LatinProfileResult LatinProfile(string text, DiagnosticState? diagnostic)
     {
         ArgumentNullException.ThrowIfNull(text);
 
@@ -449,10 +490,16 @@ public static class LanguageDetection
         var nordicOverlap = wordSet.Overlaps(NordicOverlapWords)
             && !wordSet.Any(w => Stop["en"].Contains(w) && !SharedWords.Contains(w));
         if (words.Count is > 1 and < 4 && wordSet.Overlaps(ShortSwedishWords))
+        {
+            if (diagnostic is not null) diagnostic.Reason = "short_swedish";
             return new LatinProfileResult("sv", 0, diacRate, nonEnglish);
+        }
 
         if (words.Count < 4)
+        {
+            if (diagnostic is not null) diagnostic.Reason = "insufficient_words";
             return new LatinProfileResult(null, 0, diacRate, nonEnglish || nordicOverlap);
+        }
 
         var scores = new Dictionary<string, int>(StringComparer.Ordinal);
         var counts = words.GroupBy(w => w).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
@@ -503,6 +550,7 @@ public static class LanguageDetection
             language = "en";
         }
 
+        if (diagnostic is not null) diagnostic.Reason = language is not null ? "language_evidence" : "no_language_evidence";
         return new LatinProfileResult(language, en, diacRate, nonEnglish || (language is null && nordicOverlap));
     }
 
@@ -519,55 +567,126 @@ public static class LanguageDetection
     public static string? GuessLatinLanguage(string text) => LatinProfile(text).Language;
 
     /// <summary>Full detection result for a state.</summary>
-    public static LanguageAnalysis Analyse(object? state)
+    public static LanguageAnalysis Analyse(object? state) => Analyse(state, false);
+
+    /// <summary>
+    /// Full detection result for a state. With <paramref name="explain"/>, <see cref="LanguageAnalysis.Diagnostic"/>
+    /// names the analysis stage that decided, its reason and, for a segment or value override, the source leaf
+    /// index, path and 1-based line. Every other field and every rule is unchanged, and no input text is added.
+    /// </summary>
+    public static LanguageAnalysis Analyse(object? state, bool explain)
     {
-        var result = AnalyseText(StateText(state));
+        var diagnostic = explain ? new DiagnosticState() : null;
+        var result = AnalyseState(state, diagnostic);
+        return diagnostic is null ? result : result with { Diagnostic = diagnostic.ToRecord() };
+    }
+
+    // The diagnostic of lang.py's `analyse`, updated in place as each stage overrides the one before it
+    // (a later write wins, as Python's dict does). `Reason` is the only field the whole-state stage writes.
+    private sealed class DiagnosticState
+    {
+        public string Stage = "whole_state";
+        public string? Reason;
+        public LanguageDiagnosticSource? Source;
+
+        public LanguageDiagnostic ToRecord() => new(Stage, Reason, Source);
+    }
+
+    // _diagnostic_source: `leaf_index`, the leaf's path (null once an unbounded key was crossed) and a 1-based line.
+    private static LanguageDiagnosticSource DiagnosticSource(List<object[]?> paths, int index, int line) =>
+        new(index, paths[index], line);
+
+    private static LanguageAnalysis AnalyseState(object? state, DiagnosticState? diagnostic)
+    {
+        var result = AnalyseText(StateText(state), diagnostic);
         var leaves = new List<string>();
-        CollectText(state, leaves, 0);
+        var paths = diagnostic is null ? null : new List<object[]?>();
+        CollectText(state, leaves, 0, paths, paths is null ? null : Array.Empty<object>());
         if (result.Script == "latin" && result.IsEnglish
             && (leaves.Count > 1 || leaves.Any(leaf => leaf.Contains('\n'))))
         {
             var seen = 0;
-            foreach (var segment in leaves.SelectMany(leaf => leaf.Split('\n')))
+            for (var index = 0; index < leaves.Count && seen < 4000; index++)
             {
-                if (seen >= 4000) break;
-                var sample = SliceCodePoints(segment, 4000 - seen);
-                seen += CodePointCount(sample);
-                var language = NamedProseLanguage(sample);
-                if (language is not null)
+                var found = false;
+                var line = 0;
+                foreach (var segment in leaves[index].Split('\n'))
                 {
+                    line++;
+                    if (seen >= 4000) break;
+                    var sample = SliceCodePoints(segment, 4000 - seen);
+                    seen += CodePointCount(sample);
+                    var language = NamedProseLanguage(sample);
+                    if (language is null) continue;
                     result = result with
                     {
                         Language = language, IsEnglish = false, LanguageUndecided = false,
                         MixedSegment = PythonStr.Strip(sample),
                     };
+                    if (diagnostic is not null)
+                    {
+                        diagnostic.Stage = "segment";
+                        diagnostic.Reason = "named_segment";
+                        diagnostic.Source = DiagnosticSource(paths!, index, line);
+                    }
+                    found = true;
                     break;
                 }
+                if (found) break;
             }
         }
         if (state is null or string or byte[] || !result.IsEnglish) return result;
         LanguageAnalysis? best = null;
         var bestCount = -1;
-        foreach (var leaf in leaves)
+        LanguageDiagnosticSource? bestSource = null;
+        string? bestReason = null;
+        for (var index = 0; index < leaves.Count; index++)
         {
-            var candidate = LeafNonEnglish(leaf);
+            var leaf = leaves[index];
+            var leafDiagnostic = diagnostic is null ? null : new LeafDiagnostic();
+            var candidate = LeafNonEnglish(leaf, leafDiagnostic);
             if (candidate is null) continue;
             var count = SliceCodePoints(leaf, 4000).EnumerateRunes().Count(Rune.IsLetter);
-            if (count > bestCount) { bestCount = count; best = candidate; }
+            if (count > bestCount)
+            {
+                bestCount = count;
+                best = candidate;
+                if (leafDiagnostic is not null)
+                {
+                    bestSource = DiagnosticSource(paths!, index, leafDiagnostic.Line);
+                    bestReason = leafDiagnostic.Reason;
+                }
+            }
         }
-        return best is null ? result : result with
+        if (best is null) return result;
+        if (diagnostic is not null)
+        {
+            diagnostic.Stage = "value";
+            diagnostic.Reason = bestReason;
+            diagnostic.Source = bestSource;
+        }
+        return result with
         {
             Language = best.Language, IsEnglish = false, LanguageUndecided = best.LanguageUndecided,
         };
     }
 
+    // The winning line of one value and why it won (lang.py's `leaf_diagnostic`).
+    private sealed class LeafDiagnostic
+    {
+        public int Line;
+        public string? Reason;
+    }
+
     // _leaf_non_english: a string value that is itself not safe for the English checkpoint.
-    private static LanguageAnalysis? LeafNonEnglish(string leaf)
+    private static LanguageAnalysis? LeafNonEnglish(string leaf, LeafDiagnostic? diagnostic = null)
     {
         var bestN = -1;
         LanguageAnalysis? best = null;
+        var lineNumber = 0;
         foreach (var line in leaf.Split('\n'))
         {
+            lineNumber++;
             // A line this short cannot be selected (see lang.py's note), so skip it first.
             if (CodePointCount(line) < 7) continue;
             var sample = SliceCodePoints(line, 4000);
@@ -586,7 +705,17 @@ public static class LanguageDetection
                 }
                 else if (!(det.DiacriticRate >= NonEnDiacriticRate && ExtractWords(sample).Count >= 4)) continue;
             }
-            if (alphaCount > bestN) { bestN = alphaCount; best = det; }
+            if (alphaCount > bestN)
+            {
+                bestN = alphaCount;
+                best = det;
+                if (diagnostic is not null)
+                {
+                    diagnostic.Line = lineNumber;
+                    diagnostic.Reason = named ? "named_value"
+                        : det.Script is not ("latin" or "unknown") ? "non_latin_value" : "diacritic_value";
+                }
+            }
         }
         return best;
     }
@@ -633,7 +762,7 @@ public static class LanguageDetection
         nonLatin >= NonLatinFraction
         || (nonLatin >= NonLatinMinFraction && nonLatinLetters >= NonLatinMinLetters);
 
-    private static LanguageAnalysis AnalyseText(string text)
+    private static LanguageAnalysis AnalyseText(string text, DiagnosticState? diagnostic = null)
     {
         var prof = ScriptProfile(text);
         var script = DetectScript(text);
@@ -643,12 +772,18 @@ public static class LanguageDetection
             script = prof.Where(p => p.Key != "latin").MaxBy(p => p.Value).Key;
 
         if (script == "unknown")
+        {
+            if (diagnostic is not null) diagnostic.Reason = "no_letters";
             return new LanguageAnalysis("unknown", prof, null, true, true, 0.0, 0.0);
+        }
 
         if (script != "latin")
+        {
+            if (diagnostic is not null) diagnostic.Reason = "non_latin_script";
             return new LanguageAnalysis(script, prof, null, false, true, 0.0, nonLatin);
+        }
 
-        var profLat = LatinProfile(text);
+        var profLat = LatinProfile(text, diagnostic);
         var lang = profLat.Language;
         // The acronym bar belongs here too, not only in the segment scan (lang.py:689-736). Neither
         // bar applies when the state is carried by a caseless script.
@@ -656,7 +791,11 @@ public static class LanguageDetection
         {
             if (Shouted(text))
             {
-                if (!ShoutedEvidence(ExtractWords(text), lang, profLat.DiacriticRate)) lang = null;
+                if (!ShoutedEvidence(ExtractWords(text), lang, profLat.DiacriticRate))
+                {
+                    lang = null;
+                    if (diagnostic is not null) diagnostic.Reason = "caps_veto";
+                }
             }
             else
             {
@@ -666,7 +805,11 @@ public static class LanguageDetection
                 if (caps.Count > 0 && !caps.Any(c => CodePointCount(c) >= ShoutedMinWord))
                 {
                     var blanked = BlankUpperRuns(text);
-                    if (blanked != text) lang = LatinProfile(blanked).Language;
+                    if (blanked != text)
+                    {
+                        lang = LatinProfile(blanked).Language;
+                        if (diagnostic is not null) diagnostic.Reason = "caps_filtered";
+                    }
                 }
             }
         }
@@ -674,6 +817,7 @@ public static class LanguageDetection
         // stopwords are held for to the checkpoint that cannot read it, silently.
         var undecided = lang is null;
         var english = lang == "en" || (undecided && !profLat.LooksNonEnglish);
+        if (diagnostic is not null && undecided && !english) diagnostic.Reason = "non_english_markers";
         return new LanguageAnalysis("latin", prof, lang, english, undecided,
             Calibration.Round4(profLat.DiacriticRate), nonLatin);
     }
@@ -919,4 +1063,34 @@ public sealed record LanguageAnalysis(
 {
     /// <summary>The foreign line or field that overrides a mostly-English state, otherwise null.</summary>
     public string? MixedSegment { get; init; }
+
+    /// <summary>
+    /// Why the analysis decided as it did. Set only by <see cref="LanguageDetection.Analyse(object?, bool)"/>
+    /// with <c>explain</c>; null otherwise.
+    /// </summary>
+    public LanguageDiagnostic? Diagnostic { get; init; }
 }
+
+/// <summary>
+/// The stage and reason behind a <see cref="LanguageAnalysis"/> (<c>analyse(explain=True)</c> in Python). These are
+/// heuristic reasons, not calibrated confidence or the router's final model choice, and they carry no input text.
+/// </summary>
+/// <param name="Stage"><c>"whole_state"</c>, <c>"segment"</c> (a named line or field) or <c>"value"</c> (a value read on its own).</param>
+/// <param name="Reason">
+/// The last reason written: <c>short_swedish</c>, <c>insufficient_words</c>, <c>language_evidence</c>,
+/// <c>no_language_evidence</c>, <c>no_letters</c>, <c>non_latin_script</c>, <c>caps_veto</c>, <c>caps_filtered</c>,
+/// <c>non_english_markers</c>, <c>named_segment</c>, <c>named_value</c>, <c>non_latin_value</c> or
+/// <c>diacritic_value</c>; null when a value-stage read had none to report.
+/// </param>
+/// <param name="Source">Where a segment or value override came from, otherwise null.</param>
+public sealed record LanguageDiagnostic(string Stage, string? Reason, LanguageDiagnosticSource? Source);
+
+/// <summary>Which leaf of the state a segment or value override came from.</summary>
+/// <param name="LeafIndex">Zero-based index among the state's string leaves, in walk order.</param>
+/// <param name="Path">
+/// The leaf's path from the root: <see cref="string"/> keys (up to 128 code points), <see cref="long"/> integer keys
+/// (up to 63 bits) and <see cref="long"/> list indices, keeping integers and strings distinct as Python's list does.
+/// Null when a key on the way is longer, wider or of another type; the leaf index is still reported.
+/// </param>
+/// <param name="Line">One-based line within the leaf.</param>
+public sealed record LanguageDiagnosticSource(int LeafIndex, IReadOnlyList<object>? Path, int Line);

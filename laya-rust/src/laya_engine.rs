@@ -21,6 +21,10 @@ use crate::calibration::Calibration;
 use crate::collator::{CollatedBatch, Collator, SequenceItem};
 use crate::confidence::apply_confidence_gate;
 use crate::error::{LayaError, Result};
+use crate::hooks::{
+    EngineHooks, HookEvent, HookRef, PredictContext, ScanEvidence, ScanProbe, aggregate_usage,
+    compose_with_probe, dispatch,
+};
 use crate::lang_temperatures::LangTemperatures;
 use crate::laya_config::{Deferred, LayaConfig};
 use crate::laya_options::{LayaCheckpoint, LayaExecutionProvider, LayaOptions};
@@ -39,7 +43,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const MODEL_NAME: &str = "laya-rl-agent";
 
@@ -112,6 +116,8 @@ pub struct LayaEngine {
     deferred: Deferred,
     /// Python's `self.lang_temperatures`: the resolved per-language overrides.
     lang_temperatures: LangTemperatures,
+    /// The installed hooks and the hook policy this engine was built with.
+    hooks: EngineHooks,
 }
 
 /// What one call may change about how its states are scored: Python's `lang`, `max_len` and
@@ -172,6 +178,7 @@ impl LayaEngine {
             artifacts,
             deferred,
             lang_temperatures,
+            hooks: EngineHooks::new(options.hooks)?,
         })
     }
 
@@ -205,6 +212,48 @@ impl LayaEngine {
     /// where no checkpoint was inferred.
     pub fn checkpoint(&self) -> Option<LayaCheckpoint> {
         self.artifacts.checkpoint
+    }
+
+    /// Installs a hook on this engine; it runs after the process-wide defaults and before the
+    /// per-call hooks of every call. Returns `self` for chaining.
+    pub fn add_hook(&self, hook: HookRef) -> &Self {
+        self.hooks.registry.add_hook(hook);
+        self
+    }
+
+    /// Removes a hook by identity (`Arc::ptr_eq`), every installed copy. `true` if it was installed.
+    pub fn remove_hook(&self, hook: &HookRef) -> bool {
+        self.hooks.registry.remove_hook(hook)
+    }
+
+    /// Installs `hooks` until the returned guard drops, then removes them again; see
+    /// [`crate::HookRegistry::hooks_installed`].
+    #[must_use = "the hooks are removed when the guard is dropped"]
+    pub fn hooks_installed(
+        &self,
+        hooks: impl IntoIterator<Item = HookRef>,
+    ) -> crate::hooks::HooksInstalled<'_> {
+        self.hooks.registry.hooks_installed(hooks)
+    }
+
+    /// The hooks installed on this engine, in order: a copy.
+    pub fn hooks(&self) -> Vec<HookRef> {
+        self.hooks.registry.hooks()
+    }
+
+    /// Whether a failing hook fails the call (`true`) or is warned about (`false`).
+    pub fn hooks_raise(&self) -> bool {
+        self.hooks.raise()
+    }
+
+    /// Whether hook calls of concurrent calls may overlap; `false` serialises them.
+    pub fn hooks_concurrent(&self) -> bool {
+        self.hooks.concurrent()
+    }
+
+    /// The per-hook-call timeout in seconds, if any.
+    pub fn hooks_timeout(&self) -> Option<f64> {
+        self.hooks.timeout()
     }
 
     /// Answer every question in `questions` about `state`.
@@ -255,22 +304,18 @@ impl LayaEngine {
         questions: &QuestionSet,
         options: &PredictOptions,
     ) -> Result<LayaResult> {
-        let min_confidence = options.min_confidence.as_ref();
-        if let Some(min_confidence) = min_confidence {
-            min_confidence.validate()?;
-        }
-        let states = [state];
-        refuse_null_states(&states)?;
-        let params = self.call_params(
-            options.lang.as_deref(),
-            options.max_len,
-            options.head_max_len,
-        );
-        let mut results = self.predict_states(&states, questions, params)?;
-        apply_confidence_gate(&mut results, min_confidence);
-        results
-            .pop()
-            .ok_or_else(|| LayaError::Onnx("internal error: no result for the state".to_string()))
+        let batch = BatchOptions {
+            min_confidence: options.min_confidence.clone(),
+            lang: options.lang.clone(),
+            max_len: options.max_len,
+            head_max_len: options.head_max_len,
+            hooks: options.hooks.clone(),
+            ..BatchOptions::default()
+        };
+        self.run_hooked(vec![state], questions, &batch, None)?
+            .into_iter()
+            .next()
+            .ok_or_else(no_result)
     }
 
     /// Scan a state longer than one sequence in overlapping token windows and keep, per question,
@@ -291,9 +336,14 @@ impl LayaEngine {
     /// slightly from the original after re-encoding, exactly as in Python. Windows go through the
     /// model together unless [`LongOptions::batch_size`] or the automatic cap chunks them.
     ///
-    /// Per-call hooks are not part of this port, and, as in Python, `predict_long` takes no
-    /// `min_confidence`, `max_len` or `head_max_len`; [`LongOptions::lang`] selects the
-    /// per-language temperatures for every window. Errors: [`LayaError::UnsupportedAggregate`],
+    /// As in Python, `predict_long` takes no `min_confidence`, `max_len` or `head_max_len`;
+    /// [`LongOptions::lang`] selects the per-language temperatures for every window.
+    ///
+    /// Hooks wrap the inference that answers the state: a state that fits one window sees one
+    /// hook call over `[state]`, a longer one a call whose `states` are the windows. A start hook
+    /// that answers with [`PredictContext::skip`] gets `scan_usage().windows == 0`, no window
+    /// attribution, and a warning; a rewritten scan is aggregated without [`Answer::window`]; end
+    /// hook reordering keeps an unchanged answer's window. Errors: [`LayaError::UnsupportedAggregate`],
     /// [`LayaError::InvalidWindow`] (no room for the state, or a stride that leaves gaps), plus
     /// everything [`Self::predict`] returns.
     #[track_caller]
@@ -326,6 +376,7 @@ impl LayaEngine {
         questions: &QuestionSet,
         options: &LongOptions,
     ) -> Result<LayaResult> {
+        let at = std::panic::Location::caller();
         // Python checks the state before the aggregate mode.
         refuse_null_states(std::slice::from_ref(&state))?;
         options.check_aggregate()?;
@@ -339,9 +390,10 @@ impl LayaEngine {
             explicit_window,
             options.stride.unwrap_or(0),
         )?;
-        long_prediction::emit_warnings(&warnings, std::panic::Location::caller());
+        long_prediction::emit_warnings(&warnings, at);
+        // The questions the scan was just sized against, before any start hook can rewrite them.
+        let asked = questions.clone();
         let state_ids = SequenceBuilder::encode_state(tokenizer, &state)?;
-        let params = self.call_params(options.lang.as_deref(), None, None);
 
         // `predict` reads the whole room the questions leave, so the default window must not force
         // a scan there; an explicit window still bounds the single pass (Python 3e9bda30).
@@ -350,11 +402,25 @@ impl LayaEngine {
         } else {
             budget.room
         };
+        let mut call = BatchOptions {
+            lang: options.lang.clone(),
+            hooks: options.hooks.clone(),
+            ..BatchOptions::default()
+        };
         if state_ids.len() <= one_pass {
-            let single = self.predict_states(&[state], questions, params)?.remove(0);
+            let evidence = Arc::new(Mutex::new(ScanEvidence::default()));
+            let single = self
+                .run_hooked(vec![state], questions, &call, Some(Arc::clone(&evidence)))?
+                .into_iter()
+                .next()
+                .ok_or_else(no_result)?;
+            let evidence = evidence.lock().unwrap_or_else(|e| e.into_inner());
+            // The same budget check as the multi-window path, so a re-budgeting hook cannot
+            // truncate a document that fits one window and still report that the model read it.
+            self.check_scan_budget(&evidence, budget.window.max(state_ids.len()), &asked)?;
             let truncated_windows = single.state_usage().is_some_and(|u| u.truncated) as usize;
             return Ok(single.with_scan_usage(ScanUsage {
-                windows: 1,
+                windows: usize::from(!evidence.answered),
                 truncated_windows,
             }));
         }
@@ -368,20 +434,170 @@ impl LayaEngine {
                     .map(Value::String)
             })
             .collect::<Result<Vec<Value>>>()?;
-        let cap = long_prediction::batch_cap(
-            spans.len(),
-            budget.window,
-            long_prediction::default_window(self.config.max_len, self.config.head_max_len),
-            options.batch_size.unwrap_or(0),
-        )
-        .unwrap_or(spans.len());
-        let mut results = Vec::with_capacity(spans.len());
-        for chunk in windows.chunks(cap) {
-            results.extend(self.predict_states(chunk, questions, params)?);
+        call.batch_size = Some(
+            long_prediction::batch_cap(
+                spans.len(),
+                budget.window,
+                long_prediction::default_window(self.config.max_len, self.config.head_max_len),
+                options.batch_size.unwrap_or(0),
+            )
+            .unwrap_or(spans.len()),
+        );
+        let evidence = Arc::new(Mutex::new(ScanEvidence {
+            track_answers: true,
+            ..ScanEvidence::default()
+        }));
+        let results = self.run_hooked(
+            windows.clone(),
+            questions,
+            &call,
+            Some(Arc::clone(&evidence)),
+        )?;
+        let evidence = evidence.lock().unwrap_or_else(|e| e.into_inner());
+        self.check_scan_budget(&evidence, budget.window, &asked)?;
+
+        if evidence.answered {
+            // A hook answered the document before any window was scored: pass that answer
+            // through unattributed, with no window counted.
+            if results.len() != 1 {
+                return Err(LayaError::InvalidWindow(format!(
+                    "predict_long: a start hook answered this state with {} results; ctx.skip() \
+                     takes one result for the document, not one per window",
+                    results.len()
+                )));
+            }
+            long_prediction::emit_warnings(
+                &[
+                    "laya: predict_long: a hook answered the state before it was scanned, so no \
+                     window decided the result and none is reported"
+                        .to_string(),
+                ],
+                at,
+            );
+            return Ok(results
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| unreachable!())
+                .with_scan_usage(ScanUsage {
+                    windows: 0,
+                    truncated_windows: 0,
+                }));
         }
-        Ok(long_prediction::aggregate(
-            MODEL_NAME, questions, &results, &spans,
+
+        let rewritten = evidence
+            .states
+            .as_ref()
+            .is_some_and(|seen| *seen != windows);
+        if results.len() != windows.len() && !rewritten {
+            return Err(LayaError::InvalidWindow(format!(
+                "predict_long: the state was split into {} windows and the call returned {} results",
+                windows.len(),
+                results.len()
+            )));
+        }
+        if results.is_empty() {
+            long_prediction::emit_warnings(
+                &[
+                    "laya: predict_long: a start hook left no states to score, so the call \
+                     aggregated nothing and returns no answers"
+                        .to_string(),
+                ],
+                at,
+            );
+            return Ok(LayaResult::new(
+                MODEL_NAME,
+                Vec::new(),
+                HashMap::new(),
+                aggregate_usage(&results),
+            )
+            .with_scan_usage(ScanUsage {
+                windows: 0,
+                truncated_windows: 0,
+            }));
+        }
+
+        // The questions as the hooks left them decide what is aggregated. A question a hook
+        // removed from every window is dropped (unless the caller asked it); one missing from
+        // only some of them is an inconsistent scan.
+        let mut entries = Vec::new();
+        for (id, question_type) in evidence.question_types.as_deref().unwrap_or_default() {
+            let missing = results.iter().filter(|r| r.get(id).is_none()).count();
+            if missing > 0 {
+                if missing == results.len() && !asked.contains_id(id) {
+                    continue;
+                }
+                return Err(LayaError::InvalidWindow(format!(
+                    "predict_long: answer {} is missing from {} of {} windows after prediction hooks",
+                    crate::laya_router::python_repr_str(id),
+                    missing,
+                    results.len()
+                )));
+            }
+            entries.push((id.clone(), *question_type));
+        }
+        Ok(long_prediction::aggregate_scan(
+            MODEL_NAME,
+            &entries,
+            &results,
+            &spans,
+            |best, id, answer| {
+                if rewritten {
+                    None
+                } else if evidence.recorded.is_none() {
+                    Some(best)
+                } else {
+                    evidence.answer_index(&results, best, id, answer)
+                }
+            },
         ))
+    }
+
+    /// Python's `_check_scan_budget`: fails when the budget or questions the start hooks left
+    /// leave less room than the scan was sized for (`sized` state tokens per window). Called after
+    /// the hook chain ran, not from inside it, so a `hooks_raise` or `hooks_timeout` meant for
+    /// third-party hooks cannot switch it off.
+    fn check_scan_budget(
+        &self,
+        evidence: &ScanEvidence,
+        sized: usize,
+        asked: &QuestionSet,
+    ) -> Result<()> {
+        if evidence.answered {
+            return Ok(()); // a hook answered the document; no window was scored
+        }
+        let Some(questions) = evidence.questions.as_ref().filter(|q| !q.is_empty()) else {
+            return Ok(()); // nothing to fit
+        };
+        let config_max_len = SequenceBuilder::signed(self.config.max_len);
+        let config_head_max_len = SequenceBuilder::signed(self.config.head_max_len);
+        let max_len = evidence.max_len.unwrap_or(config_max_len);
+        let head_max_len = evidence.head_max_len.unwrap_or(config_head_max_len);
+        if max_len == config_max_len
+            && head_max_len == config_head_max_len
+            && questions.schema_key() == asked.schema_key()
+        {
+            return Ok(()); // nothing the scan was sized against moved
+        }
+        let mut room = usize::MAX;
+        for (_, question) in questions.iter() {
+            room = room.min(SequenceBuilder::state_room_signed(
+                self.tokenizer.as_ref(),
+                question,
+                max_len,
+                head_max_len,
+            )?);
+        }
+        if room >= sized {
+            return Ok(());
+        }
+        Err(LayaError::InvalidWindow(format!(
+            "predict_long: after the start hooks ran, the questions and token budget \
+             (max_len={max_len} head_max_len={head_max_len}) leave {room} state tokens per window, \
+             but the scan was sized for {sized} from the agent's config \
+             (max_len={config_max_len} head_max_len={config_head_max_len}). Every window would be \
+             re-truncated and parts of the document would reach no model. Pass window=/stride= \
+             explicitly, or call predict_batch directly, if you need a start hook to change either."
+        )))
     }
 
     /// Answer every question about every state, `options.batch_size` states per forward pass.
@@ -406,14 +622,35 @@ impl LayaEngine {
         questions: &QuestionSet,
         options: &BatchOptions,
     ) -> Result<Vec<LayaResult>> {
-        let min_confidence = options.min_confidence.as_ref();
-        if let Some(min_confidence) = min_confidence {
-            min_confidence.validate()?;
-        }
-        refuse_null_states(states)?;
-        let mut results = self.predict_batch_ungated(states, questions, options)?;
-        apply_confidence_gate(&mut results, min_confidence);
-        Ok(results)
+        self.run_hooked(states.to_vec(), questions, options, None)
+    }
+
+    /// Ports `ONNXAgent.predict_batch`'s hook dispatch (`onnx_agent.py`), which `system_one`,
+    /// `predict` and `predict_long` all go through.
+    ///
+    /// Order: the confidence threshold and the per-call timeout are checked before any hook runs;
+    /// `on_predict_start` fires before the input checks; a failure (a start hook's included) sets
+    /// `ctx.error`, fires `on_error` and still fires `on_predict_end`; a hook failure while the
+    /// call is already failing rides on the original error, one in `on_predict_end` of a good call
+    /// fails it. `probe` is `predict_long`'s recorder, appended after the per-call start hooks.
+    fn run_hooked(
+        &self,
+        states: Vec<Value>,
+        questions: &QuestionSet,
+        options: &BatchOptions,
+        probe: Option<Arc<Mutex<ScanEvidence>>>,
+    ) -> Result<Vec<LayaResult>> {
+        run_hooked_with(
+            &self.hooks,
+            Some(self.artifacts.directory.display().to_string()),
+            states,
+            questions,
+            options,
+            probe,
+            |states, questions, max_len, head_max_len| {
+                self.predict_batch_ungated(states, questions, options, max_len, head_max_len)
+            },
+        )
     }
 
     fn predict_batch_ungated(
@@ -421,6 +658,8 @@ impl LayaEngine {
         states: &[Value],
         questions: &QuestionSet,
         options: &BatchOptions,
+        max_len: Option<i64>,
+        head_max_len: Option<i64>,
     ) -> Result<Vec<LayaResult>> {
         if states.is_empty() {
             return Ok(Vec::new());
@@ -429,11 +668,7 @@ impl LayaEngine {
         if ids.is_empty() {
             return Ok(self.empty_results(states.len()));
         }
-        let params = self.call_params(
-            options.lang.as_deref(),
-            options.max_len,
-            options.head_max_len,
-        );
+        let params = self.call_params(options.lang.as_deref(), max_len, head_max_len);
         batch_prediction::run(
             states.len(),
             options,
@@ -461,26 +696,6 @@ impl LayaEngine {
             .map(serde_json::to_value)
             .collect::<std::result::Result<Vec<Value>, _>>()?;
         self.predict_batch(&values, questions, options)
-    }
-
-    /// Scores every question against every state in one collate and one forward pass, returning
-    /// one result (with its own state usage) per state, in order. With no questions each result is
-    /// empty and carries no state usage. `predict` is this with one state.
-    fn predict_states(
-        &self,
-        states: &[Value],
-        questions: &QuestionSet,
-        params: CallParams<'_>,
-    ) -> Result<Vec<LayaResult>> {
-        let ids = question_ids(questions);
-        if ids.is_empty() {
-            return Ok(self.empty_results(states.len()));
-        }
-        let encoded = states
-            .iter()
-            .map(|state| self.encode_state(state, &ids, questions, params))
-            .collect::<Result<Vec<_>>>()?;
-        self.infer_encoded(encoded, &ids, questions, params)
     }
 
     /// `max_len = self.cfg.get("max_len", 512) if max_len is None else max_len`, and the same for
@@ -1100,6 +1315,84 @@ fn extract_f32(outputs: &ort::session::SessionOutputs, name: &str) -> Result<Vec
 
 fn onnx_err(e: impl std::fmt::Display) -> LayaError {
     LayaError::Onnx(e.to_string())
+}
+
+/// The hooked call of [`LayaEngine::predict_batch`] with its inference as a closure, so the hook
+/// flow runs without a model. `model` is what hooks see as `ctx.model`.
+pub(crate) fn run_hooked_with(
+    hooks: &EngineHooks,
+    model: Option<String>,
+    states: Vec<Value>,
+    questions: &QuestionSet,
+    options: &BatchOptions,
+    probe: Option<Arc<Mutex<ScanEvidence>>>,
+    infer: impl FnOnce(&[Value], &QuestionSet, Option<i64>, Option<i64>) -> Result<Vec<LayaResult>>,
+) -> Result<Vec<LayaResult>> {
+    let min_confidence = options.min_confidence.as_ref();
+    if let Some(min_confidence) = min_confidence {
+        min_confidence.validate()?;
+    }
+    let policy = hooks.policy(&options.hooks, "LayaEngine::predict_batch")?;
+    let probe_hook: Option<HookRef> =
+        probe.map(|evidence| Arc::new(ScanProbe(evidence)) as HookRef);
+    let active = compose_with_probe(&hooks.registry.hooks(), &options.hooks, probe_hook);
+    let mut ctx = PredictContext::new(states, questions.clone());
+    ctx.model = model;
+    ctx.max_len = options.max_len;
+    ctx.head_max_len = options.head_max_len;
+
+    let outcome: Result<()> = (|| {
+        dispatch(&active, HookEvent::PredictStart, &mut ctx, &policy)?;
+        if ctx.results.is_none() {
+            // Only what survives the start hooks is validated.
+            refuse_null_states(&ctx.states)?;
+            ctx.results = Some(if ctx.states.is_empty() {
+                Vec::new()
+            } else {
+                infer(&ctx.states, &ctx.questions, ctx.max_len, ctx.head_max_len)?
+            });
+        }
+        Ok(())
+    })();
+    let mut failure = None;
+    if let Err(error) = outcome {
+        ctx.error = Some(error.to_string());
+        failure = Some(
+            match dispatch(&active, HookEvent::Error, &mut ctx, &policy) {
+                Ok(()) => error,
+                Err(hook_error) => error.with_hook_error(hook_error),
+            },
+        );
+    }
+
+    ctx.elapsed_ms = Some(ctx.started_at.elapsed().as_secs_f64() * 1000.0);
+    if let Some(results) = ctx.results.as_mut() {
+        ctx.usage = Some(aggregate_usage(results));
+        apply_confidence_gate(results, min_confidence);
+    }
+    if ctx.error.is_none()
+        && let (Some(scan), Some(results)) = (ctx.scan.clone(), ctx.results.as_mut())
+    {
+        scan.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record(results);
+    }
+    if let Err(hook_error) = dispatch(&active, HookEvent::PredictEnd, &mut ctx, &policy) {
+        match failure {
+            Some(error) => failure = Some(error.with_hook_error(hook_error)),
+            None => return Err(hook_error),
+        }
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(ctx.results.unwrap_or_default()),
+    }
+}
+
+/// What `results[0]` is in Python when an end hook leaves a single-state call with no result: an
+/// `IndexError` with this text, which is the one a caller sees.
+fn no_result() -> LayaError {
+    LayaError::Onnx("list index out of range".to_string())
 }
 
 #[cfg(test)]

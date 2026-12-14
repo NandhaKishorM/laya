@@ -249,6 +249,21 @@ impl SequenceBuilder {
         Ok(max_len.saturating_sub(head.ids.len() + 1))
     }
 
+    /// [`Self::state_room`] with the signed budgets a per-call override can give (`max(0, max_len -
+    /// len(head) - 1)`): what `predict_long` re-measures after the start hooks ran.
+    pub(crate) fn state_room_signed(
+        tokenizer: &dyn LayaTokenizer,
+        question: &Question,
+        max_len: i64,
+        head_max_len: i64,
+    ) -> Result<usize> {
+        let head = Self::build_head(tokenizer, question, head_max_len)?;
+        let used = i64::try_from(head.ids.len())
+            .unwrap_or(i64::MAX)
+            .saturating_add(1);
+        Ok(usize::try_from(max_len.saturating_sub(used).max(0)).unwrap_or(0))
+    }
+
     /// The state's token ids exactly as `build_with_stats` slices them: serialized, mask token
     /// scrubbed, encoded without special tokens.
     pub(crate) fn encode_state(tokenizer: &dyn LayaTokenizer, state: &Value) -> Result<Vec<u32>> {

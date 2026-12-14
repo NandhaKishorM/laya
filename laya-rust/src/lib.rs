@@ -46,6 +46,9 @@ pub mod calibration;
 pub mod collator;
 pub mod confidence;
 pub mod error;
+#[doc(hidden)]
+pub mod hook_harness;
+pub mod hooks;
 pub mod lang_temperatures;
 pub mod language_detection;
 pub mod laya_config;
@@ -73,6 +76,11 @@ pub use calibration::Calibration;
 pub use collator::{CollatedBatch, Collator, SequenceItem};
 pub use confidence::{GATE_STATES, MinConfidence, bucket_keys};
 pub use error::{LayaError, Result};
+pub use hooks::{
+    CallHooks, Hook, HookError, HookEvent, HookRef, HookRegistry, HookSettings, HooksInstalled,
+    PredictContext, add_default_hook, clear_default_hooks, default_hooks, end_hook,
+    set_default_hooks, start_hook,
+};
 pub use lang_temperatures::{
     LangTemperature, LangTemperatureTable, LangTemperatures, TemperatureValue,
     resolve_lang_temperatures,

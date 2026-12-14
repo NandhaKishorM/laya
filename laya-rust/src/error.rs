@@ -130,6 +130,67 @@ pub enum LayaError {
     /// bucket. The text is Python's, with `%r` rendered as Python's `repr`.
     #[error("{0}")]
     InvalidMinConfidence(String),
+
+    /// A hook returned `Err` and `hooks_raise` is on (Python: the hook's own exception reaches the
+    /// caller). Displays as the hook's message; [`std::error::Error::source`] is the hook's error.
+    #[error(transparent)]
+    HookFailed(#[from] crate::hooks::HookError),
+
+    /// A hook ran past `hooks_timeout`. The text is Python's `TimeoutError`:
+    /// `laya: hook <Name>.<event> exceeded <n>s`. The hook's thread is abandoned, not stopped.
+    #[error("{0}")]
+    HookTimeout(String),
+
+    /// A `hooks_timeout` Python's `validate_timeout` refuses (not positive, or not finite).
+    #[error("{0}")]
+    InvalidHooksTimeout(String),
+
+    /// The call failed with `error` and a hook that ran for that failure (`on_error` or
+    /// `on_predict_end`) failed too, with `hook_error`. Python sets the hook's exception as the
+    /// original's `__context__` and raises the original; here the original is the wrapped error
+    /// (this variant displays as it does and [`LayaError::original`] returns it) and the hook error
+    /// is its [`std::error::Error::source`]. Call [`LayaError::original`] to see through it.
+    #[error("{error}")]
+    HookErrorChained {
+        /// The error the call failed with.
+        error: Box<LayaError>,
+        /// The hook's failure, Python's `__context__`.
+        #[source]
+        hook_error: Box<LayaError>,
+    },
+}
+
+impl LayaError {
+    /// The error the call itself failed with: this error, or the one a
+    /// [`LayaError::HookErrorChained`] wraps.
+    pub fn original(&self) -> &LayaError {
+        match self {
+            LayaError::HookErrorChained { error, .. } => error.original(),
+            other => other,
+        }
+    }
+
+    /// The failure of a hook that ran after the call had already failed (Python's `__context__`
+    /// on the original error), if there was one.
+    pub fn hook_error(&self) -> Option<&LayaError> {
+        match self {
+            LayaError::HookErrorChained { hook_error, .. } => Some(hook_error),
+            _ => None,
+        }
+    }
+
+    /// `self` with `hook_error` as its context; a context already there is replaced, as assigning
+    /// `__context__` again does.
+    pub(crate) fn with_hook_error(self, hook_error: LayaError) -> LayaError {
+        let error = match self {
+            LayaError::HookErrorChained { error, .. } => error,
+            other => Box::new(other),
+        };
+        LayaError::HookErrorChained {
+            error,
+            hook_error: Box::new(hook_error),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -116,3 +116,38 @@ pub fn load_split(checkpoint: LayaCheckpoint) -> Option<LayaEngine> {
         }),
     )
 }
+
+/// [`load`] with the hooks and hook policy of `hooks` installed at construction.
+pub fn load_with_hooks(
+    checkpoint: LayaCheckpoint,
+    hooks: laya::hooks::HookSettings,
+) -> Option<LayaEngine> {
+    load_with_hooks_result(checkpoint, hooks).map(|built| {
+        built.unwrap_or_else(|e| panic!("failed to load engine for '{}': {e}", checkpoint.subdir()))
+    })
+}
+
+/// [`load_with_hooks`], returning the engine's own error instead of panicking on it, for the tests
+/// that expect the build to be refused.
+pub fn load_with_hooks_result(
+    checkpoint: LayaCheckpoint,
+    hooks: laya::hooks::HookSettings,
+) -> Option<laya::Result<LayaEngine>> {
+    if !(test_artifacts::has_model(checkpoint) && test_artifacts::has_tokenizer(checkpoint)) {
+        eprintln!(
+            "skip: no ONNX artifacts for '{}'; set LAYA_ONNX_ROOT to the parent of all checkpoints, or LAYA_ONNX_DIR for multilingual",
+            checkpoint.subdir()
+        );
+        return None;
+    }
+    let dir = test_artifacts::locate(checkpoint).unwrap_or_else(|| {
+        panic!(
+            "has_model/has_tokenizer were true but locate() found nothing for '{}'",
+            checkpoint.subdir()
+        )
+    });
+    Some(LayaEngine::create(LayaOptions {
+        hooks,
+        ..options_for(checkpoint, &dir)
+    }))
+}

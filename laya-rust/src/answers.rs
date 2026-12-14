@@ -225,6 +225,16 @@ impl Answer {
         }
     }
 
+    /// This answer with any `predict_long` window dropped, as Python's `ans.pop("window", None)`.
+    pub(crate) fn without_window(mut self) -> Self {
+        match &mut self {
+            Answer::Choice(c) => c.window = None,
+            Answer::Score(s) => s.window = None,
+            Answer::Noul(n) => n.window = None,
+        }
+        self
+    }
+
     pub(crate) fn with_window(mut self, window: WindowInfo) -> Self {
         match &mut self {
             Answer::Choice(c) => c.window = Some(window),
@@ -369,6 +379,27 @@ pub struct LayaResult {
     shortlist: Option<IndexMap<String, ShortlistInfo>>,
     state_usage: Option<StateUsage>,
     scan_usage: Option<ScanUsage>,
+    /// The window a `predict_long` scan scored each answer for, set before the end hooks run, so
+    /// an answer a hook reorders still names its window. Not part of the public result.
+    scan_origin: ScanOrigins,
+}
+
+/// Which scan window each answer of a result came from. Python tracks the answer objects by
+/// `id()`, so a deepcopy of one has no origin; likewise a clone of this has none, and a result a
+/// hook clones names no window. The engine's own copies use [`Self::copied`].
+#[derive(Debug, Default)]
+struct ScanOrigins(HashMap<String, usize>);
+
+impl Clone for ScanOrigins {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl ScanOrigins {
+    fn copied(&self) -> Self {
+        Self(self.0.clone())
+    }
 }
 
 impl LayaResult {
@@ -392,6 +423,7 @@ impl LayaResult {
             shortlist: None,
             state_usage: None,
             scan_usage: None,
+            scan_origin: ScanOrigins::default(),
         }
     }
 
@@ -442,6 +474,21 @@ impl LayaResult {
     /// `predict`. When present, [`Self::state_usage`] holds the sums across windows.
     pub fn scan_usage(&self) -> Option<ScanUsage> {
         self.scan_usage
+    }
+
+    /// Tags every answer now in this result with the scan window `window`.
+    pub(crate) fn set_scan_origin(&mut self, window: usize) {
+        self.scan_origin = ScanOrigins(self.by_id.keys().map(|id| (id.clone(), window)).collect());
+    }
+
+    /// The scan window the answer to `id` was scored for, if it is still the one the scan produced.
+    pub(crate) fn scan_origin(&self, id: &str) -> Option<usize> {
+        self.scan_origin.0.get(id).copied()
+    }
+
+    /// Copies the origins of `from`, for the engine's own copy of a result (a clone drops them).
+    pub(crate) fn copy_scan_origin_from(&mut self, from: &Self) {
+        self.scan_origin = from.scan_origin.copied();
     }
 
     pub(crate) fn with_scan_usage(mut self, usage: ScanUsage) -> Self {

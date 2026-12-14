@@ -1,4 +1,4 @@
-import { maxOf, renderOptions, serializeState } from "./common.js";
+import { maxOf, renderOptions, serializeState, setOwn } from "./common.js";
 import type { Batch } from "./providers.js";
 import type { QuestionDef, SystemOneResult } from "./agent.js";
 
@@ -203,7 +203,7 @@ export async function predictShortlist(
   const warned = new Set<string>();
   for (const [qid, qdef] of Object.entries(questions)) {
     if (typeof qdef !== "object" || qdef === null || Array.isArray(qdef) || (qdef as Record<string, unknown>)["type"] !== "choice") {
-      reduced[qid] = qdef;
+      setOwn(reduced, qid, qdef);
       continue;
     }
     if (!("criteria" in (qdef as Record<string, unknown>))) {
@@ -211,13 +211,13 @@ export async function predictShortlist(
     }
     const q = qdef as Record<string, unknown>;
     const { labels, scores, passthrough, n } = await rank(state, q["criteria"], embed as EmbedFn, checked, q["instructions"]);
-    meta[qid] = { labels: [...labels], scores, k: checked, n, passthrough };
+    setOwn(meta, qid, { labels: [...labels], scores, k: checked, n, passthrough });
     if (passthrough) {
-      reduced[qid] = qdef;
+      setOwn(reduced, qid, qdef);
       continue;
     }
-    reduced[qid] = dropStaleOrder(
-      qid, { ...q, criteria: subsetCriteria(q["criteria"], labels) }, labels.length, warned);
+    setOwn(reduced, qid, dropStaleOrder(
+      qid, { ...q, criteria: subsetCriteria(q["criteria"], labels) }, labels.length, warned));
   }
   const a = agent as Record<string, unknown>;
   const fn = a?.["predict"] ?? a?.["systemOne"] ?? a?.["system_one"];

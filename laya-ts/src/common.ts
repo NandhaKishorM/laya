@@ -234,6 +234,11 @@ export function sequenceWithState(prefix: QuestionPrefix, stateIds: number[], se
     },
   };
 }
+/** Define an own enumerable data property so keys like `"__proto__"` are kept rather than invoking the prototype setter. */
+export function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 /** The questions whose options no longer have a token span each, keyed by question id.
  *
  * `total` is what the question defines, not the number of markers that reached the sequence, so a
@@ -245,8 +250,8 @@ export function collapsedOptions(qids: string[],
   const out: Record<string, OptionStats> = {};
   qids.forEach((qid, i) => {
     const s = stats[i]?.options;
-    if (s && s.distinct < s.total) out[qid] = { total: s.total, distinct: s.distinct,
-      tokens_per_option: s.tokens_per_option };
+    if (s && s.distinct < s.total) setOwn(out, qid, { total: s.total, distinct: s.distinct,
+      tokens_per_option: s.tokens_per_option });
   });
   return out;
 }

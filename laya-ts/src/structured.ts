@@ -21,7 +21,7 @@
  */
 import type { QuestionDef } from "./agent.js";
 import type { PredictBatchOptions } from "./router.js";
-import { applyConfidenceGate, checkMinConfidence, pyRepr as pyValueRepr, round4 as r4 } from "./common.js";
+import { applyConfidenceGate, checkMinConfidence, pyRepr as pyValueRepr, round4 as r4, setOwn } from "./common.js";
 import type { MinConfidence } from "./common.js";
 
 export const MAX_PROPERTIES = 32;
@@ -365,13 +365,13 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
     const answer = answers[f.name];
     if (!isAnswerObject(answer)) continue;
     if (answer.low_confidence) {
-      values[f.name] = null;
+      setOwn(values, f.name, null);
       continue;
     }
     if (f.kind === "noul") {
       // Missing `noul` is no usable answer: omit the field (Python parity, laya/structured.py::_project).
       if (!("noul" in answer) || answer.noul === undefined) continue;
-      values[f.name] = Number(answer.noul) >= 0.5;
+      setOwn(values, f.name, Number(answer.noul) >= 0.5);
     } else if (f.kind === "score") {
       const probs: Record<string, unknown> = isAnswerObject(answer.probabilities)
         ? answer.probabilities
@@ -403,7 +403,7 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
           ? Object.keys(criteria).length
           : 0;
       if (!Number.isInteger(idx) || idx < 0 || idx >= levels) continue;
-      values[f.name] = (f.minimum ?? 0) + (idx === 0 ? 0 : idx);
+      setOwn(values, f.name, (f.minimum ?? 0) + (idx === 0 ? 0 : idx));
     } else {
       // A choice naming none of the field's options is no usable answer: omit the field, as a
       // non-object answer is omitted (Python parity, laya/structured.py::_project), instead of
@@ -413,7 +413,7 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
       if ("choice" in answer && answer.choice !== undefined) {
         const label = choiceLabel(answer.choice);
         const hit = (f.options ?? []).find(([l]) => l === label);
-        if (hit) values[f.name] = hit[1];
+        if (hit) setOwn(values, f.name, hit[1]);
       }
     }
   }
@@ -449,13 +449,13 @@ function detailsOf(
     // Same rule as `project`: a non-object answer reports no confidence, no max(p) and no
     // probability map, rather than a 0.0/null/{} entry for a question that was never answered.
     if (!isAnswerObject(answer)) continue;
-    confidence[name] = Number(answer.confidence ?? 0.0);
-    answerConfidence[name] = answerConfidenceValue(answer);
+    setOwn(confidence, name, Number(answer.confidence ?? 0.0));
+    setOwn(answerConfidence, name, answerConfidenceValue(answer));
     if (answer.type === "noul") {
       const p = Number(answer.noul ?? 0.0);
-      probabilities[name] = { false: r4(1.0 - p), true: r4(p) };
+      setOwn(probabilities, name, { false: r4(1.0 - p), true: r4(p) });
     } else {
-      probabilities[name] = { ...(answer.probabilities ?? {}) };
+      setOwn(probabilities, name, { ...(answer.probabilities ?? {}) });
     }
   }
   return {

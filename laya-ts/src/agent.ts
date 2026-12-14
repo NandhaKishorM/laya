@@ -16,6 +16,7 @@ import {
   renderOptions,
   sequenceWithState,
   serializeState,
+  setOwn,
   softmax,
   tempBucket,
   unpermuteProbs,
@@ -816,7 +817,7 @@ export class Agent extends HookRegistry {
       for (let s = 0; s < chunk.length; s++) {
         const answers: Record<string, SystemAnswer> = {};
         for (let qi = 0; qi < ids.length; qi++) {
-          answers[ids[qi]] = this._decodeRow(
+          setOwn(answers, ids[qi], this._decodeRow(
             logits[row] as number[],
             // The action head is normalised here, at the model boundary, as `laya/agent.py`'s
             // `_forward` (agent.py:1329) and `laya/onnx_agent.py` (onnx_agent.py:805) do: the decode
@@ -828,7 +829,7 @@ export class Agent extends HookRegistry {
             internals[qi],
             built[s].items[qi].markers.length,
             opts.lang ?? null,
-          );
+          ));
           row++;
         }
         // How much of the state actually reached the encoder. Truncation is a token budget, so it

@@ -147,7 +147,8 @@ fn the_table_resolves_and_warns_as_python_does() {
         texts
     );
 
-    // temperature entries first, then buckets, each quoted with %r
+    // temperature entries first, then buckets, each quoted with %r. The keys are no bucket a
+    // question can ask for, so Python names them first, in a warning of their own.
     let table = vec![(
         "de".to_string(),
         Some(
@@ -171,11 +172,18 @@ fn the_table_resolves_and_warns_as_python_does() {
         assert_eq!(Some(&1.0), de.temperature_by_options.get("c"));
     });
     assert_eq!(
-        vec![format!(
-            "{prefix} 'de' ships invalid temperatures or values outside [0.5, 5]; using \
-             temperature[0]=True -> 1, temperature[2]=None -> 1, a='x' -> 1, b=False -> 1, \
-             c=nan -> 1. {suffix}"
-        )],
+        vec![
+            format!(
+                "{prefix} 'de' has temperature_by_options key(s) no question can ask for: \
+                 'a', 'b', 'c'; these entries never apply. A bucket is \
+                 '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+            ),
+            format!(
+                "{prefix} 'de' ships invalid temperatures or values outside [0.5, 5]; using \
+                 temperature[0]=True -> 1, temperature[2]=None -> 1, a='x' -> 1, b=False -> 1, \
+                 c=nan -> 1. {suffix}"
+            ),
+        ],
         texts
     );
 

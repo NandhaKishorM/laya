@@ -378,8 +378,11 @@ export function encodeWithData(data: TokenizerData, text: string): number[] {
   }
   const out: number[] = [];
   for (const p of pieces) {
-    if (typeof p === "string") out.push(...encodeSegment(data, p));
-    else out.push(p.id);
+    if (typeof p === "string") {
+      for (const id of encodeSegment(data, p)) out.push(id);
+    } else {
+      out.push(p.id);
+    }
   }
   return out;
 }

@@ -141,7 +141,7 @@ function noulField(name: string, description: unknown): PlannedField {
   return {
     name,
     kind: "noul",
-    question: { type: "noul", instructions: description || `Is \`${name}\` true?` },
+    question: { type: "noul", instructions: pyTruthy(description) ? description : `Is \`${name}\` true?` },
   };
 }
 
@@ -167,7 +167,7 @@ function enumField(path: string, name: string, values: unknown[], description: u
     kind: "choice",
     question: {
       type: "choice",
-      instructions: description || `What is \`${name}\`?`,
+      instructions: pyTruthy(description) ? description : `What is \`${name}\`?`,
       criteria: Object.fromEntries(options.map(([label]) => [label, null])),
     },
     options,
@@ -194,7 +194,7 @@ function scoreField(path: string, name: string, prop: Record<string, unknown>, d
     kind: "score",
     question: {
       type: "score",
-      instructions: description || `Score \`${name}\` from ${loN} to ${hiN}`,
+      instructions: pyTruthy(description) ? description : `Score \`${name}\` from ${loN} to ${hiN}`,
       criteria: Array.from({ length: span }, (_, i) => String(loN + i)),
     },
     minimum: loN,

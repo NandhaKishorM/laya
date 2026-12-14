@@ -77,6 +77,7 @@ every call itself.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -563,16 +564,16 @@ class VegaAgent(Agent):
                                       "a numpy waveform with sampling_rate= needs nothing extra  (%s)" % exc) from exc
                 modality = "audio"
             else:
-                # Each question matched to a shipped head gets it for this call only, under the
-                # caller's own id and option order; the caller's own heads are never touched.
                 fitted = self._fitted_heads(vq, mode)
-                for qid, fq in fitted.items():
-                    self.vega.heads[qid] = (fq.head(), fq.cv)
-                try:
-                    raw = self.vega.decide(state, vq, mode=mode, alpha=self.alpha, views=views)
-                finally:
-                    for qid in fitted:
-                        self.vega.heads.pop(qid, None)
+                vega = self.vega
+                if fitted:
+                    # Routing and policy export read the agent's heads during inference. Share
+                    # the engine and trained heads, but keep shipped heads local to this call.
+                    vega = copy.copy(vega)
+                    vega.heads = vega.heads.copy()
+                    for qid, fq in fitted.items():
+                        vega.heads[qid] = (fq.head(), fq.cv)
+                raw = vega.decide(state, vq, mode=mode, alpha=self.alpha, views=views)
                 modality = "text"
             by_fitted: set = set()
             if fitted:

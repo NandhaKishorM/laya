@@ -28,7 +28,7 @@ namespace Laya;
 /// layout is loaded.
 /// </para>
 /// </remarks>
-public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatchPredictor, ILayaCallPredictor, ILayaLangTemperatures
+public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatchPredictor, ILayaCallPredictor, ILayaLangTemperatures
 {
     private const string ModelName = "laya-rl-agent";
 
@@ -53,8 +53,12 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
                        InferenceSession? headSession, HfTokenizer tokenizer, bool ownsTokenizer,
                        LayaConfig config, ModelArtifacts artifacts,
                        IReadOnlyDictionary<string, ResolvedLangTemperature> langTemperatures,
-                       CalibrationPayload? calibration)
+                       CalibrationPayload? calibration, HookSettings hookSettings)
     {
+        _hooks = new HookRegistry(hookSettings.Hooks);
+        _hooksRaise = hookSettings.Raise;
+        _hooksLock = hookSettings.Concurrent ? null : new object();
+        _hooksTimeout = hookSettings.Timeout;
         _fusedSession = fusedSession;
         _encoderSession = encoderSession;
         _headSession = headSession;
@@ -107,6 +111,8 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     public static LayaEngine Create(LayaOptions? options = null)
     {
         options ??= new LayaOptions();
+        // onnx_agent.py:137-142: the hooks and their policy, validated before anything is loaded.
+        var hookSettings = HookSettings.From(options);
         var artifacts = ModelArtifacts.Resolve(options);
         // onnx_agent.py:249: resolved against the checkpoint's own temperature list, between reading it and warning about it.
         IReadOnlyDictionary<string, ResolvedLangTemperature> langTemperatures = new Dictionary<string, ResolvedLangTemperature>();
@@ -151,7 +157,7 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
                 calibration = CalibrationFile.Load(options.Calibration);
 
             return new LayaEngine(fusedSession, encoderSession, headSession,
-                tokenizer, ownsTokenizer: true, config, artifacts, langTemperatures, calibration);
+                tokenizer, ownsTokenizer: true, config, artifacts, langTemperatures, calibration, hookSettings);
         }
         catch
         {
@@ -230,17 +236,13 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     /// If a question's options cannot fit the head budget, rather than answering a silently
     /// truncated question.
     /// </exception>
-    public LayaResult Predict(object? state, QuestionSet questions) => PredictOne(state, questions, default);
+    public LayaResult Predict(object? state, QuestionSet questions) => PredictOne(state, questions, null, null, default);
 
-    private LayaResult PredictOne(object? state, QuestionSet questions, CallSettings call)
-    {
-        StateGuard.NotNull(state);
-        ArgumentNullException.ThrowIfNull(questions);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
+    private LayaResult PredictOne(object? state, QuestionSet questions, LayaHookCallOptions? hooks,
+                                  MinConfidence.Resolved? gate, CallSettings call) =>
         // Python's system_one is predict_batch([state]): no questions is an empty answer set, not an error,
-        // and the usage carries the same truncation diagnostics.
-        return PredictStates([state], questions, diagnostics: true, call)[0];
-    }
+        // the usage carries the same truncation diagnostics, and a null state is refused after the start hooks ran.
+        Only(RunHooked([state], questions, hooks, gate, call, null, false, null));
 
     /// <summary>The per-call arguments of Python's <c>system_one</c> / <c>predict_batch</c> that reach the decode.</summary>
     private readonly record struct CallSettings(string? Lang = null, int? MaxLen = null, int? HeadMaxLen = null);
@@ -259,8 +261,7 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     public LayaResult Predict(object? state, QuestionSet questions, LayaPredictOptions? options)
     {
         var gate = options?.MinConfidence?.Check();
-        var result = PredictOne(state, questions, new(options?.Lang, options?.MaxLen, options?.HeadMaxLen));
-        return gate is { } g ? ConfidenceGate.Apply(result, g) : result;
+        return PredictOne(state, questions, options, gate, new(options?.Lang, options?.MaxLen, options?.HeadMaxLen));
     }
 
     /// <summary>
@@ -282,7 +283,7 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
     public LayaResult PredictLong(object state, QuestionSet questions, int? window = null, int? stride = null,
                                   string aggregate = "auto", int? batchSize = null) =>
-        PredictLongCore(state, questions, window, stride, aggregate, batchSize, lang: null);
+        PredictLongCore(state, questions, window, stride, aggregate, batchSize, lang: null, hooks: null);
 
     /// <summary>
     /// <see cref="PredictLong(object, QuestionSet, int?, int?, string, int?)"/> with the per-call language of
@@ -292,47 +293,7 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
     public LayaResult PredictLong(object state, QuestionSet questions, LayaLongOptions? options) =>
         PredictLongCore(state, questions, options?.Window, options?.Stride, options?.Aggregate ?? "auto",
-                        options?.BatchSize, options?.Lang);
-
-    private LayaResult PredictLongCore(object state, QuestionSet questions, int? window, int? stride,
-                                       string aggregate, int? batchSize, string? lang)
-    {
-        StateGuard.NotNull(state);
-        ArgumentNullException.ThrowIfNull(questions);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
-        if (aggregate != "auto")
-            throw new ArgumentException("predict_long: only aggregate='auto' is supported", nameof(aggregate));
-
-        int budget, step, room;
-        int[] stateIds;
-        lock (_tokenizerGate)
-        {
-            (budget, step, room) = LongPrediction.Budget(
-                _tokenizer, questions, Config.MaxLen, Config.HeadMaxLen, window, stride);
-            stateIds = _tokenizer.Encode(PythonJson.State(state).Replace(_tokenizer.MaskToken, " ", StringComparison.Ordinal));
-        }
-        // Predict reads the whole room the questions leave, so the default window must not
-        // force a scan there; an explicit window still bounds the single pass (Python 3e9bda30).
-        if (stateIds.Length <= (window is > 0 ? budget : room))
-        {
-            var single = PredictStates([state], questions, diagnostics: true, new(lang))[0];
-            return new LayaResult(ModelName, [.. single.Ids],
-                single.Ids.ToDictionary(id => id, id => single[id], StringComparer.Ordinal),
-                single.Usage with { Windows = 1 });
-        }
-        var spans = LongPrediction.Spans(stateIds.Length, budget, step);
-        var windows = new List<object?>(spans.Count);
-        lock (_tokenizerGate)
-            foreach (var span in spans)
-                windows.Add(_tokenizer.Decode(stateIds[span.TokenStart..span.TokenEnd]));
-        var cap = LongPrediction.BatchCap(spans.Count, budget,
-            Math.Max(64, Config.MaxLen - Config.HeadMaxLen - 8), batchSize) ?? spans.Count;
-        var results = new List<LayaResult>(spans.Count);
-        for (var i = 0; i < windows.Count; i += cap)
-            results.AddRange(PredictStates(windows.GetRange(i, Math.Min(cap, windows.Count - i)),
-                                           questions, diagnostics: true, new(lang)));
-        return LongPrediction.Aggregate(questions, results, spans);
-    }
+                        options?.BatchSize, options?.Lang, options);
 
     /// <summary>
     /// Evaluate the same <paramref name="questions"/> over many states, sharing forward passes. Ports
@@ -352,29 +313,11 @@ public sealed class LayaEngine : IDisposable, ILayaLongLangPredictor, ILayaBatch
     {
         // onnx_agent.py:386: the threshold is validated before the states or the questions are looked at.
         var gate = options?.MinConfidence?.Check();
-        var results = PredictBatchUngated(states, questions, options);
-        return gate is { } g ? [.. results.Select(r => ConfidenceGate.Apply(r, g))] : results;
-    }
-
-    private IReadOnlyList<LayaResult> PredictBatchUngated(
-        IReadOnlyList<object?> states, QuestionSet questions, LayaBatchOptions? options)
-    {
-        ArgumentNullException.ThrowIfNull(states);
-        ArgumentNullException.ThrowIfNull(questions);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) == 1, this);
-        // onnx_agent.py:398-414: the surviving states are validated before anything runs, and a
-        // missing state would otherwise be answered as the literal text "null".
-        var list = states.ToArray();
-        foreach (var state in list) StateGuard.NotNull(state);
-        // onnx_agent.py:415: an empty list answers [] without looking at the questions.
-        if (list.Length == 0) return [];
-        var call = new CallSettings(options?.Lang, options?.MaxLen, options?.HeadMaxLen);
-        if (questions.Count == 0) return PredictStates(list, questions, diagnostics: true, call);
-        return BatchPlanning.Execute<EncodedState, LayaResult>(
-            list, options?.BatchSize, options?.SortByLength ?? false,
-            part => EncodeStates(part, questions, call),
-            encoded => encoded.Items.Max(item => item.Ids.Length),
-            chunk => InferStates(chunk, questions, diagnostics: true, call.Lang));
+        // No null check here: the start hooks run before the states are looked at (agent.py:1410+), so a hook may repair
+        // `ctx.States` or answer with `ctx.Skip`; RunHooked refuses a null that survives them.
+        // The abstention gate runs inside the hook pipeline, before the end hooks (onnx_agent.py:437-441).
+        return RunHooked(states, questions, options, gate, new(options?.Lang, options?.MaxLen, options?.HeadMaxLen),
+                         options?.BatchSize, options?.SortByLength ?? false, null);
     }
 
     private sealed record EncodedState(SequenceItem[] Items, SequenceBuilder.SequenceDetails[] Details);

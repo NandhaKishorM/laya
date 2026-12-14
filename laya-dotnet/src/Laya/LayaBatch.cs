@@ -8,7 +8,7 @@ namespace Laya;
 /// added without changing any signature. A router takes <c>lang</c>, <c>max_len</c> and <c>head_max_len</c> per request
 /// (<see cref="LayaBatchRequest"/>), as Python's <c>Router.predict_batch</c> does, and refuses them here.
 /// </summary>
-public sealed class LayaBatchOptions
+public sealed class LayaBatchOptions : LayaHookCallOptions
 {
     /// <summary>
     /// Cap on states per session run. <see langword="null"/>, zero or a negative value sends them all

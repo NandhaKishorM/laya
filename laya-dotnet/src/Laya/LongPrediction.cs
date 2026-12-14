@@ -109,6 +109,12 @@ internal static class LongPrediction
                 if (Evidence(i) > Evidence(best)) best = i;
             answers[id] = results[best][id].WithWindow(spans[best]);
         }
+        return new LayaResult("laya-rl-agent", [.. questions.Ids], answers, CombineUsage(results));
+    }
+
+    /// <summary>The usage of a scan: the windows' summed, with the window count (agent.py predict_long's usage block).</summary>
+    internal static Usage CombineUsage(IReadOnlyList<LayaResult> results)
+    {
         Dictionary<string, OptionUsage>? options = null;
         foreach (var result in results)
             if (result.Usage.Options is { } records)
@@ -116,7 +122,7 @@ internal static class LongPrediction
                 options ??= new(StringComparer.Ordinal);
                 foreach (var (id, stats) in records) options[id] = stats;
             }
-        var usage = new Usage(results.Sum(r => r.Usage.InputTokens), 0)
+        return new Usage(results.Sum(r => r.Usage.InputTokens), 0)
         {
             Windows = results.Count,
             StateTokens = results.Any(r => r.Usage.StateTokens.HasValue)
@@ -128,6 +134,5 @@ internal static class LongPrediction
             TruncatedQuestions = results.Count == 0 ? null : results[^1].Usage.TruncatedQuestions,
             Options = options,
         };
-        return new LayaResult("laya-rl-agent", [.. questions.Ids], answers, usage);
     }
 }

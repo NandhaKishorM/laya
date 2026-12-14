@@ -191,12 +191,14 @@ check("threshold/fallback_index", decision_fb.tool_index, -1)
 
 # --------------------------------------------------------------- 4b. Threshold Validation & Fail-Closed Behavior
 # Validation of confidence_threshold to [0.0, 1.0]
-for bad_thresh in (-0.1, 1.05, 2.0, True, False, float("nan"), "0.5"):
+for bad_thresh in (-0.1, 1.05, 2.0, True, False, float("nan"), "0.5", 10 ** 400, float("inf")):
     try:
         LayaToolSelector(tools=tools_list, confidence_threshold=bad_thresh)
         FAIL.append(f"threshold_val/bad_{bad_thresh!r}: expected ValueError")
     except ValueError:
         PASS.append(f"threshold_val/rejects_{bad_thresh!r}")
+    except OverflowError as _e:
+        FAIL.append(f"threshold_val/leaked_{bad_thresh!r}: raw OverflowError ({_e})")
 
 check("threshold_val/accepts_zero", LayaToolSelector(tools=tools_list, confidence_threshold=0.0).confidence_threshold, 0.0)
 check("threshold_val/accepts_one", LayaToolSelector(tools=tools_list, confidence_threshold=1.0).confidence_threshold, 1.0)
@@ -530,17 +532,21 @@ BAD_PROBABILITIES = [
     {"tool_0": {}},
     {"tool_0": True},
     {"tool_0": 0.5, "tool_1": False},
+    {"tool_0": 10 ** 400, "tool_1": 0.05},
+    {"tool_0": float("inf"), "tool_1": 0.05},
+    {"tool_0": float("-inf"), "tool_1": 0.05},
+    {"tool_0": float("nan"), "tool_1": 0.05},
 ]
 
 for _i, _probs in enumerate(BAD_PROBABILITIES):
-    # no fallback: must raise RuntimeError, never leak a raw ValueError/TypeError
+    # no fallback: must raise RuntimeError, never leak a raw ValueError/TypeError/OverflowError
     try:
         LayaToolSelector(tools=tools_list, agent=_probs_agent(_probs)).select("Query")
         FAIL.append(f"badprob/raises_{_i}: expected RuntimeError")
     except RuntimeError as _e:
         check_true(f"badprob/runtimeerror_{_i}",
                    "Malformed probability in decision answer" in str(_e))
-    except (ValueError, TypeError) as _e:
+    except (ValueError, TypeError, OverflowError) as _e:
         FAIL.append(f"badprob/leaked_{_i}: raw {type(_e).__name__} ({_e})")
     # with fallback: must route to the fallback tool, never raise
     try:
@@ -548,8 +554,27 @@ for _i, _probs in enumerate(BAD_PROBABILITIES):
                                 fallback_tool=fallback_tool).select("Query")
         check(f"badprob/fallback_{_i}", _dec.is_fallback, True)
         check(f"badprob/fallback_empty_{_i}", _dec.probabilities, {})
-    except (ValueError, TypeError) as _e:
+    except (ValueError, TypeError, OverflowError) as _e:
         FAIL.append(f"badprob/fallback_leaked_{_i}: raw {type(_e).__name__} ({_e})")
+
+# The same two shapes straight off the wire: JSON's grammar has no double limit, so a 401-digit
+# integer literal parses as an int that overflows float(), and 1e999 parses as inf.
+_original_build_opener_8c = laya.integrations.tools.urllib.request.build_opener
+try:
+    for _tag, _num in (("wide_int", "1" + "0" * 400), ("overflow_exp", "1e999")):
+        _raw = ('{"model": "laya-multilingual", "answers": {"tool_select": {"type": "choice", '
+                '"choice": "tool_0", "confidence": 0.93, "answer_confidence": 0.93, '
+                '"probabilities": {"tool_0": %s, "tool_1": 0.05}}}}' % _num)
+        laya.integrations.tools.urllib.request.build_opener = lambda *a, _r=_raw: _BodyHandler(_r)
+        try:
+            _dec = LayaToolSelector(tools=tools_list, base_url="http://localhost:8000",
+                                    fallback_tool=fallback_tool).select("Query")
+            check(f"badprob/wire_fallback_{_tag}", _dec.is_fallback, True)
+            check(f"badprob/wire_empty_{_tag}", _dec.probabilities, {})
+        except (ValueError, TypeError, OverflowError) as _e:
+            FAIL.append(f"badprob/wire_leaked_{_tag}: raw {type(_e).__name__} ({_e})")
+finally:
+    laya.integrations.tools.urllib.request.build_opener = _original_build_opener_8c
 
 # Numeric probabilities (float, int, or numeric string) must still map to tool names normally.
 _ok_floats = LayaToolSelector(

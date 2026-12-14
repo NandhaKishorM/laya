@@ -534,6 +534,8 @@ const JOINED_RE = /[^\W_][._/\\][^\W_]/;
 // are hockey teams, states, time zones and radio bands, not French or Portuguese. A segment written
 // entirely in capitals keeps its words -- a customer shouting in Portuguese is still Portuguese.
 const LETTER_RUN_RE = /[\p{L}]{2,}/gu;
+// Python's str.isupper(): at least one uppercase letter and no lowercase or titlecase letter.
+const pyIsUpper = (s: string): boolean => /\p{Uppercase}/u.test(s) && !/[\p{Lowercase}\p{Lt}]/u.test(s);
 
 /** True for a CASED segment written entirely in capitals.
  *
@@ -574,7 +576,7 @@ function namedProseLanguage(segment: string): string | null {
   // acronyms) before the words are counted, which is Python's `_named_prose_language` split.
   const isShouted = shouted(prose);
   if (!isShouted) {
-    prose = prose.replace(LETTER_RUN_RE, (m) => (m === m.toUpperCase() ? " " : m));
+    prose = prose.replace(LETTER_RUN_RE, (m) => (pyIsUpper(m) ? " " : m));
   }
   const tokens = prose.match(WORD_RE) ?? [];
   if (tokens.length < 4) return null;
@@ -688,9 +690,9 @@ function analyseText(text: string, diagnostic?: LanguageDiagnostic): AnalyseResu
       // is not blanked out of its own sentence (blanking every run deleted emphasis capitals, so
       // `sag mir das HEUTIGE DATUM` lost its verdict). Diacritic evidence stays measured on the
       // original text, so a shouted foreign word cannot be blanked out of the safety net.
-      const caps = (text.match(LETTER_RUN_RE) ?? []).filter((m) => m === m.toUpperCase());
+      const caps = (text.match(LETTER_RUN_RE) ?? []).filter(pyIsUpper);
       if (caps.length > 0 && !caps.some((c) => width(c) >= SHOUTED_MIN_WORD)) {
-        const blanked = text.replace(LETTER_RUN_RE, (m) => (m === m.toUpperCase() ? " " : m));
+        const blanked = text.replace(LETTER_RUN_RE, (m) => (pyIsUpper(m) ? " " : m));
         if (blanked !== text) {
           lang = latinProfile(blanked).language;
           if (diagnostic) diagnostic.reason = "caps_filtered";

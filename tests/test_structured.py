@@ -137,8 +137,7 @@ for score in (5, 99, -1, -0.6, 4.6):
     check("project/score outside the field's levels is omitted (score=%r)" % score,
           answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA), {})
 
-# The `probabilities` branch picks `idx` by argmax over however many entries it was handed, so it
-# can run past the levels too -- a six-entry table on a five-level field.
+# The highest-probability reported index can fall outside the field's levels too.
 check("project/score probabilities past the levels are omitted",
       answers_to_json({"x": {"type": "score",
                              "probabilities": {"0": 0.0, "1": 0.0, "2": 0.0,
@@ -149,6 +148,14 @@ check("project/score probabilities within the levels still project",
                              "probabilities": {"0": 0.0, "1": 0.0, "2": 0.1,
                                                "3": 0.0, "4": 0.9}}},
                       SEVERITY_SCHEMA), {"x": 7})
+for probabilities, expected in (
+    ({"2": 0.1, "4": 0.9}, {"x": 7}),
+    ({4: 0.5, 2: 0.5}, {"x": 5}),
+    ({"5": 1.0}, {}),
+):
+    check("project/score probabilities use reported level indices (%r)" % probabilities,
+          answers_to_json({"x": {"type": "score", "probabilities": probabilities}}, SEVERITY_SCHEMA),
+          expected)
 
 # An answer object that carries none of the keys its branch reads gives nothing to project either.
 # The defaults read a missing `noul` as 0.0 and a missing level index as 0.0, so `{}` came back as

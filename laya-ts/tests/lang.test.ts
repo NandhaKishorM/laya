@@ -475,3 +475,39 @@ describe("lang/short unaccented Spanish & Portuguese", () => {
     expect(new Router().route(text, {}).model).toBe("english");
   });
 });
+
+// Caseless scripts (Thai, CJK, Hangul, Arabic) equal their own `toUpperCase()`, so run-level
+// acronym checks must follow Python's `str.isupper()` (#1681). Expectations from Python on main.
+describe("lang/caseless words are not all-caps acronyms", () => {
+  it("does not blank a Thai word as if it were an acronym", () => {
+    const a = analyse("los\npor\nสวัสดี\ncancelar\nDES");
+    expect(a.language).toBe("es");
+    expect(a.isEnglish).toBe(false);
+  });
+
+  it("does not count a five-letter Japanese word as a word-length capital run", () => {
+    const a = analyse("pour\nde\nİstanbul\nEST\nhelp\nこんにちは");
+    expect(a.language).toBeNull();
+    expect(a.isEnglish).toBe(true);
+  });
+
+  it("does not treat a Hangul word as an all-caps run", () => {
+    const a = analyse("hello\npedido\nle\n안녕하세요\nCOM\ne-mail");
+    expect(a.language).toBeNull();
+    expect(a.isEnglish).toBe(true);
+  });
+
+  it("does not treat an Arabic word as an all-caps run and routes English", () => {
+    const state = "EST, LA, EST, the, o, don't, nicht, مرحبا";
+    const a = analyse(state);
+    expect(a.language).toBe("en");
+    expect(a.isEnglish).toBe(true);
+    expect(new Router().route(state, {}).model).toBe("english");
+  });
+
+  it("still blanks real uppercase acronyms", () => {
+    const a = analyse("Please look at this\nMON DES EST LA");
+    expect(a.language).toBe("en");
+    expect(a.isEnglish).toBe(true);
+  });
+});

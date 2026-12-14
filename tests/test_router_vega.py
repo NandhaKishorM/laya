@@ -100,6 +100,42 @@ def test_an_attached_vega_agent_turns_the_lane_on_and_routes_what_the_encoders_c
     assert r.route(ENGLISH, {"dept": Q["dept"]}, model="vega").model == VEGA_MODEL
 
 
+def test_eviction_keeps_the_attached_agents_fitted_route(monkeypatch):
+    stub = _StubVega(heads=("urgent",))
+    r = Router(vega=stub, max_loaded=1, vega_default=False)
+    build = r._build
+    monkeypatch.setattr(r, "_build", lambda key: object() if key == "english" else build(key))
+    assert r.route(ENGLISH, Q).model == VEGA_MODEL
+    r.load("english")
+    assert r.loaded == ["english"]
+    assert r.route(ENGLISH, Q).model == VEGA_MODEL
+    assert r.route(ENGLISH, Q, model="english").model == "english"
+    assert r.route(ENGLISH, {"dept": Q["dept"]}).model == "english"
+    assert r.loaded == ["english"], "routing must not reload or evict anything"
+    assert r.predict(ENGLISH, Q)["routing"]["model"] == VEGA_MODEL
+    assert r.loaded == [VEGA_MODEL] and len(stub.calls) == 1
+
+
+def test_attached_workflow_routes_survive_unload_for_single_and_batch(monkeypatch):
+    from laya import fitted
+
+    monkeypatch.delenv("LAYA_VEGA_DEFAULT", raising=False)
+    stub = _StubVega()
+    stub.fitted_routes = fitted.match
+    r = Router(vega=stub)
+    sheet = fitted.questions("tool-calling")
+    request = {"state": ENGLISH, "questions": sheet}
+    assert r.route_batch([request])[0].model == VEGA_MODEL
+    r.unload(VEGA_MODEL)
+    assert r.route(ENGLISH, sheet).model == VEGA_MODEL
+    assert r.route_batch([request])[0].model == VEGA_MODEL
+    assert r.loaded == []
+    # A resident replacement has its own policy. The constructor agent is the reload source.
+    r.attach(VEGA_MODEL, _StubVega())
+    assert r.route(ENGLISH, sheet).model == "english"
+    assert r.route_batch([request])[0].model == "english"
+
+
 def test_predict_hands_media_and_long_states_to_vega_and_stamps_the_routing():
     stub = _StubVega()
     r = Router(vega=stub)

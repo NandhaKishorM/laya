@@ -891,9 +891,17 @@ class Router(HookRegistry):
         """Whether this Router has a vega lane to route media, long states and fitted heads to."""
         return self._vega_spec is not None
 
-    def _vega_heads(self) -> set:
-        """The question ids a resident vega agent has fitted heads for, or nothing."""
+    def _vega_for_routing(self):
+        # After eviction _build returns the same constructor-supplied agent. Its heads
+        # still decide routing, without a load or a change to the LRU order.
         agent = self._agents.get(VEGA_MODEL)
+        if agent is None and not isinstance(self._vega_spec, (bool, str)):
+            agent = self._vega_spec
+        return agent
+
+    def _vega_heads(self) -> set:
+        """The question ids the vega agent has fitted heads for, or nothing."""
+        agent = self._vega_for_routing()
         engine = getattr(agent, "vega", None)
         heads = getattr(engine, "heads", None)
         return set(heads) if isinstance(heads, dict) else set()
@@ -914,7 +922,7 @@ class Router(HookRegistry):
             return set()          # text the encoders can read stays on them, as asked
         from . import fitted as _fitted
 
-        attached = getattr(self, "_agents", {}).get(VEGA_MODEL)
+        attached = self._vega_for_routing()
         if attached is not None and hasattr(attached, "fitted_routes"):
             try:
                 routes = attached.fitted_routes(questions)

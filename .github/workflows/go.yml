@@ -51,7 +51,7 @@ env:
   TOKENIZERS_PARALLELISM: "false"
   # Pinned, and fetched through the Go checksum database, which refuses a module whose hash is
   # not the one first recorded for that version.
-  STATICCHECK_VERSION: v0.8.1
+  STATICCHECK_VERSION: v0.8.2
   GOVULNCHECK_VERSION: v1.9.0
   # Every setup-go below pins Go 1.27.5 and NOT `stable`: staticcheck reads the toolchain's
   # export data, so a Go release newer than the pinned staticcheck knows ("export data version

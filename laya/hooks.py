@@ -819,7 +819,7 @@ class OptionStabilityHook(BaseHook):
 
         if accept is not None:
             if (isinstance(accept, bool) or not isinstance(accept, (int, float))
-                    or not math.isfinite(accept) or not (0.0 <= accept <= 1.01)):
+                    or not (0.0 <= accept <= 1.01) or not math.isfinite(accept)):
                 raise ValueError("accept must be a float in [0.0, 1.01], got %r" % (accept,))
             self.accept = float(accept)
         else:
@@ -827,7 +827,7 @@ class OptionStabilityHook(BaseHook):
 
         if escalate is not None:
             if (isinstance(escalate, bool) or not isinstance(escalate, (int, float))
-                    or not math.isfinite(escalate) or not (0.0 <= escalate <= 1.0)):
+                    or not (0.0 <= escalate <= 1.0) or not math.isfinite(escalate)):
                 raise ValueError("escalate must be a float in [0.0, 1.0], got %r" % (escalate,))
             self.escalate = float(escalate)
         else:

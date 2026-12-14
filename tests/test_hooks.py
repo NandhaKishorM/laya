@@ -2034,6 +2034,11 @@ check_raises("stability/bool n_shuffles", ValueError, lambda: OptionStabilityHoo
 check_raises("stability/unknown variants", ValueError, lambda: OptionStabilityHook(accept=0.8, escalate=0.6, variants="invalid"))
 check_raises("stability/empty variants", ValueError, lambda: OptionStabilityHook(accept=0.8, escalate=0.6, variants=[]))
 check_raises("stability/escalate > accept", ValueError, lambda: OptionStabilityHook(accept=0.5, escalate=0.8))
+check_raises("stability/wide accept", ValueError, lambda: OptionStabilityHook(accept=10 ** 400, escalate=0.6))
+check_raises("stability/negative wide accept", ValueError, lambda: OptionStabilityHook(accept=-(10 ** 400), escalate=0.6))
+check_raises("stability/wide escalate", ValueError, lambda: OptionStabilityHook(accept=0.8, escalate=10 ** 400))
+check_raises("stability/nan accept", ValueError, lambda: OptionStabilityHook(accept=float("nan"), escalate=0.6))
+check_raises("stability/nan escalate", ValueError, lambda: OptionStabilityHook(accept=0.8, escalate=float("nan")))
 
 stab_hook = OptionStabilityHook(accept=0.77, escalate=0.61, seed="test-seed")
 stab_q = {"choice_q": {"type": "choice", "instructions": "Pick?", "criteria": {"a": "opt 1", "b": "opt 2"}}}

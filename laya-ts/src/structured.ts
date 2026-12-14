@@ -376,14 +376,18 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
       const probs: Record<string, unknown> = isAnswerObject(answer.probabilities)
         ? answer.probabilities
         : {};
-      const n = Object.keys(probs).length;
+      const keys = Object.keys(probs);
       let idx: number;
-      if (n > 0) {
-        idx = 0;
+      if (keys.length > 0) {
+        // A replayed answer may omit zero-probability levels. Compare the reported
+        // indices before checking the winner against the schema's bounds below.
+        idx = -1;
         let best = -Infinity;
-        for (let i = 0; i < n; i++) {
-          const v = Number(probs[String(i)] ?? 0.0);
-          if (v > best) { best = v; idx = i; }
+        for (const key of keys) {
+          const i = Number(key);
+          if (!Number.isInteger(i) || String(i) !== key) continue;
+          const v = Number(probs[key] ?? 0.0);
+          if (v > best || (v === best && i < idx)) { best = v; idx = i; }
         }
       } else if (!("score" in answer) || answer.score === undefined) {
         continue;

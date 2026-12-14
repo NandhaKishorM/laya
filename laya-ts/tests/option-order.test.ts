@@ -389,3 +389,119 @@ describe("a narrowed question loses an order that no longer fits it", () => {
     warn.mockRestore();
   });
 });
+
+describe("choice array criteria preserve list order with integer-like labels", () => {
+  it("keeps list order in the prompt and decoded answer mapping", async () => {
+    let seen: { inputIds: number[][]; markerPos: number[][] } | null = null;
+    const tok = identityTokenizer();
+    const provider = {
+      async runEncoder(batch: { inputIds: number[][]; markerPos: number[][] }) {
+        seen = { inputIds: batch.inputIds, markerPos: batch.markerPos };
+        return { lastHidden: batch.inputIds.map((row: number[]) => row.map(() => [1, 0])) };
+      },
+      // Slot 0 > slot 3 > slot 2 > slot 1 => refund > 2 > cancel > 10.
+      async runHead() { return { logits: [[3.0, 0.5, 1.0, 2.0, 99.0, 99.0]], act: [[1.0, 0.0]] }; },
+    };
+    const a = new Agent({ provider, tok } as never);
+    const r = await a.systemOne("s", {
+      q: {
+        type: "choice", instructions: "pick",
+        criteria: ["refund", "10", "cancel", "2"],
+      },
+    } as never);
+
+    const { inputIds, markerPos } = seen as unknown as { inputIds: number[][]; markerPos: number[][] };
+    expect(markerPos[0].map((m) => inputIds[0][m + 1])).toEqual(
+      ["refund", "10", "cancel", "2"].map((o) => tok.idOf(o)),
+    );
+    expect(r.answers.q.type).toBe("choice");
+    const c = r.answers.q as typeof r.answers.q & { choice: string; probabilities: Record<string, number> };
+    expect(c.choice).toBe("refund");
+    expect(c.probabilities["refund"]).toBeGreaterThan(c.probabilities["2"]);
+    expect(c.probabilities["2"]).toBeGreaterThan(c.probabilities["cancel"]);
+    expect(c.probabilities["cancel"]).toBeGreaterThan(c.probabilities["10"]);
+  });
+
+  it("applies option_order against list order for integer-like labels", async () => {
+    let seen: { inputIds: number[][]; markerPos: number[][] } | null = null;
+    const tok = identityTokenizer();
+    const provider = {
+      async runEncoder(batch: { inputIds: number[][]; markerPos: number[][] }) {
+        seen = { inputIds: batch.inputIds, markerPos: batch.markerPos };
+        return { lastHidden: batch.inputIds.map((row: number[]) => row.map(() => [1, 0])) };
+      },
+      // Slot 1 wins; under option_order [1, 3, 0, 2], slot 1 shows list index 3 ("2").
+      async runHead() { return { logits: [[0.1, 3.0, 0.2, 0.3, 99.0, 99.0]], act: [[1.0, 0.0]] }; },
+    };
+    const a = new Agent({ provider, tok } as never);
+    const r = await a.systemOne("s", {
+      q: {
+        type: "choice", instructions: "pick",
+        criteria: ["refund", "10", "cancel", "2"],
+        option_order: [1, 3, 0, 2],
+      },
+    } as never);
+
+    const { inputIds, markerPos } = seen as unknown as { inputIds: number[][]; markerPos: number[][] };
+    expect(markerPos[0].map((m) => inputIds[0][m + 1])).toEqual(
+      ["10", "2", "refund", "cancel"].map((o) => tok.idOf(o)),
+    );
+    const c = r.answers.q as typeof r.answers.q & { choice: string; probabilities: Record<string, number> };
+    expect(c.choice).toBe("2");
+    expect(c.probabilities["2"]).toBeGreaterThan(c.probabilities["cancel"]);
+    expect(c.probabilities["cancel"]).toBeGreaterThan(c.probabilities["refund"]);
+    expect(c.probabilities["refund"]).toBeGreaterThan(c.probabilities["10"]);
+  });
+
+  it("deduplicates repeated labels keeping their first position, as Python does", () => {
+    const q = toInternal({
+      type: "choice", instructions: "pick",
+      criteria: ["refund", "10", "refund", "2", "10"],
+    } as never);
+    expect(renderOptions(q)).toEqual(["refund", "10", "2"]);
+  });
+
+  it("preserves list order for numeric scalar labels", async () => {
+    let seen: { inputIds: number[][]; markerPos: number[][] } | null = null;
+    const tok = identityTokenizer();
+    const provider = {
+      async runEncoder(batch: { inputIds: number[][]; markerPos: number[][] }) {
+        seen = { inputIds: batch.inputIds, markerPos: batch.markerPos };
+        return { lastHidden: batch.inputIds.map((row: number[]) => row.map(() => [1, 0])) };
+      },
+      async runHead() { return { logits: [[0.1, 3.0, 0.2, 0.3]], act: [[1.0, 0.0]] }; },
+    };
+    const a = new Agent({ provider, tok } as never);
+    const r = await a.systemOne("s", {
+      q: { type: "choice", instructions: "pick", criteria: ["refund", 10, "cancel", 2] },
+    } as never);
+
+    const { inputIds, markerPos } = seen as unknown as { inputIds: number[][]; markerPos: number[][] };
+    expect(markerPos[0].map((m) => inputIds[0][m + 1])).toEqual(
+      ["refund", "10", "cancel", "2"].map((o) => tok.idOf(o)),
+    );
+    const c = r.answers.q as typeof r.answers.q & { choice: string };
+    expect(c.choice).toBe("10");
+  });
+
+  it("keeps option texts aligned with labels in shortlist for integer-like array criteria", async () => {
+    let reduced: Record<string, QuestionDef> | null = null;
+    const stub = {
+      async predict(_s: unknown, q: Record<string, QuestionDef>) {
+        reduced = q;
+        return { model: "m", answers: {}, usage: { input_tokens: 0, output_tokens: 0 } };
+      },
+    } as never;
+    const embed = async (texts: string[]) =>
+      texts.map((t) => (t.includes("refund") ? [1, 0] : [0, 1]));
+    await predictShortlist(stub, "need a refund", {
+      d: {
+        type: "choice", instructions: "pick",
+        criteria: ["refund", "10", "cancel", "2"],
+      },
+    }, embed as never, 1);
+
+    const kept = reduced as unknown as Record<string, QuestionDef>;
+    expect(kept.d["criteria"]).toEqual(["refund"]);
+  });
+});

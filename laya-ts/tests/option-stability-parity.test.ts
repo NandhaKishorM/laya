@@ -6,6 +6,7 @@ import {
   calibrateReliability,
   decideReliability,
   makeVariants,
+  toInternal,
   type CalibrationOptions,
   type OptionStabilityOptions,
   type OptionStabilityReport,
@@ -62,10 +63,7 @@ type Fixture = {
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/option-stability.json", import.meta.url), "utf8")) as Fixture;
 
 function physicalOptions(question: Question): string[] {
-  const criteria = Array.isArray(question.criteria)
-    ? Object.fromEntries(question.criteria.map((label) => [label, null]))
-    : question.criteria;
-  const rendered = renderOptions({ t: "choice", ins: question.instructions, crit: criteria });
+  const rendered = renderOptions(toInternal(question));
   return (question.option_order ?? rendered.map((_, index) => index)).map((index) => rendered[index]);
 }
 

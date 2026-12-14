@@ -205,11 +205,12 @@ function variantQuestion(q: Record<string, unknown>, order: string[], relabel: b
     return [label, description] as const;
   });
   const nextCriteria = Object.fromEntries(entries);
-  const question = { ...q, criteria: Array.isArray(criteria) && !relabel ? [...order] : nextCriteria };
-  // Integer-like keys enumerate numerically in JS regardless of insertion order. The
-  // encoder already supports a slot permutation, so preserve the requested physical
-  // order there, including the caller's permutation of each generated variant.
-  const actual = Object.keys(nextCriteria);
+  const useArray = Array.isArray(criteria) && !relabel;
+  const question = { ...q, criteria: useArray ? [...order] : nextCriteria };
+  // Integer-like keys enumerate numerically in JS objects regardless of insertion order.
+  // Array criteria keep list order; for object criteria, preserve the requested physical
+  // order via option_order, including the caller's permutation of each generated variant.
+  const actual = useArray ? shown : Object.keys(nextCriteria);
   const callerOrder = Array.isArray(q.option_order) ? q.option_order as number[] : order.map((_, i) => i);
   const effectiveOrder = callerOrder.map((i) => actual.indexOf(shown[i]));
   if (Object.hasOwn(q, "option_order") || effectiveOrder.some((i, slot) => i !== slot)) {
@@ -308,9 +309,10 @@ export class OptionStabilityHook extends BaseHook {
       if (!isRecord(q) || q.type !== "choice") continue;
       const criteria = q.criteria;
       if (!Array.isArray(criteria) && !isRecord(criteria)) continue;
-      // Match the engine's list-to-dict answer keys, including numeric-like labels.
-      const labels = Object.keys(Array.isArray(criteria)
-        ? Object.fromEntries(criteria.map((label) => [String(label), null])) : criteria);
+      // Match the engine's list-order answer keys, including numeric-like labels.
+      const labels = Array.isArray(criteria)
+        ? Array.from(new Set(criteria.map((label) => String(label))))
+        : Object.keys(criteria);
       const variants: PlannedVariant[] = [{ name: "original", key: qid,
         back: new Map(labels.map((label) => [label, label])), relabel: false }];
       const probes: StabilityProbe[] = [];

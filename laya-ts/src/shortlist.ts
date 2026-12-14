@@ -65,7 +65,7 @@ function criteriaItems(criteria: unknown): [string, unknown][] {
 }
 
 function optionTexts(items: [string, unknown][]): string[] {
-  const crit: Record<string, unknown> = Object.fromEntries(items);
+  const crit = new Map(items);
   const rendered = renderOptions({ t: "choice", ins: "", crit });
   if (rendered.length !== items.length) throw new Error("could not render every choice option");
   return rendered.map((p) => (typeof p === "string" ? p : String(p)));

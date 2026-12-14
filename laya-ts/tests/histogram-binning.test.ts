@@ -116,9 +116,12 @@ describe("applyBinningMap", () => {
     expect(applyBinningMap(0.75, "unknown:bucket", map)).toBe(0.75);
   });
 
-  it("passes through non-finite confidence", () => {
-    expect(applyBinningMap(NaN, "choice:2", map)).toBeNaN();
-    expect(applyBinningMap(Infinity, "choice:2", map)).toBe(Infinity);
+  it("refuses non-finite confidence in a fitted bucket, passes through on a miss", () => {
+    expect(() => applyBinningMap(NaN, "choice:2", map)).toThrow("cannot convert float NaN to integer");
+    expect(() => applyBinningMap(Infinity, "choice:2", map)).toThrow("cannot convert float infinity to integer");
+    expect(() => applyBinningMap(-Infinity, "choice:2", map)).toThrow("cannot convert float infinity to integer");
+    expect(applyBinningMap(NaN, "choice:3-5", map)).toBeNaN();
+    expect(applyBinningMap(Infinity, "choice:3-5", map)).toBe(Infinity);
   });
 
   it("correctly indexes bins for valid inputs", () => {

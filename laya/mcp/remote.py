@@ -94,7 +94,12 @@ class RemoteRouter(Router):
         if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.query or parsed.fragment:
             raise ValueError("base_url must be an HTTP(S) server URL without a query or fragment")
         self.api_key = api_key or None
-        self.timeout = _timeout_from_env() if timeout is None else float(timeout)
+        if isinstance(timeout, bool):
+            raise ValueError("timeout must be a finite positive number")
+        try:
+            self.timeout = _timeout_from_env() if timeout is None else float(timeout)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("timeout must be a finite positive number") from None
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("timeout must be a finite positive number")
         self.user_agent = _resolve_user_agent(user_agent)

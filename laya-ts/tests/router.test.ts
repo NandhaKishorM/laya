@@ -121,6 +121,7 @@ describe("router", () => {
     ["'1_0'", "1_0", 10],
     ["'٢'", "٢", 2],
     ["'２'", "２", 2],
+    ["'𝟙_𝟶'", "𝟙_𝟶", 10],
     ["'١٢'", "١٢", 12],
     ["'١٢٣'", "١٢٣", 123],
     ["'-٢'", "-٢", 1],
@@ -173,10 +174,10 @@ describe("router", () => {
       expect(maxLoadedRefusal({ max_loaded: value })).toBe(message);
     });
   }
-  it("evicts down to a cap it read from text", async () => {
+  it.each(["2", "𝟚"])("evicts down to the cap read from %j", async (maxLoaded) => {
     const loads: string[] = [];
     const r = buildRouter({
-      maxLoaded: "2",
+      maxLoaded,
       loader: (name: string) => {
         loads.push(name);
         return { name };

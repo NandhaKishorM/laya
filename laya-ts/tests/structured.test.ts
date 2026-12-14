@@ -76,6 +76,19 @@ describe("structured/mapping", () => {
   it("plan has one field per property", () => {
     expect(planFromJsonSchema(SCHEMA)).toHaveLength(4);
   });
+  it.each([
+    ["noul ({})", { type: "boolean", description: {} }, "Is `a` true?"],
+    ["choice/enum ([])", { enum: ["x", "y"], description: [] }, "What is `a`?"],
+    ["score ({})", { type: "integer", minimum: 1, maximum: 3, description: {} }, "Score `a` from 1 to 3"],
+  ])("generates default instructions for empty %s description, as Python does", (_label, prop, want) => {
+    expect(questionsFromJsonSchema({ type: "object", properties: { a: prop } }).a.instructions).toBe(want);
+  });
+  it("preserves non-empty descriptions (string and non-string)", () => {
+    const q = (prop: Record<string, unknown>) =>
+      questionsFromJsonSchema({ type: "object", properties: { a: prop } }).a.instructions;
+    expect(q({ type: "boolean", description: "Custom?" })).toBe("Custom?");
+    expect(q({ type: "boolean", description: { keep: 1 } })).toEqual({ keep: 1 });
+  });
 });
 
 describe("structured/projection", () => {

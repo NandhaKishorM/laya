@@ -557,10 +557,12 @@ class _DynamicMultiheadAttention(nn.MultiheadAttention):
             return super().forward(query, key, value, key_padding_mask=key_padding_mask,
                                    need_weights=need_weights, attn_mask=attn_mask,
                                    average_attn_weights=average_attn_weights, is_causal=is_causal)
+        # Checked before the transposes: they return three new tensors, so the check never holds after.
+        self_attention = query is key is value
         if self.batch_first:
             query, key, value = query.transpose(0, 1), key.transpose(0, 1), value.transpose(0, 1)
         # (T, B, E) from here, matching the stock module's internals; attention runs on (B, H, T, D).
-        if query is key is value:
+        if self_attention:
             q, k, v = (part.unflatten(-1, (self.num_heads, self.head_dim)).permute(1, 2, 0, 3)
                        for part in F.linear(query, self.in_proj_weight, self.in_proj_bias).chunk(3, dim=-1))
         else:

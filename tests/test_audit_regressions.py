@@ -1,4 +1,5 @@
 """Regression tests for fixes found during the cross-runtime audit."""
+import copy
 import io
 import json
 from contextlib import redirect_stdout
@@ -298,3 +299,82 @@ def test_a_temperature_bucket_no_question_can_ask_for_is_reported():
         common.resolve_lang_temperatures(
             {"en": {"temperature_by_options": {"choice:3-5": 1.75}}}, [1.0, 1.0, 1.0])
     assert not [w for w in caught if w.category is RuntimeWarning]
+
+
+def test_fitted_head_matches_option_labels_with_case_and_spacing_changed():
+    """laya.fitted promises case- and spacing-insensitive options; a restyled choice must
+    still route to its shipped head and keep the head columns in the caller's order."""
+    import pytest
+
+    from laya import fitted as lf
+
+    name = qid = None
+    for candidate in lf.names():
+        for question_id, question in lf.questions(candidate).items():
+            if (question.get("type") == "choice"
+                    and question_id in lf._index()["policies"][candidate]["heads"]):
+                name, qid = candidate, question_id
+                break
+        if name:
+            break
+    if not name:
+        pytest.skip("this build ships no fitted choice head")
+
+    original = lf.questions(name)[qid]
+    restyled = copy.deepcopy(original)
+    restyled["criteria"] = {"  %s  " % k.upper(): v for k, v in original["criteria"].items()}
+
+    assert lf.fingerprint(restyled) == lf.fingerprint(original)
+    assert lf.match({qid: restyled}) == {qid: {"policy": name, "question": qid}}
+
+    want = lf.FittedQuestion(name, qid, list(original["criteria"]))
+    got = lf.FittedQuestion(name, qid, list(restyled["criteria"]))
+    assert got.labels == list(restyled["criteria"])
+    assert got.A.tolist() == want.A.tolist()
+    assert got.a0.tolist() == want.a0.tolist()
+
+
+def test_restyled_choice_labels_survive_fitted_calibration_and_fold():
+    """A head answer arrives in the caller's spelling, and vegaml's calibration matches its
+    probability keys against the calibration's own labels. A restyled option must therefore be
+    re-keyed there too, or applying the shipped calibration raises, and the folded answer must
+    come back in the caller's spelling."""
+    import pytest
+
+    from laya import fitted as lf
+    from laya.vega import _apply_fitted, _fold
+
+    name = qid = None
+    for candidate in lf.names():
+        heads = lf._index()["policies"][candidate]["heads"]
+        for question_id, question in lf.questions(candidate).items():
+            if (question.get("type") == "choice"
+                    and (heads.get(question_id) or {}).get("calibration")):
+                name, qid = candidate, question_id
+                break
+        if name:
+            break
+    if not name:
+        pytest.skip("this build ships no fitted, calibrated choice head")
+
+    original = lf.questions(name)[qid]
+    labels = list(original["criteria"])
+    restyled = ["  %s  " % k.upper() for k in labels]
+    question = copy.deepcopy(original)
+    question["criteria"] = dict(zip(restyled, original["criteria"].values()))
+
+    fq = lf.FittedQuestion(name, qid, restyled)
+
+    probs = {lab: (0.8 if i == 0 else 0.2 / (len(restyled) - 1)) for i, lab in enumerate(restyled)}
+    result = {"answers": {qid: {"readout": "head", "probs": probs}}}
+    done, read = _apply_fitted(result, {qid: fq})
+    assert fq.calibration["labels"] == restyled
+    assert read == {qid}
+    answer = done["answers"][qid]
+    assert answer["calibrated"] is True
+    assert set(answer["probs"]) == set(restyled)
+
+    folded = _fold(answer, question)
+    assert folded["choice"] == restyled[0]
+    assert set(folded["probabilities"]) == set(restyled)
+    assert folded["prediction_set"] and set(folded["prediction_set"]) <= set(restyled)

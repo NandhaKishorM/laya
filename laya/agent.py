@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import warnings
+import weakref
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
@@ -217,6 +218,10 @@ class _InferenceGate:
 # model while other threads may be running their own forward, so the demotion and the restore are
 # serialised. A second request that hits OOM waits here and re-demotes only if it needs to.
 _OOM_FALLBACK_LOCK = threading.Lock()
+# Agents holding a `_cast_once` copy. The copies outlive a request, so they take memory another agent
+# could have used: the first CUDA OOM in the process drops them all and goes back to casting per call.
+_CAST_LOCK = threading.Lock()
+_CAST_AGENTS = weakref.WeakSet()
 _BATCH_AUTOCAST_CACHE = ContextVar("laya_batch_autocast_cache", default=False)
 
 
@@ -264,6 +269,63 @@ def _amp_context(device, dtype, enabled: bool):
     if not enabled:
         return nullcontext()
     return torch.autocast(device_type=device.type, dtype=dtype)
+
+
+def _cast_signature(model, dtype) -> Optional[tuple]:
+    """What a `_cast_once` copy of `model` is valid for, or None when the model itself must run:
+    hooks, replaced forwards and training mode have to see the caller's own modules.
+
+    Runs on every request, so it walks the modules once. An in-place write to a parameter bumps
+    `_version` and `.to(device)` moves its pointer; a write through `p.data` does neither
+    (docs/reference/agent.md).
+    """
+    hooks = torch.nn.modules.module
+    if not isinstance(model, torch.nn.Module) or hooks._global_forward_hooks or hooks._global_forward_pre_hooks:
+        return None
+    signature, stack = [dtype], [model]
+    while stack:
+        attrs = stack.pop().__dict__
+        # A ScriptModule keeps `training` elsewhere, and cannot be copied either.
+        if (attrs.get("training", True) or attrs["_forward_hooks"] or attrs["_forward_pre_hooks"]
+                or "forward" in attrs):
+            return None
+        for p in attrs["_parameters"].values():
+            if p is not None:
+                if p.is_inference():  # no version counter to follow
+                    return None
+                signature += (id(p), p._version, p.data_ptr())
+        for child in attrs["_modules"].values():
+            if child is not None:
+                signature.append(id(child))
+                stack.append(child)
+    return tuple(signature)
+
+
+def _cast_once(module, dtype):
+    """`module` with its linear weights already in the autocast dtype, sharing everything else.
+
+    Autocast casts the same fp32 weights again on every forward. The cast is the same one, so the
+    outputs are too, and `module` keeps its fp32 weights for the CPU retry, export and training.
+    """
+    twin = object.__new__(type(module))
+    twin.__dict__.update(module.__dict__)
+    cast = isinstance(module, (torch.nn.Linear, torch.nn.MultiheadAttention))
+    twin.__dict__["_parameters"] = {
+        name: torch.nn.Parameter(p.detach().to(dtype), requires_grad=False)
+        if cast and p is not None and p.dtype == torch.float32 else p
+        for name, p in module._parameters.items()}
+    twin.__dict__["_modules"] = {name: None if child is None else _cast_once(child, dtype)
+                                 for name, child in module._modules.items()}
+    return twin
+
+
+def _drop_casts() -> None:
+    """Free every agent's copy and stop making them. Requests in flight keep theirs until they end."""
+    with _CAST_LOCK:
+        Agent._keep_cast = False
+        for agent in list(_CAST_AGENTS):
+            agent._cast = None
+        _CAST_AGENTS.clear()
 
 
 def _pad_cuda_compile_batch(batch: Dict, pad_token_id: int) -> Dict:
@@ -544,6 +606,9 @@ class Agent(HookRegistry):
     # The stock forward is also used by lightweight runtimes built with __new__ in tests.
     _fast = None
     _backend = None
+    # (signature, model) of the last `_cast_once` copy; see `_forward_model`.
+    _cast = None
+    _keep_cast = True
     # The checkpoint's `option_layout` (see `uses_parallel_layout`); runtimes built with __new__ are sequential.
     parallel_options = False
     # Scoped CPU-fallback observability: how often _infer's per-request OOM fallback fired
@@ -958,6 +1023,7 @@ class Agent(HookRegistry):
         name = backends.normalise(name)
         with self._gate.write_lock():
             self.deaccelerate()
+            self._cast = None
             if self._compiled:
                 self.model = self.model._orig_mod
                 self._compiled = False
@@ -990,6 +1056,7 @@ class Agent(HookRegistry):
             return False
         if self._backend is not None:
             self.deaccelerate()
+        self._cast = None  # the fast path keeps its own 16-bit weights
         last = None
         for _attempt in range(2):  # tilelang's JIT cache has been seen to fail once, then succeed
             try:
@@ -1324,6 +1391,30 @@ class Agent(HookRegistry):
         """
         return self.dtype if self._amp_enabled_for(rows) else torch.float32
 
+    def _forward_model(self, autocast: bool):
+        """The module to run: on CUDA under autocast, a copy whose linear weights are cast once."""
+        if (not autocast or not Agent._keep_cast or self.device.type != "cuda" or self._compiled
+                or torch.is_grad_enabled()):
+            return self.model
+        with _CAST_LOCK:
+            signature = _cast_signature(self.model, self.dtype)
+            cast = self._cast
+            if signature is None:
+                self._cast = None
+                return self.model
+            if cast is None or cast[0] != signature:
+                cast = self._cast = None  # free the old copy before making the next
+                try:
+                    cast = self._cast = (signature, _cast_once(self.model, self.dtype))
+                except torch.cuda.OutOfMemoryError:
+                    pass
+                else:
+                    _CAST_AGENTS.add(self)
+            if cast is not None:
+                return cast[1]
+        _drop_casts()
+        return self.model
+
     def _infer(self, b: Dict):
         """Run the forward pass under autocast, degrading gracefully on OOM or unsupported autocast."""
         if "option_ids" in b and (self._fast is not None or self._compiled
@@ -1357,7 +1448,7 @@ class Agent(HookRegistry):
             graph_outputs = self._reduce_overhead and self._fast is None and self.device.type == "cuda"
             step = cuda_graph_step() if graph_outputs else nullcontext()
             with _amp_context(self.device, self.dtype, enabled), dims, step:
-                out = self.model(
+                out = self._forward_model(enabled)(
                     b["input_ids"].to(self.device),
                     b["attention_mask"].to(self.device),
                     b["marker_pos"].to(self.device),
@@ -1403,6 +1494,12 @@ class Agent(HookRegistry):
                     # the model first without that replacement, or the retry would still
                     # execute on the failed CUDA fast path.
                     self.deaccelerate()
+                    if self._cast is not None:
+                        # The failed forward's traceback still references the copy; no request of
+                        # this agent is in flight here, so empty it rather than only drop it.
+                        for module in self._cast[1].modules():
+                            module._parameters.clear()
+                    _drop_casts()
                     self.device = torch.device("cpu")
                     self.dtype = torch.float32
                     self.amp_enabled = False
@@ -2074,6 +2171,7 @@ class Agent(HookRegistry):
         if hasattr(self, "model") and self.model is not None:
             del self.model
             self.model = None
+        self._cast = None
         try:
             import gc
             gc.collect()

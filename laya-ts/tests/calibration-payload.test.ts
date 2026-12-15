@@ -70,7 +70,17 @@ describe("calibration_probe.json payloads", () => {
       // The checkpoint identity warning has no TS equivalent: the port is not told the
       // model id or subfolder a Python agent compares against.
       const expected = row.warnings.map((w: any) => w.message).filter((m: string) => !m.startsWith(IDENTITY));
-      expect(warn.mock.calls.length).toBe(expected.length);
+      // The shared probe predates #1674. The name warning precedes any value warning.
+      if (row.label === "bucket names are not validated" || row.label === "a quote in a clamped bucket name") {
+        const keys = row.label === "bucket names are not validated" ? "'', 'bogus'" : `"it's"`;
+        expect(warn.mock.calls[0][0]).toBe(
+          `laya: this calibration JSON has temperature_by_options key(s) no question can ask for: ${keys}; ` +
+            "these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+        );
+        expect(warn.mock.calls.length).toBe(expected.length + 1);
+      } else {
+        expect(warn.mock.calls.length).toBe(expected.length);
+      }
     });
   }
 });

@@ -20,6 +20,7 @@ import {
   softmax,
   tempBucket,
   unpermuteProbs,
+  warnUnreachableTemperatureBuckets,
   round4 as r4,
 } from "./common.js";
 import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
@@ -510,6 +511,7 @@ export class Agent extends HookRegistry {
     const rawList: unknown[] = raw;
     this.temperature = rawList.map((t) => clampTemperature(t));
     this.temperatureByOptionsRaw = (cfg.temperature_by_options ?? {}) as Record<string, unknown>;
+    warnUnreachableTemperatureBuckets(this.temperatureByOptionsRaw, "this checkpoint");
     this.temperatureByOptions = Object.fromEntries(
       Object.entries(this.temperatureByOptionsRaw).map(([k, v]) => [k, clampTemperature(v)]),
     );
@@ -567,6 +569,7 @@ export class Agent extends HookRegistry {
         );
       }
       const tboDict: Record<string, unknown> = isPlainDict(tboRaw) ? tboRaw : {};
+      warnUnreachableTemperatureBuckets(tboDict, `language override ${pyRepr(l)}`);
       const temperature = [0, 1, 2].map((i) => clampTemperature(tRaw[i]));
       const temperatureByOptions = Object.fromEntries(
         Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
@@ -601,6 +604,7 @@ export class Agent extends HookRegistry {
     this.temperatureRaw = cal.temperature;
     this.temperature = cal.temperature.map((t) => clampTemperature(t));
     this.temperatureByOptionsRaw = cal.temperatureByOptions;
+    warnUnreachableTemperatureBuckets(cal.temperatureByOptions, "this calibration JSON");
     this.temperatureByOptions = Object.fromEntries(
       Object.entries(cal.temperatureByOptions).map(([k, v]) => [k, clampTemperature(v)]),
     );

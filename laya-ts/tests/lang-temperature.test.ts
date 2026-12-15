@@ -274,7 +274,15 @@ describe("lang_temperatures_probe.json", () => {
         ]),
       );
       expect(actual).toEqual(row.result);
-      expect(langWarns()).toEqual(row.warnings.map((w: any) => normPyFloatRepr(w.message)));
+      // This fixture predates the Python name warning added in #1674.
+      const expected = row.warnings.map((w: any) => normPyFloatRepr(w.message));
+      if (row.label === "bucket names are not validated") {
+        expected.unshift(
+          "laya: language override 'fr' has temperature_by_options key(s) no question can ask for: '', 'bogus'; " +
+            "these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+        );
+      }
+      expect(langWarns()).toEqual(expected);
     });
   }
 });

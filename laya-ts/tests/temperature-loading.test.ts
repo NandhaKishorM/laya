@@ -29,6 +29,40 @@ function loadWith(temperature: unknown[], temperatureByOptions: Record<string, u
 }
 
 describe("checkpoint temperature loading", () => {
+  it("warns once for unreachable names before clamping and keeps the type fallback", async () => {
+    const { agent, warnings } = loadWith([2, 1, 1], {
+      "choise:2": 99, "score:3-5": 2, default: 1, "🍃": 1, "\ue100": 1,
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toBe(
+      "laya: this checkpoint has temperature_by_options key(s) no question can ask for: 'choise:2', 'default', '\\ue100', '🍃'; " +
+        "these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+    );
+    expect(warnings[1]).toContain("choise:2=99 -> 5");
+    expect(agent.temperatureByOptions["choise:2"]).toBe(5);
+    const result: any = await agent.systemOne("hi", CHOICE);
+    expect(result.answers.d.probabilities.x).toBeCloseTo(0.7311, 4);
+  });
+
+  it("reports each table even when a later one replaces it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const table = { temperature_by_options: { bad: 2 } };
+      new Agent({
+        provider: fakeProvider(),
+        cfg: table,
+        lang_temperatures: { "de-AT": table, "de-DE": table },
+        calibration: { ...table, temperature: [1, 1, 1] },
+      } as any);
+      expect(warn.mock.calls.map(([msg]) => String(msg).split(" has temperature_by_options")[0])).toEqual([
+        "laya: this checkpoint", "laya: language override 'de-AT'", "laya: language override 'de-DE'",
+        "laya: this calibration JSON",
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it.each([true, false])("reports a %s where a temperature belongs", async (value: boolean) => {
     const { agent, warnings } = loadWith([value, 2.0, 3.0], { "choice:2": value });
     expect(agent.temperature).toEqual([1.0, 2.0, 3.0]);

@@ -581,23 +581,27 @@ class VegaAgent(Agent):
             if fitted:
                 raw, by_fitted = _apply_fitted(raw, fitted)
             stale: Dict[str, List[str]] = {}
-            if self.calibration is not None:
-                stale = _stale_for_calibration(_without(raw, by_fitted), self.calibration)
-                raw = _merge(raw, _apply_calibration(_without(raw, by_fitted), self.calibration, stale))
+            # A reload can replace the calibration while we fold the answers outside the lock.
+            # Keep the review lines that go with this prediction's conformal sets.
+            calibration = self.calibration
+            if calibration is not None:
+                stale = _stale_for_calibration(_without(raw, by_fitted), calibration)
+                raw = _merge(raw, _apply_calibration(_without(raw, by_fitted), calibration, stale))
             outbound = self._read_novelty()
+        band = getattr(calibration, "band", None)
         answers = {}
         for qid, q in questions.items():
             a = _fold(raw["answers"][qid], q)
             if qid in by_fitted:
                 fq = fitted[qid]
-                a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence,
-                                     band_q=fq.band or {}))
+                a.update(self._route(raw["answers"][qid], a, min_confidence, band_q=fq.band))
                 a["calibrated"] = fq.calibration is not None
                 a["fitted"] = fq.describe()
             else:
-                a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence))
-                if self.calibration is not None:
-                    a["calibrated"] = qid in self.calibration.questions and qid not in stale
+                band_q = band.questions.get(qid) if band is not None else None
+                a.update(self._route(raw["answers"][qid], a, min_confidence, band_q=band_q))
+                if calibration is not None:
+                    a["calibrated"] = qid in calibration.questions and qid not in stale
             if qid in stale:
                 a["route"] = "review"
                 a["route_reason"] = ("options changed since this policy was trained (%s not in it), "
@@ -617,7 +621,7 @@ class VegaAgent(Agent):
             "modality": modality,
             "mode": raw.get("mode", mode or self.vega.mode),
             "views": raw.get("views", views),
-            "calibrated": self.calibration is not None,
+            "calibrated": calibration is not None,
         }
         if lang is not None:
             out["lang"] = lang
@@ -775,13 +779,9 @@ class VegaAgent(Agent):
                band_q: Optional[Mapping] = None) -> Dict:
         """``route`` and why, decided without a user-set number. See the module docstring.
 
-        ``band_q`` is the review line of a shipped head's answer; otherwise the line comes from
-        the agent's own calibration. ``min_confidence`` is a validated float or a per-bucket map,
+        ``band_q`` is the review line from the shipped head or the calibration used for this
+        answer. ``min_confidence`` is a validated float or a per-bucket map,
         resolved against the answer's own option count as on ``Agent.predict``."""
-        if band_q is None:
-            cal = getattr(self, "calibration", None)
-            if cal is not None and getattr(cal, "band", None) is not None:
-                band_q = cal.band.questions.get(raw_answer.get("_qid", ""))
         unreachable = bool(band_q) and band_q.get("reachable") is False
         if "route" in raw_answer and raw_answer["route"] in ("auto", "review") and not unreachable:
             route, why = raw_answer["route"], "band: " + str(raw_answer.get("route_reason", ""))

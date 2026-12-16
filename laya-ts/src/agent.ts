@@ -20,6 +20,7 @@ import {
   softmax,
   tempBucket,
   unpermuteProbs,
+  warnUnreachableTemperatureBuckets,
   round4 as r4,
 } from "./common.js";
 import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
@@ -513,6 +514,9 @@ export class Agent extends HookRegistry {
     this.temperatureByOptions = Object.fromEntries(
       Object.entries(this.temperatureByOptionsRaw).map(([k, v]) => [k, clampTemperature(v)]),
     );
+    // Python Agent / ONNXAgent: `tempBucket` is the only writer of the lookup key, so an entry
+    // under any other name is never read; the clamp warning below would not say so.
+    warnUnreachableTemperatureBuckets(this.temperatureByOptionsRaw, "this checkpoint");
     const entries: Array<[string, unknown, number]> = [
       ...Object.entries(this.temperatureByOptionsRaw).map(
         ([k, v]) => [k, v, this.temperatureByOptions[k]] as [string, unknown, number],
@@ -571,6 +575,9 @@ export class Agent extends HookRegistry {
       const temperatureByOptions = Object.fromEntries(
         Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
       );
+      // The name before the value, as resolve_lang_temperatures does: an entry filed under a
+      // bucket no question asks for is never read, whatever its value.
+      warnUnreachableTemperatureBuckets(temperatureByOptions, `language override ${pyRepr(l)}`);
       // Inherited base temperatures were already reported by the checkpoint loader above.
       const langEntries: Array<[string, unknown, number]> = [
         ...(inherited
@@ -605,6 +612,9 @@ export class Agent extends HookRegistry {
       Object.entries(cal.temperatureByOptions).map(([k, v]) => [k, clampTemperature(v)]),
     );
     (this as { binningMap: BinningMap | null }).binningMap = cal.binningMap;
+    // calibrate._install_temperatures: a bucket name no question can ask for is reported apart
+    // from, and before, the clamped values.
+    warnUnreachableTemperatureBuckets(cal.temperatureByOptions, "this calibration JSON");
     const entries: Array<[string, unknown, number]> = [
       ...cal.temperature.map((t, i) => [`temperature[${i}]`, t, this.temperature[i]] as [string, unknown, number]),
       ...Object.entries(cal.temperatureByOptions).map(

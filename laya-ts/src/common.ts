@@ -804,6 +804,44 @@ export function tempBucket(qtype: number, k: number): string {
   return `${BUCKET_TYPES[qtype]}:${optionCountBucketSize(k)}`;
 }
 
+/** Every bucket name `tempBucket` can build (Python `common.TEMP_BUCKETS`). Inference looks
+ *  `temperature_by_options` up only by these names, so an entry under any other key is never read. */
+export const TEMP_BUCKETS: ReadonlySet<string> = new Set(
+  BUCKET_TYPES.flatMap((type) => BUCKET_SIZES.map((size) => `${type}:${size}`)),
+);
+
+/** Python's `sorted()` order for strings: by code point, not by UTF-16 code unit. */
+function compareCodePoints(a: string, b: string): number {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!;
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+/** Python `common.unreachable_temperature_buckets`: the keys of a `temperature_by_options` table
+ *  no question can ask for, sorted. A misspelled name and an empty key both land here. */
+export function unreachableTemperatureBuckets(table: unknown): string[] {
+  if (table === null || typeof table !== "object" || Array.isArray(table)) return [];
+  return Object.keys(table)
+    .filter((key) => !TEMP_BUCKETS.has(key))
+    .sort(compareCodePoints);
+}
+
+/** Python `common.warn_unreachable_temperature_buckets`: name, once, the `temperature_by_options`
+ *  entries `where` holds that can never apply. A warning, not an error: the entry was always inert. */
+export function warnUnreachableTemperatureBuckets(table: unknown, where: string): void {
+  const unknown = unreachableTemperatureBuckets(table);
+  if (unknown.length === 0) return;
+  console.warn(
+    `laya: ${where} has temperature_by_options key(s) no question can ask for: ` +
+      `${unknown.map((key) => pyRepr(key)).join(", ")}; these entries never apply. ` +
+      `A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).`,
+  );
+}
+
 export interface BinningEntry {
   bins: number;
   values: number[];

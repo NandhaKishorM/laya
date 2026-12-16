@@ -214,6 +214,38 @@ func Bucket(typ schema.Type, k int) string {
 	return string(typ) + ":11+"
 }
 
+// tempBuckets is every name Bucket builds: the 12 "<choice|score|noul>:<2|3-5|6-10|11+>"
+// pairs a temperature_by_options lookup can ask for. It is built from Bucket itself, so a band
+// that changes there changes here, as laya's TEMP_BUCKETS is built from temp_bucket.
+var tempBuckets = func() map[string]bool {
+	out := map[string]bool{}
+	for _, typ := range []schema.Type{schema.TypeChoice, schema.TypeScore, schema.TypeNoul} {
+		for _, k := range []int{2, 5, 6, 11} {
+			out[Bucket(typ, k)] = true
+		}
+	}
+	return out
+}()
+
+// UnreachableTemperatureBuckets returns, sorted, the keys of a raw temperature_by_options table
+// that Bucket can never build: laya's unreachable_temperature_buckets. Inference builds its key
+// with Bucket, so an entry outside the 12 reachable names is never read. A table that is not a
+// string-keyed mapping has none to report.
+func UnreachableTemperatureBuckets(raw any) []string {
+	table, ok := asMap(raw)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for key := range table {
+		if !tempBuckets[key] {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Clamp is laya's clamp_temperature: v confined to [TempMin, TempMax], or 1.0 when v is a bool,
 // not a number, NaN or infinite. A string is read as float() reads it, without the underscore
 // and non-ASCII digit spellings.

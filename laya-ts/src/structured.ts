@@ -21,7 +21,14 @@
  */
 import type { QuestionDef } from "./agent.js";
 import type { PredictBatchOptions } from "./router.js";
-import { applyConfidenceGate, checkMinConfidence, pyRepr as pyValueRepr, round4 as r4, setOwn } from "./common.js";
+import {
+  applyConfidenceGate,
+  checkMinConfidence,
+  floatFromText,
+  pyRepr as pyValueRepr,
+  round4 as r4,
+  setOwn,
+} from "./common.js";
 import type { MinConfidence } from "./common.js";
 
 export const MAX_PROPERTIES = 32;
@@ -359,6 +366,30 @@ function isAnswerObject(answer: unknown): answer is Record<string, any> {
   return answer !== null && typeof answer === "object" && !Array.isArray(answer);
 }
 
+/** Python `float()` read of an answer payload, or null when it is not a finite number.
+ *
+ * Port of `laya.structured._answer_number`. A well-formed answer carries numbers here; a
+ * partial decode, a replayed row and a remote runner can leave `null`, a list or a non-numeric
+ * string under `noul`, `score` or a probability. JavaScript `Number()` turns `null`, `""`, `[]`
+ * and `[0.7]` into 0/0.7 and reads `"0x10"` as 16, inventing a decision where Python's
+ * `float()` raised; it also gives NaN for the `"1_0"` and Arabic-Indic digits `float()` reads,
+ * dropping a decision Python projected. `floatFromText` reads a string the way `float()` does;
+ * everything that does not read as a finite number returns null, which the callers below treat
+ * as no usable answer. `bool` is read as `float()` reads it (`true` is 1.0).
+ */
+function answerNumber(v: unknown): number | null {
+  let n: number;
+  if (typeof v === "boolean") n = v ? 1 : 0;
+  else if (typeof v === "number") n = v;
+  else if (typeof v === "bigint") n = Number(v);
+  else if (typeof v === "string") {
+    const parsed = floatFromText(v);
+    if (parsed === null) return null;
+    n = parsed;
+  } else return null;
+  return Number.isFinite(n) ? n : null;
+}
+
 function project(answers: Record<string, unknown>, fields: PlannedField[]): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const f of fields) {
@@ -371,24 +402,38 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
     if (f.kind === "noul") {
       // Missing `noul` is no usable answer: omit the field (Python parity, laya/structured.py::_project).
       if (!("noul" in answer) || answer.noul === undefined) continue;
-      setOwn(values, f.name, Number(answer.noul) >= 0.5);
+      // A null, list or non-numeric payload is no usable answer either; reading it through
+      // `Number()` invented a boolean, and a NaN comparison decided it as false.
+      const p = answerNumber(answer.noul);
+      if (p === null) continue;
+      setOwn(values, f.name, p >= 0.5);
     } else if (f.kind === "score") {
-      const probs: Record<string, unknown> = isAnswerObject(answer.probabilities)
-        ? answer.probabilities
-        : {};
-      const keys = Object.keys(probs);
+      // Python `probs = answer.get("probabilities") or {}; if probs:` -- Python truthiness decides
+      // whether the level probabilities or the bare `score` field is read.
+      const probsRaw = answer.probabilities;
       let idx: number;
-      if (keys.length > 0) {
+      if (pyTruthy(probsRaw)) {
+        // A truthy non-mapping probabilities value cannot be read as level -> weight. Python read
+        // `.get` off it and raised; omitting the field keeps the malformed payload from deciding.
+        if (!isAnswerObject(probsRaw)) continue;
         // A replayed answer may omit zero-probability levels. Compare the reported
         // indices before checking the winner against the schema's bounds below.
         idx = -1;
         let best = -Infinity;
-        for (const key of keys) {
+        let readAny = false;
+        let unreadable = false;
+        for (const key of Object.keys(probsRaw)) {
           const i = Number(key);
           if (!Number.isInteger(i) || String(i) !== key) continue;
-          const v = Number(probs[key] ?? 0.0);
+          const v = answerNumber(probsRaw[key]);
+          if (v === null) {
+            unreadable = true;
+            break;
+          }
+          readAny = true;
           if (v > best || (v === best && i < idx)) { best = v; idx = i; }
         }
+        if (unreadable || !readAny) continue;
       } else if (!("score" in answer) || answer.score === undefined) {
         continue;
       } else {
@@ -396,7 +441,8 @@ function project(answers: Record<string, unknown>, fields: PlannedField[]): Reco
         // the same space `idx` is in above -- not an absolute field value --
         // so it is rounded on its own, with no `minimum` subtracted first.
         // Python's `round()` breaks a tie to the even level (2.5 -> 2), Math.round upward.
-        const score = Number(answer.score);
+        const score = answerNumber(answer.score);
+        if (score === null) continue;
         idx = Math.round(score);
         if (Math.abs(score % 1) === 0.5 && idx % 2 !== 0) idx -= 1;
       }
@@ -453,13 +499,15 @@ function detailsOf(
     // Same rule as `project`: a non-object answer reports no confidence, no max(p) and no
     // probability map, rather than a 0.0/null/{} entry for a question that was never answered.
     if (!isAnswerObject(answer)) continue;
-    setOwn(confidence, name, Number(answer.confidence ?? 0.0));
+    const reportedConfidence = answerNumber(answer.confidence ?? 0.0);
+    setOwn(confidence, name, reportedConfidence === null ? 0.0 : reportedConfidence);
     setOwn(answerConfidence, name, answerConfidenceValue(answer));
     if (answer.type === "noul") {
-      const p = Number(answer.noul ?? 0.0);
+      const p = answerNumber(answer.noul ?? 0.0) ?? 0.0;
       setOwn(probabilities, name, { false: r4(1.0 - p), true: r4(p) });
     } else {
-      setOwn(probabilities, name, { ...(answer.probabilities ?? {}) });
+      const reportedProbs = isAnswerObject(answer.probabilities) ? answer.probabilities : {};
+      setOwn(probabilities, name, { ...reportedProbs });
     }
   }
   return {

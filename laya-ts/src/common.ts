@@ -90,27 +90,44 @@ export function serializeState(state: unknown): string {
 export function renderCriterion(v: unknown): string {
   return typeof v === "string" ? v : pyJson(v) ?? String(v);
 }
-export function choiceEntries(crit: unknown): [string, unknown][] {
+function pyStr(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "boolean") return v ? "True" : "False";
+  if (v === null || v === undefined) return "None";
+  if (typeof v === "number") {
+    if (Number.isNaN(v)) return "nan";
+    if (v === Infinity) return "inf";
+    if (v === -Infinity) return "-inf";
+    return Number.isInteger(v) ? String(v) : pyNumber(v);
+  }
+  return String(v);
+}
+function choiceRawEntries(crit: unknown): [unknown, unknown][] {
   if (crit instanceof Map) {
-    return Array.from(crit.entries(), ([k, v]) => [String(k), v]);
+    return Array.from(crit.entries());
   }
   if (Array.isArray(crit)) {
     const seen = new Set<string>();
-    const out: [string, unknown][] = [];
+    const out: [unknown, unknown][] = [];
     for (const c of crit) {
       const k = String(c);
       if (seen.has(k)) continue;
       seen.add(k);
-      out.push([k, null]);
+      out.push([c, null]);
     }
     return out;
   }
   return Object.entries((crit ?? {}) as Record<string, unknown>);
 }
+export function choiceEntries(crit: unknown): [string, unknown][] {
+  return choiceRawEntries(crit).map(([k, v]) => [String(k), v]);
+}
 export function renderOptions(q: InternalQ): string[] {
   if (q.t === "choice") {
-    return choiceEntries(q.crit).map(([k, v]) =>
-      v === null || v === undefined || v === "" ? k : `${k}: ${renderCriterion(v)}`);
+    return choiceRawEntries(q.crit).map(([k, v]) => {
+      const label = pyStr(k);
+      return v === null || v === undefined || v === "" ? label : `${label}: ${renderCriterion(v)}`;
+    });
   }
   if (q.t === "score") {
     return (q.crit as unknown[]).map((c, i) => `level ${i}: ${renderCriterion(c)}`);

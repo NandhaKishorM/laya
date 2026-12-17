@@ -44,10 +44,10 @@ function checkK(k: unknown): number {
   return k;
 }
 
-function criteriaItems(criteria: unknown): [string, unknown][] {
-  let items: [string, unknown][];
+function criteriaItems(criteria: unknown): [unknown, unknown][] {
+  let items: [unknown, unknown][];
   if (Array.isArray(criteria)) {
-    items = (criteria as unknown[]).map((item) => [String(item), null] as [string, unknown]);
+    items = (criteria as unknown[]).map((item) => [item, null] as [unknown, unknown]);
   } else if (typeof criteria === "object" && criteria !== null) {
     items = Object.entries(criteria as Record<string, unknown>);
   } else {
@@ -57,14 +57,15 @@ function criteriaItems(criteria: unknown): [string, unknown][] {
   }
   if (items.length === 0) throw new Error("choice criteria must contain at least one option");
   const seen = new Set<string>();
-  for (const [key] of items) {
+  for (const [raw] of items) {
+    const key = String(raw);
     if (seen.has(key)) throw new Error(`choice criteria label ${JSON.stringify(key)} is duplicated`);
     seen.add(key);
   }
   return items;
 }
 
-function optionTexts(items: [string, unknown][]): string[] {
+function optionTexts(items: [unknown, unknown][]): string[] {
   const crit = new Map(items);
   const rendered = renderOptions({ t: "choice", ins: "", crit });
   if (rendered.length !== items.length) throw new Error("could not render every choice option");
@@ -119,7 +120,7 @@ async function rank(
   const checked = checkK(k);
   const items = criteriaItems(criteria);
   const n = items.length;
-  const keys = items.map(([key]) => key);
+  const keys = items.map(([key]) => String(key));
   if (checked >= n) return { labels: [...keys], scores: null, passthrough: true, n };
   const q = queryText(state, instructions);
   const matrix = await embeddings(embedFn, [q, ...optionTexts(items)]);
@@ -263,7 +264,7 @@ export async function predictTournament(
         }
       }
     }
-    const labels = criteriaItems(criteria).map(([label]) => label);
+    const labels = criteriaItems(criteria).map(([label]) => String(label));
     meta.set(qid, { labels, n: labels.length, rounds: 0 });
   }
   const a = agent as Record<string, unknown>;

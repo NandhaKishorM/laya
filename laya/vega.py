@@ -1074,8 +1074,15 @@ class VegaAgent(Agent):
                                   "engine_accuracy": head.engine_accuracy}
         arrays["meta"] = np.array(json.dumps(meta))
         np.savez(os.path.join(path, "heads.npz"), **arrays)
+        cal_path = os.path.join(path, "calibration.json")
         if self.calibration is not None:
-            self.calibration.save(os.path.join(path, "calibration.json"))
+            self.calibration.save(cal_path)
+        else:
+            # Reusing a directory must not bind an old review band to the new heads.
+            try:
+                os.remove(cal_path)
+            except FileNotFoundError:
+                pass
         # A manifest of hashes, unsigned: load_calibration checks the folder was not changed.
         from . import policy
 

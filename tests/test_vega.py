@@ -787,6 +787,42 @@ def _heads_dir(tmp_path, qid="dept"):
     return str(tmp_path)
 
 
+def test_saving_heads_only_over_a_calibrated_policy_drops_the_old_band(tmp_path, monkeypatch):
+    import json
+    import types
+
+    class Calibration:
+        def save(self, path):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"band": {"questions": {"dept": {"threshold": 0.55}}}}, f)
+
+        @classmethod
+        def from_payload(cls, payload):
+            return cls()
+
+    _fake_vegaml(monkeypatch, Calibration)
+    a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
+    a.vega = types.SimpleNamespace(heads={})
+    a.model_id, a.alpha, a.risk, a.target_precision = "test", "0.1", "0.1", 0.95
+    path = _heads_dir(tmp_path)
+    a.load_calibration(path)
+    (tmp_path / "questions.json").write_text(json.dumps(Q), encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("keep", encoding="utf-8")
+    a.calibration = Calibration()
+    a.save_calibration(path)
+    assert a.load_calibration(path)["calibrated"] is True
+
+    a.calibration = None
+    assert a.save_calibration(path)["calibrated"] is False
+    loaded = a.load_calibration(path)
+    assert loaded["verified"]["status"] == "integrity"
+    assert loaded["calibrated"] is False
+    assert not (tmp_path / "calibration.json").exists()
+    assert loaded["heads"] == ["dept"] and loaded["questions"] == Q
+    assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "keep"
+
+
 def test_load_calibration_resets_a_calibration_the_directory_does_not_hold(tmp_path, monkeypatch):
     # `save_calibration` writes calibration.json only when the agent was calibrated, so a
     # heads-only directory is a valid artefact. Loading one onto an agent that still carried a

@@ -2009,6 +2009,83 @@ def python_json():
     }
 
 
+def json_numbers():
+    """CPython's `json.loads` accept/refuse outcomes and parsed values for number literals.
+
+    Needs no checkpoint. Covers the JSON number grammar
+    (`-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][-+]?[0-9]+)?`) and CPython's 4,300-digit integer limit
+    (`sys.get_int_max_str_digits()`), which counts digits only and excludes the leading sign.
+    """
+    import struct
+
+    def describe(value):
+        if isinstance(value, int) and not isinstance(value, bool):
+            return {"type": "int", "value": str(value)}
+        if isinstance(value, float):
+            return {"type": "float", "bits": struct.unpack("<Q", struct.pack("<d", value))[0]}
+        if isinstance(value, list):
+            return {"type": "list", "items": [describe(item) for item in value]}
+        raise AssertionError("unexpected parsed type: %r" % (type(value),))
+
+    inputs = [
+        # Accepted edge cases
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        "0.5",
+        "-42",
+        "1e5",
+        "1E-5",
+        "1.5e+3",
+        "[0,1]",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "1" + "0" * 4299,
+        "-1" + "0" * 4299,
+        # Refused grammar violations and digit-cap overruns
+        "01",
+        "-01",
+        "00",
+        "[01]",
+        "+0.5",
+        ".5",
+        "-.5",
+        "0.",
+        "1.e5",
+        "1e",
+        "-",
+        "--1",
+        "1e+",
+        "1e-",
+        "1e+-1",
+        "1.2.3",
+        "1" + "0" * 4300,
+        "-1" + "0" * 4300,
+    ]
+
+    cases = []
+    for text in inputs:
+        try:
+            parsed = json.loads(text)
+        except ValueError as exc:
+            cases.append({
+                "input": text,
+                "accepted": False,
+                "error": type(exc).__name__,
+            })
+        else:
+            cases.append({
+                "input": text,
+                "accepted": True,
+                "parsed": describe(parsed),
+            })
+
+    return {"cases": cases}
+
+
 # States and questions for the model-backed golden. Public question schema, because this one goes
 # through `ONNXAgent.predict` rather than straight into `build_sequence`.
 PREDICT_CASES = [
@@ -5307,6 +5384,7 @@ FAMILIES = {
     "sequences.json": sequences,
     "decode.json": decode_answers,
     "python_json.json": python_json,
+    "json_numbers.json": json_numbers,
     "email.json": email_clean,
     "predict.json": predict_golden,
     "typed_decisions.json": typed_decisions_golden,

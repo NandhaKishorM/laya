@@ -12,6 +12,16 @@ see [Installing](README.md#installing).
 
 ### Added
 
+- `config.CalibrationFile`, `AgentConfig.withCalibration`, `Agent.loadCalibration`, and
+  histogram-binning recalibration in `Decoder.decode`: loads calibration JSON files written by
+  Python's `Agent.save_calibration` (UTF-8 with optional BOM, `NaN`/`Infinity` tokens, and
+  arbitrary-precision integer literals), validates shape and `binning_map` entries with Python's
+  exact refusal messages, clamps out-of-range/non-numeric temperatures into `[0.5, 5.0]` while
+  reporting unreachable bucket keys and clamped entries both on `CalibrationFile.Payload.warnings()`
+  and via `System.Logger`, replaces the full calibration state (clearing any prior `binning_map`
+  when absent or null), and applies `binning_map` to unrounded `answerConfidence` before 4-decimal
+  rounding (skipped when a `lang_temperatures` override applies). Parity is pinned against Python
+  in `fixtures/calibration_file.json` (221 tests in `CalibrationFileTest`).
 - `Agent`: `predict` and `predictBatch` over an exported ONNX checkpoint, with every question for
   a state answered in one batched forward pass. Typed answers — `Answer.Choice`, `Answer.Score`,
   `Answer.Noul` — as a sealed interface, so a choice is not a score at the API boundary.
@@ -207,6 +217,9 @@ see [Installing](README.md#installing).
 ### Known limitations
 
 - Not implemented: the `laya-java-client` HTTP module, Android.
+- `CalibrationFile` validates the calibration schema `version` identically to Python, but does not
+  emit Python's version-2 checkpoint-identity warning (`_warn_if_identity_mismatch`) because
+  `laya-java` has no equivalent of Python's `model_id_or_path`/`subfolder` string.
 - `AsyncHook` is not ported, and will not be. It exists in the reference to finish a coroutine
   from synchronous code; a JVM method call is already synchronous, so a hook that wants
   asynchronous work composes it and blocks on it in one line. Porting the wrapper would mean

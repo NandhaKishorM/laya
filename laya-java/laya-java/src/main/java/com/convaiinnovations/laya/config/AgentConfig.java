@@ -9,10 +9,12 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * A checkpoint's {@code rl_agent_config.json}: sequence budgets and the fitted temperatures.
@@ -60,10 +62,12 @@ public final class AgentConfig {
     private final Map<String, Double> temperatureByOptions;
     private final Map<String, LangTemperatures> langTemperatures;
     private final String encoder;
+    private final Map<String, CalibrationFile.BinningEntry> binningMap;
 
     private AgentConfig(int maxLen, int headMaxLen, double[] temperature,
                         Map<String, Double> temperatureByOptions,
-                        Map<String, LangTemperatures> langTemperatures, String encoder) {
+                        Map<String, LangTemperatures> langTemperatures, String encoder,
+                        Map<String, CalibrationFile.BinningEntry> binningMap) {
         this.maxLen = maxLen;
         this.headMaxLen = headMaxLen;
         // Copied rather than aliased. Both parsers already pass immutable maps, and `Map.copyOf`
@@ -74,6 +78,8 @@ public final class AgentConfig {
         this.temperatureByOptions = Map.copyOf(temperatureByOptions);
         this.langTemperatures = Map.copyOf(langTemperatures);
         this.encoder = encoder;
+        this.binningMap = binningMap == null ? null
+                : Collections.unmodifiableMap(new LinkedHashMap<>(binningMap));
     }
 
     /** Loads {@code <modelDir>/rl_agent_config.json}. */
@@ -152,7 +158,8 @@ public final class AgentConfig {
                 Json.integer(document, "max_len", 512),
                 Json.integer(document, "head_max_len", 192),
                 temperature, Map.copyOf(byOptions), languages,
-                Json.string(document, "encoder", null));
+                Json.string(document, "encoder", null),
+                null);
     }
 
     /**
@@ -308,5 +315,30 @@ public final class AgentConfig {
 
     public String encoder() {
         return encoder;
+    }
+
+    /**
+     * The installed histogram-binning map, or {@code null} when none is installed. Immutable when
+     * present.
+     */
+    public Map<String, CalibrationFile.BinningEntry> binningMap() {
+        return binningMap;
+    }
+
+    /**
+     * Returns a copy of this config with {@code temperature}, {@code temperatureByOptions} and
+     * {@code binningMap} replaced by {@code calibration}. A payload with a {@code null} binning
+     * map clears any previously installed map, matching Python's {@code apply_calibration_payload}.
+     */
+    public AgentConfig withCalibration(CalibrationFile.Payload calibration) {
+        Objects.requireNonNull(calibration, "calibration must not be null");
+        return new AgentConfig(maxLen, headMaxLen, calibration.temperature(),
+                calibration.temperatureByOptions(), langTemperatures, encoder,
+                calibration.binningMap());
+    }
+
+    /** Loads a calibration file from {@code path} and returns a copy of this config with it. */
+    public AgentConfig withCalibration(Path path) throws IOException {
+        return withCalibration(CalibrationFile.load(path));
     }
 }

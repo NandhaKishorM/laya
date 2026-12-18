@@ -1131,25 +1131,65 @@ def test_fit_takes_a_bare_yes_no_question_carried_by_its_rows():
         a.fit(rows[:19])
 
 
+@pytest.mark.parametrize("heads_only", [False, True])
+def test_prediction_keeps_its_review_line_during_a_policy_reload(tmp_path, monkeypatch, heads_only):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    pytest.importorskip("vegaml")
+    from vegaml.band import Band
+    from vegaml.calibrate import Calibration
+
+    def policy(threshold, reachable, qhat):
+        band = Band({"dept": {"threshold": threshold, "reachable": reachable,
+                              "target_precision": 0.95, "examples": 10}})
+        return Calibration(0.1, {"dept": {"type": "choice", "labels": ["billing", "hr"],
+                                          "temperature": 1.0, "qhat": qhat}}, {}, band)
+
+    a = _bare_agent()
+    a.model_id, a.hooks, a.hooks_raise, a.hooks_timeout, a._hooks_lock = "test", [], True, None, None
+    a._lock = threading.RLock()
+    a.calibration = policy(0.95, True, 0.5)
+    raw = {"answers": {"dept": {"probs": {"billing": 0.8, "hr": 0.2}}}}
+    a.vega = SimpleNamespace(mode="auto", heads={}, decide=lambda *args, **kw: raw)
+    sheet = {"dept": {"type": "choice", "instructions": "Which team?", "criteria": ["billing", "hr"]}}
+    before = a.predict("invoice", sheet)["answers"]["dept"]
+    assert before["route"] == "review" and before["prediction_set"] == ["billing"]
+
+    path = _heads_dir(tmp_path)
+    if not heads_only:
+        # The new line is unreachable. Its own set is wide, but the old singleton would pass.
+        policy(1.000001, False, 0.99).save(tmp_path / "calibration.json")
+    fold = lv._fold
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+        def reload_before_routing(answer, question):
+            pool.submit(a.load_calibration, path).result(timeout=10)
+            return fold(answer, question)
+
+        patch.setattr(lv, "_fold", reload_before_routing)
+        during = a.predict("invoice", sheet)
+    assert during["calibrated"] is True
+    assert during["answers"]["dept"] == before
+    after = a.predict("invoice", sheet)
+    assert after["calibrated"] is not heads_only
+    if not heads_only:
+        assert after["answers"]["dept"]["route"] == "review"
+        assert after["answers"]["dept"]["route_reason"].startswith("band could not hold precision")
+        assert after["answers"]["dept"]["prediction_set"] == ["billing", "hr"]
+
+
 def test_an_unreachable_band_hands_the_route_to_the_conformal_rule():
-    class _Band:
-        questions = {"team": {"threshold": 1.000001, "reachable": False, "examples": 10,
-                              "target_precision": 0.95}}
-
-    class _Cal:
-        band = _Band()
-
-    a = object.__new__(lv.VegaAgent)
-    a.alpha, a.risk, a.calibration = 0.1, "0.1", _Cal()
-    raw = {"route": "review", "route_reason": "confidence 1.000 is below the 1.000 review line", "_qid": "team"}
+    a = _bare_agent()
+    line = {"threshold": 1.000001, "reachable": False, "examples": 10, "target_precision": 0.95}
+    raw = {"route": "review", "route_reason": "confidence 1.000 is below the 1.000 review line"}
     single = {"abstain": False, "unbound": False, "prediction_set": ["billing"], "answer_confidence": 0.9}
-    r = a._route(raw, single, None)
+    r = a._route(raw, single, None, band_q=line)
     assert r["route"] == "auto" and r["route_reason"].startswith("band could not hold precision 0.95 on 10")
     wide = dict(single, prediction_set=["billing", "hr", "pr"])
-    assert a._route(raw, wide, None)["route"] == "review"
+    assert a._route(raw, wide, None, band_q=line)["route"] == "review"
     # a band that did hold keeps deciding
-    _Band.questions["team"]["reachable"] = True
-    assert a._route(raw, single, None) == {"route": "review", "route_reason": "band: confidence 1.000 is below the 1.000 review line"}
+    line["reachable"] = True
+    assert a._route(raw, single, None, band_q=line) == {"route": "review", "route_reason": "band: " + raw["route_reason"]}
 
 
 # -----------------------------------------------------------------------------

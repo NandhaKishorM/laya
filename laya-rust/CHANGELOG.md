@@ -196,6 +196,7 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
   language diagnostics entry under Added.
 - Dependency: `unicode-normalization` (canonical combining classes for `unicodedata.combining`).
 - `Calibration::answer_confidence` returns NaN, unclamped, when any of the first `option_count` probabilities is NaN, as numpy's `max` does (it used to skip the NaN).
+- The shortlist ranks as numpy's stable `argsort`: `-0.0` ties with `0.0` in input order, and a NaN similarity ranks after every number, in input order.
 
 ### Known gaps
 

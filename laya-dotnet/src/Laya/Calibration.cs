@@ -184,7 +184,12 @@ public static class Calibration
         if (optionCount < 1) return 1.0;
 
         var max = double.NegativeInfinity;
-        for (var i = 0; i < optionCount; i++) if (p[i] > max) max = p[i];
+        for (var i = 0; i < optionCount; i++)
+        {
+            // numpy's max propagates a NaN, and the clamp below must not hide it.
+            if (double.IsNaN(p[i])) return double.NaN;
+            if (p[i] > max) max = p[i];
+        }
         return Math.Clamp(max, 0.0, 1.0);
     }
 

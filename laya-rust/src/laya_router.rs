@@ -45,7 +45,7 @@ use crate::hooks::{
     SkipDefaults, aggregate_usage, compose_hooks, dispatch,
 };
 use crate::language_detection::{LanguageAnalysis, LanguageDetection, prefix_chars, py_strip};
-use crate::laya_engine::{LayaEngine, refuse_null_states};
+use crate::laya_engine::LayaEngine;
 use crate::laya_options::{LayaCheckpoint, LayaOptions};
 use crate::long_prediction::LongOptions;
 use crate::predict_options::PredictOptions;
@@ -1287,8 +1287,9 @@ impl LayaRouter {
         options: &PredictOptions,
     ) -> Result<LayaResult> {
         let state = state.into();
-        // Python's `Router.predict` refuses `None` before it routes or loads anything.
-        refuse_null_states(std::slice::from_ref(&state))?;
+        // Python's `Router.predict` refuses `None` before it routes or loads anything
+        // (router.py:1616; `predict_long` reaches the same check through it).
+        refuse_null_router_state(&state)?;
         self.predict_run(
             state, questions, model, task, lang, lang_guess, options, None,
         )
@@ -1713,8 +1714,9 @@ impl LayaRouter {
         lang_guess: Option<&LangGuess>,
     ) -> Result<LayaResult> {
         let state = state.into();
-        // Python's `Router.predict` refuses `None` before it routes or loads anything.
-        refuse_null_states(std::slice::from_ref(&state))?;
+        // Python's `Router.predict` refuses `None` before it routes or loads anything
+        // (router.py:1616; `predict_long` reaches the same check through it).
+        refuse_null_router_state(&state)?;
         self.predict_run(
             state,
             questions,
@@ -1989,6 +1991,18 @@ fn no_decision() -> LayaError {
     LayaError::HookFailed(crate::hooks::HookError::new(
         "on_route left ctx.decision unset; a hook may replace the decision but not remove it",
     ))
+}
+
+/// Python's `TypeError` for a `None` state in `Router.predict` (router.py:1616), which also
+/// names the keyword inputs the router accepts. The engine's own text (onnx_agent.py:475) does not.
+fn refuse_null_router_state(state: &Value) -> Result<()> {
+    if state.is_null() {
+        return Err(LayaError::InvalidState(
+            "state must not be None; pass a string, dict, or list (or image=, audio=, video=)"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Python `repr()` for a string: single-quoted unless the string itself contains a `'` and no

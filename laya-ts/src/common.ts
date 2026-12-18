@@ -804,6 +804,25 @@ export function tempBucket(qtype: number, k: number): string {
   return `${BUCKET_TYPES[qtype]}:${optionCountBucketSize(k)}`;
 }
 
+/** Match Python's warn_unreachable_temperature_buckets without rejecting older artifacts. */
+export function warnUnreachableTemperatureBuckets(table: Record<string, unknown>, where: string): void {
+  if (!isPlainDict(table)) return;
+  const unknown = Object.keys(table).filter((key) => !BUCKET_KEY.test(key));
+  if (!unknown.length) return;
+  // Python sorts strings by code point, not UTF-16 code unit.
+  unknown.sort((a, b) => {
+    for (let i = 0; i < a.length && i < b.length; i++) {
+      const diff = a.codePointAt(i)! - b.codePointAt(i)!;
+      if (diff) return diff;
+    }
+    return a.length - b.length;
+  });
+  console.warn(
+    `laya: ${where} has temperature_by_options key(s) no question can ask for: ${unknown.map(pyRepr).join(", ")}; ` +
+      "these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+  );
+}
+
 export interface BinningEntry {
   bins: number;
   values: number[];

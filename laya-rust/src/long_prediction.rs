@@ -47,7 +47,10 @@ pub struct LongOptions {
     pub lang: Option<String>,
     /// Per-call hooks, and `hooks_raise` / `hooks_timeout` overrides, appended after the engine's
     /// own. They wrap the inference that answers the state: a state that fits one window sees one
-    /// call with the state, a longer one a call whose states are the windows. See [`crate::hooks`].
+    /// call with the state, a longer one a call whose states are the windows. On
+    /// `LayaRouter::predict_long` they wrap the whole route and scan, which the router's hooks see
+    /// as one state; the engine runs the scan with its own installed hooks only. See
+    /// [`crate::hooks`].
     pub hooks: CallHooks,
 }
 
@@ -236,6 +239,10 @@ pub(crate) fn emit_warnings(warnings: &[String], at: &std::panic::Location<'_>) 
 /// Sends `message` to the `log` facade unless that text has already been sent for this `place`
 /// (a file and line, or any fixed label with a line of 0): Python's default warnings filter.
 pub(crate) fn emit_once(message: &str, place: &str, line: u32) {
+    if ALWAYS.load(std::sync::atomic::Ordering::Relaxed) {
+        log::warn!(target: "laya", "{message}");
+        return;
+    }
     let first = SHOWN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -248,6 +255,15 @@ pub(crate) fn emit_once(message: &str, place: &str, line: u32) {
 
 type Shown = std::collections::HashSet<(String, String, u32)>;
 static SHOWN: std::sync::Mutex<Option<Shown>> = std::sync::Mutex::new(None);
+
+static ALWAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sends every warning, repeats included, while `on`: `warnings.simplefilter("always")` as Python's
+/// recorded cases ran under it. A test seam.
+#[doc(hidden)]
+pub fn warnings_always(on: bool) {
+    ALWAYS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Forgets which warnings were already sent, so the next identical one is sent again: what
 /// `warnings.simplefilter("always")` gives Python's tests. A test seam.

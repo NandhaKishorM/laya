@@ -33,7 +33,8 @@ pub struct PredictOptions {
     /// `None` keeps it. Signed like [`Self::max_len`].
     pub head_max_len: Option<i64>,
     /// Per-call hooks, and `hooks_raise` / `hooks_timeout` overrides, appended after the engine's
-    /// own. See [`crate::hooks`].
+    /// own. On `LayaRouter::predict_with_options` they apply to the whole call, `on_route`
+    /// included, and are appended after the router's. See [`crate::hooks`].
     pub hooks: CallHooks,
 }
 

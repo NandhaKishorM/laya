@@ -814,7 +814,12 @@
           }
         }
       },
-      "warnings": []
+      "warnings": [
+        {
+          "category": "RuntimeWarning",
+          "message": "laya: language override 'fr' has temperature_by_options key(s) no question can ask for: '', 'bogus'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+        }
+      ]
     },
     {
       "label": "clamp high and low",

@@ -94,6 +94,35 @@ func IsUpperString(s string) bool {
 	return sawCased
 }
 
+// IsLowerString is Python's str.islower() for a whole string: at least one cased character, and
+// every cased character lowercase.
+func IsLowerString(s string) bool {
+	sawCased := false
+	for _, r := range s {
+		if !isCased(r) {
+			continue
+		}
+		if !IsLower(r) {
+			return false
+		}
+		sawCased = true
+	}
+	return sawCased
+}
+
+// IsAlphaString is Python's str.isalpha() for a whole string: not empty, and every character a letter.
+func IsAlphaString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !IsAlpha(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // DecimalASCII rewrites every Nd digit to its ASCII digit, as int() and float() read them.
 // Blocks of Nd digits run zero to nine from the start of their range.
 func DecimalASCII(s string) string {

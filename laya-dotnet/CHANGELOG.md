@@ -111,6 +111,7 @@ goldens: 0.5.12).
 
 ### Fixed
 
+- `Calibration.AnswerConfidence` returns NaN when any of the first `k` probabilities is NaN, like numpy's `max` in Python `answer_confidence`, instead of skipping it.
 - Language detection: a line or state written in capitals is no longer named a language on acronym-shaped
   evidence (`MON DES EST LA`, `STORES LOS ANGELES LAS VEGAS`), as Python's `_shouted` rules; combining
   marks count with their script only when they have a combining class, so Devanagari matras read as the

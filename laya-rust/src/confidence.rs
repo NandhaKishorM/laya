@@ -254,7 +254,21 @@ pub(crate) fn jev_confidence(answer: &Answer) -> Option<f64> {
         return Some(1.0);
     }
     let count = n as f64;
-    let total = python_sum(probabilities.iter().copied());
+    let mut total = python_sum(probabilities.iter().copied());
+    let mut probabilities = probabilities;
+    if !total.is_finite() {
+        // Individually finite weights can still overflow when added. A common scale cancels in
+        // the normalisation, and scaling by the maximum keeps every addend at most 1. Python's
+        // `max` keeps the first of equal values (every weight is finite and non-negative here).
+        let mut scale = probabilities[0];
+        for &value in &probabilities {
+            if value > scale {
+                scale = value;
+            }
+        }
+        probabilities = probabilities.iter().map(|v| v / scale).collect();
+        total = python_sum(probabilities.iter().copied());
+    }
     let p: Vec<f64> = if total != 0.0 {
         probabilities.iter().map(|v| v / total).collect()
     } else {
@@ -497,6 +511,17 @@ mod tests {
         // Score: a point mass has zero spread; a uniform distribution is 0.
         approx(score(&[0.0, 1.0, 0.0]).jev_confidence(), 1.0);
         approx(score(&[0.25, 0.25, 0.25, 0.25]).jev_confidence(), 0.0);
+    }
+
+    #[test]
+    fn jev_confidence_rescales_weights_whose_sum_overflows() {
+        // Python: sum([1e308, 1e308]) is inf, so every weight is divided by the maximum first.
+        approx(choice(&[1e308, 1e308], 0.0, 0.0).jev_confidence(), 0.0);
+        approx(
+            choice(&[1e308, 1e308, 1.0], 0.0, 0.0).jev_confidence(),
+            0.25,
+        );
+        approx(score(&[1e308, 1e308, 0.0]).jev_confidence(), 0.25);
     }
 
     #[test]

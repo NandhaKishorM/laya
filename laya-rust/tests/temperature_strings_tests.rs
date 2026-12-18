@@ -1,6 +1,7 @@
 //! `float(str)` for string temperatures, as Python's `clamp_temperature` reads them. The applied
 //! values and the warning text were produced by Python's `clamp_temperature`,
-//! `temperature_rejected` and the loader's format string on the same 37 strings.
+//! `temperature_rejected` and the loader's format string on the same 37 strings, which are loaded
+//! three at a time because a checkpoint's `temperature` has to hold exactly three values.
 
 use laya::laya_config::LayaConfig;
 use std::sync::Mutex;
@@ -33,10 +34,52 @@ fn string_temperatures_follow_python_float_parsing() {
     log::set_max_level(log::LevelFilter::Warn);
     SEEN.lock().unwrap().clear();
 
-    let config = LayaConfig::parse(CONFIG).unwrap();
-    assert_eq!(APPLIED.to_vec(), config.temperature);
-    let seen = SEEN.lock().unwrap();
-    assert_eq!(vec![WARNING.to_string()], *seen);
+    // Each chunk of three strings (the last padded with 1.0) is a config of its own; the warning
+    // for a chunk keeps the entries of WARNING that fall in it, renumbered from zero.
+    let entries: Vec<&str> = CONFIG
+        .strip_prefix("{\"temperature\": [\"")
+        .and_then(|rest| rest.strip_suffix("\"]}"))
+        .unwrap()
+        .split("\", \"")
+        .collect();
+    assert_eq!(APPLIED.len(), entries.len());
+    let clamped: Vec<(usize, &str)> = WARNING
+        .strip_prefix("laya ONNX: this checkpoint ships temperatures outside [0.5, 5] which would distort confidence; clamping ")
+        .and_then(|rest| {
+            rest.strip_suffix(". Treat confidence from the affected buckets as uncalibrated.")
+        })
+        .unwrap()
+        .split(", ")
+        .map(|entry| {
+            let (index, value) = entry
+                .strip_prefix("temperature[")
+                .and_then(|rest| rest.split_once("]="))
+                .unwrap();
+            (index.parse().unwrap(), value)
+        })
+        .collect();
+    let mut expected: Vec<String> = Vec::new();
+    for (chunk_index, chunk) in entries.chunks(3).enumerate() {
+        let mut items: Vec<String> = chunk.iter().map(|e| format!("\"{e}\"")).collect();
+        items.resize(3, "1.0".to_string());
+        let config =
+            LayaConfig::parse(&format!("{{\"temperature\": [{}]}}", items.join(", "))).unwrap();
+        let first = chunk_index * 3;
+        let mut applied = APPLIED[first..first + chunk.len()].to_vec();
+        applied.resize(3, 1.0);
+        assert_eq!(applied, config.temperature, "chunk {chunk_index}");
+
+        let named: Vec<String> = clamped
+            .iter()
+            .filter(|(index, _)| (first..first + 3).contains(index))
+            .map(|(index, value)| format!("temperature[{}]={value}", index - first))
+            .collect();
+        // The same text from the same line is emitted once.
+        if !named.is_empty() && !expected.contains(&onnx_warning(&named.join(", "))) {
+            expected.push(onnx_warning(&named.join(", ")));
+        }
+    }
+    assert_eq!(expected, *SEEN.lock().unwrap());
 }
 
 // Python 0.4.20: json.loads gives an `int` for a 400-digit literal; `float()` raises OverflowError,
@@ -113,18 +156,18 @@ fn bare_nan_and_infinity_tokens_load_as_in_python() {
     SEEN.lock().unwrap().clear();
 
     let config = LayaConfig::parse(
-        r#"{"temperature": [NaN, 1.2, Infinity, -Infinity],
+        r#"{"temperature": [NaN, 1.2, Infinity],
             "temperature_by_options": {"choice:2": NaN, "note": "NaN"}}"#,
     )
     .unwrap();
-    assert_eq!(vec![1.0, 1.2, 1.0, 1.0], config.temperature);
+    assert_eq!(vec![1.0, 1.2, 1.0], config.temperature);
     assert_eq!(Some(&1.0), config.temperature_by_options.get("choice:2"));
     assert_eq!(
         vec![
             "laya ONNX: this checkpoint ships temperatures outside [0.5, 5] which would distort \
              confidence; clamping choice:2=nan -> 1, note='NaN' -> 1, temperature[0]=nan -> 1, \
-             temperature[2]=inf -> 1, temperature[3]=-inf -> 1. Treat confidence from the \
-             affected buckets as uncalibrated."
+             temperature[2]=inf -> 1. Treat confidence from the affected buckets as \
+             uncalibrated."
                 .to_string()
         ],
         *SEEN.lock().unwrap()
@@ -171,14 +214,21 @@ fn warning_prints_json_integers_as_python_ints() {
     assert_eq!(
         vec![onnx_warning(
             "temperature[0]=-123456789012345678901234567890 -> 0.5, \
-             temperature[1]=18446744073709551616 -> 5, temperature[2]=1e+22 -> 5, \
-             temperature[3]=1.5e+300 -> 5, temperature[4]=0.0 -> 0.5, \
-             temperature[5]=-0.0 -> 0.5, temperature[6]=100.0 -> 5"
+             temperature[1]=18446744073709551616 -> 5, temperature[2]=1e+22 -> 5"
         )],
         warnings_for(
-            r#"{"temperature":[-123456789012345678901234567890, 18446744073709551616, 1e22,
-                1.5e300, 0.0, -0.0, 1E2]}"#
+            r#"{"temperature":[-123456789012345678901234567890, 18446744073709551616, 1e22]}"#
         )
+    );
+    assert_eq!(
+        vec![onnx_warning(
+            "temperature[0]=1.5e+300 -> 5, temperature[1]=0.0 -> 0.5, temperature[2]=-0.0 -> 0.5"
+        )],
+        warnings_for(r#"{"temperature":[1.5e300, 0.0, -0.0]}"#)
+    );
+    assert_eq!(
+        vec![onnx_warning("temperature[0]=100.0 -> 5")],
+        warnings_for(r#"{"temperature":[1E2, 1, 1]}"#)
     );
 }
 
@@ -192,7 +242,7 @@ fn strings_that_look_like_internal_markers_stay_strings() {
         )],
         warnings_for(
             r#"{"temperature":["__laya_nan__","__laya_inf__",
-                "__laya_int_too_large_to_convert_to_float__",1,1]}"#
+                "__laya_int_too_large_to_convert_to_float__"]}"#
         )
     );
 }
@@ -275,23 +325,26 @@ fn a_warning_through_a_fixed_library_line_is_emitted_once() {
     );
 }
 
-// `ONNXAgent.__init__` iterates `cfg.get("temperature", ...)` and calls `.items()` on
-// `cfg.get("temperature_by_options", {})` while the checkpoint loads, whatever JSON type they are.
-// Messages and warnings below come from running those lines in Python 3.12.
+// `ONNXAgent.__init__` refuses a `temperature` that is not a list of three, and calls `.items()`
+// on `cfg.get("temperature_by_options", {})`, while the checkpoint loads, whatever JSON type they
+// are. Messages and warnings below come from running those lines in Python 3.12 / 0.6.0.
 #[test]
 fn wrongly_typed_temperature_containers_follow_python() {
     let error_of = |config: &str| match LayaConfig::parse(config) {
         Err(laya::error::LayaError::InvalidConfig(message)) => message,
         other => panic!("expected InvalidConfig for {config}, got {other:?}"),
     };
-    for (value, kind) in [
-        ("5", "int"),
-        ("2.5", "float"),
-        ("true", "bool"),
-        ("null", "NoneType"),
+    for (value, shown) in [
+        ("5", "5"),
+        ("2.5", "2.5"),
+        ("true", "True"),
+        ("null", "None"),
+        (r#""abc""#, "'abc'"),
+        ("{}", "{}"),
+        ("[1.0]", "[1.0]"),
     ] {
         assert_eq!(
-            format!("TypeError: '{kind}' object is not iterable"),
+            format!("Incompatible model: None temperature must be a list of 3 floats, got {shown}"),
             error_of(&format!(r#"{{"temperature": {value}}}"#))
         );
     }
@@ -308,49 +361,31 @@ fn wrongly_typed_temperature_containers_follow_python() {
             error_of(&format!(r#"{{"temperature_by_options": {value}}}"#))
         );
     }
-    // The list is walked first, so its error wins.
+    // The list is checked first, so its error wins.
     assert_eq!(
-        "TypeError: 'int' object is not iterable",
+        "Incompatible model: None temperature must be a list of 3 floats, got 5",
         error_of(r#"{"temperature": 5, "temperature_by_options": [1]}"#)
     );
 
-    // A string iterates its characters and a dict its keys, each a one-entry temperature.
     assert_eq!(
         vec![onnx_warning(
-            "temperature[0]='a' -> 1, temperature[1]='b' -> 1, temperature[2]='c' -> 1"
+            "k='b' -> 1, j=9 -> 5, temperature[2]='a' -> 1"
         )],
-        warnings_for(r#"{"temperature": "abc"}"#)
-    );
-    assert_eq!(
-        vec![onnx_warning(
-            "temperature[0]='a' -> 1, temperature[1]='9' -> 5"
-        )],
-        warnings_for(r#"{"temperature": {"a": 1, "9": 2}}"#)
-    );
-    assert_eq!(
-        vec![onnx_warning(
-            "k='b' -> 1, j=9 -> 5, temperature[0]='a' -> 1"
-        )],
-        warnings_for(r#"{"temperature": "a", "temperature_by_options": {"k": "b", "j": 9}}"#)
+        warnings_for(
+            r#"{"temperature": [1, 1, "a"], "temperature_by_options": {"k": "b", "j": 9}}"#
+        )
     );
     assert_eq!(
         vec![onnx_warning(
             "temperature[0]='0' -> 0.5, temperature[1]='.' -> 1"
         )],
-        warnings_for(r#"{"temperature": "0.5"}"#)
+        warnings_for(r#"{"temperature": ["0", ".", 1]}"#)
     );
-    // "123" is three valid temperatures and "" and {} are none: no warning.
-    for config in [
-        r#"{"temperature": "123"}"#,
-        r#"{"temperature": ""}"#,
-        r#"{"temperature": {}}"#,
-    ] {
-        assert!(warnings_for(config).is_empty(), "{config}");
-    }
+    // "1", "2" and "3" are three valid temperatures: no warning.
+    let config = r#"{"temperature": ["1", "2", "3"]}"#;
+    assert!(warnings_for(config).is_empty(), "{config}");
     assert_eq!(
         vec![1.0, 2.0, 3.0],
-        LayaConfig::parse(r#"{"temperature": "123"}"#)
-            .unwrap()
-            .temperature
+        LayaConfig::parse(config).unwrap().temperature
     );
 }

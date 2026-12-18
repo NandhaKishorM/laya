@@ -26,7 +26,7 @@ use crate::hooks::{
     compose_with_probe, dispatch,
 };
 use crate::lang_temperatures::LangTemperatures;
-use crate::laya_config::{Deferred, LayaConfig};
+use crate::laya_config::LayaConfig;
 use crate::laya_options::{LayaCheckpoint, LayaExecutionProvider, LayaOptions};
 use crate::long_prediction::{self, LongOptions};
 use crate::model_artifacts::{ModelArtifacts, ModelPaths};
@@ -112,8 +112,6 @@ pub struct LayaEngine {
     tokenizer: Box<dyn LayaTokenizer>,
     config: LayaConfig,
     artifacts: ModelArtifacts,
-    /// What Python only discovers at prediction time (a `temperature` list shorter than three).
-    deferred: Deferred,
     /// Python's `self.lang_temperatures`: the resolved per-language overrides.
     lang_temperatures: LangTemperatures,
     /// The installed hooks and the hook policy this engine was built with.
@@ -141,8 +139,11 @@ impl LayaEngine {
     #[track_caller]
     pub fn create(options: LayaOptions) -> Result<Self> {
         let artifacts = ModelArtifacts::resolve(&options)?;
-        let (config, mut deferred) =
-            LayaConfig::load_deferred(&artifacts.config_path, &options.lang_temperatures)?;
+        let (config, mut deferred) = LayaConfig::load_deferred(
+            &artifacts.config_path,
+            &options.lang_temperatures,
+            &artifacts.directory.to_string_lossy(),
+        )?;
         let lang_temperatures = std::mem::take(&mut deferred.lang_temperatures);
 
         if let Some(expected_checkpoint) = artifacts.checkpoint {
@@ -176,7 +177,6 @@ impl LayaEngine {
             tokenizer: Box::new(tokenizer),
             config,
             artifacts,
-            deferred,
             lang_temperatures,
             hooks: EngineHooks::new(options.hooks)?,
         })
@@ -822,17 +822,6 @@ impl LayaEngine {
                 let row = offset + q;
                 let question = &questions[id.as_str()];
                 let k = batch.marker_counts[row];
-                // `self.temperature_by_options.get(bucket, self.temperature[qt])` evaluates the
-                // default first, so a missing list entry fails even when the bucket is found.
-                if self
-                    .deferred
-                    .short_temperature
-                    .is_some_and(|len| question.question_type() as usize >= len)
-                {
-                    return Err(LayaError::InvalidConfig(
-                        "IndexError: list index out of range".to_string(),
-                    ));
-                }
                 // A language in the table replaces both the bucket map and the per-type
                 // temperature, with no fallback to the checkpoint's bucket map; there is no
                 // histogram binning in this port to skip for it.

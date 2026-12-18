@@ -314,7 +314,12 @@
         },
         "binning_map": null
       },
-      "warnings": []
+      "warnings": [
+        {
+          "category": "RuntimeWarning",
+          "message": "laya: this calibration JSON has temperature_by_options key(s) no question can ask for: '', 'bogus'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+        }
+      ]
     },
     {
       "label": "integers are numbers",
@@ -1110,6 +1115,10 @@
         "binning_map": null
       },
       "warnings": [
+        {
+          "category": "RuntimeWarning",
+          "message": "laya: this calibration JSON has temperature_by_options key(s) no question can ask for: \"it's\"; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+        },
         {
           "category": "RuntimeWarning",
           "message": "laya: calibration temperatures are invalid or outside [0.5, 5]; using it's=99.0 -> 5. Treat confidence from the affected entries as uncalibrated."

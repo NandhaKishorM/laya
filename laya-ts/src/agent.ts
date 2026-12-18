@@ -400,9 +400,13 @@ export function toInternal(qdef: QuestionDef): InternalQ {
   const t = qdef["type"] as "choice" | "score" | "noul";
   let crit: unknown = qdef["criteria"];
   if (t === "choice" && Array.isArray(crit)) {
-    const map = new Map<string, null>();
+    const map = new Map<unknown, null>();
+    const seen = new Set<string>();
     for (const c of crit) {
-      map.set(String(c), null);
+      const k = String(c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      map.set(c, null);
     }
     crit = map;
   } else if (t === "noul" && crit !== null && crit !== undefined && typeof crit === "object" && !Array.isArray(crit)) {

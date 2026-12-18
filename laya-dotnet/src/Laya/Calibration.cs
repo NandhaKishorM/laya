@@ -97,10 +97,6 @@ public static class Calibration
     internal static double ResolveTemperature(
         IReadOnlyList<double> temperatures, IReadOnlyDictionary<string, double> byOptions, QuestionType type, int optionCount)
     {
-        // `self.temperature_by_options.get(bucket, self.temperature[qt])` evaluates the default first, so a
-        // list too short for the question's type fails even when the bucket is present (onnx_agent.py:727).
-        if ((int)type >= temperatures.Count)
-            throw new InvalidOperationException("IndexError: list index out of range");
         return byOptions.TryGetValue(TempBucket(type, optionCount), out var t)
             ? t
             : temperatures[(int)type];

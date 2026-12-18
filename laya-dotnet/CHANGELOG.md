@@ -132,10 +132,11 @@ goldens: 0.5.12).
   Windows install it would use the ANSI code page; the two agree on ASCII files).
 - Config and detection follow Python's loader for the cases the review found: JSON errors carry Python's exact text
   (`Expecting value: line L column C (char P)`, the integer-digit limit text), nesting up to CPython's limit loads,
-  config files are read in text mode so CRLF and a lone CR count as one newline; `temperature` is iterated as Python
-  does (a string yields its characters, a dict its keys, a number or null raises `TypeError`), `temperature_by_options`
-  must be a mapping (`AttributeError`), `option_layout` other than `sequential` is refused, a `temperature` list shorter
-  than three fails at the first prediction that needs the missing entry (`IndexError`), and a wrong-typed `max_len` /
+  config files are read in text mode so CRLF and a lone CR count as one newline; `temperature` must be a list of
+  three (`ValueError: Incompatible model: ... temperature must be a list of 3 floats, got ...`, naming the checkpoint
+  directory), `temperature_by_options` must be a mapping (`AttributeError`), `option_layout` other than
+  `sequential` is refused (`parallel` as unsupported by the ONNX runtime, any other value as not one of `sequential,
+  parallel`, as Python 0.6.0 does; `LayaConfig.Parse(json, model)` names the model), and a wrong-typed `max_len` /
   `head_max_len` is refused when the config is loaded, with the `TypeError` text Python raises at the first prediction
   (a float, string, null, list or object; a negative integer is refused with its own message); integers `>= 0` and
   booleans are accepted. See "Differences from Python" in the README. `str.lower()` is exact (final sigma,

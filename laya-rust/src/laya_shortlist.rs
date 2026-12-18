@@ -31,6 +31,7 @@ use crate::questions::{Question, QuestionSet};
 use crate::sequence_builder::SequenceBuilder;
 use indexmap::IndexMap;
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 /// Default shortlist size, matching Python's `DEFAULT_SHORTLIST_K`.
@@ -254,11 +255,7 @@ where
     let matrix = embed_matrix(embed_fn, &texts)?;
     let sims = cosine(&matrix[0], &matrix[1..]);
 
-    let mut order: Vec<usize> = (0..sims.len()).collect();
-    // Stable sort descending by score: comparing `(b, a)` instead of `(a, b)` reverses the sense
-    // of the comparison while stability still preserves the original (ascending-index) order
-    // among ties, matching `np.argsort(-sims, kind="mergesort")`.
-    order.sort_by(|&a, &b| sims[b].total_cmp(&sims[a]));
+    let mut order = rank_order(&sims);
     order.truncate(k);
 
     let labels: Vec<String> = order.iter().map(|&i| keys[i].clone()).collect();
@@ -269,6 +266,20 @@ where
         passthrough: false,
         n,
     })
+}
+
+/// `np.argsort(-sims, kind="mergesort")`: stable and descending, `-0.0` equal to `0.0` (input
+/// order kept), and every NaN after all numbers, in input order. `total_cmp` would order the
+/// zeros and put a positive NaN first.
+fn rank_order(sims: &[f64]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..sims.len()).collect();
+    order.sort_by(|&a, &b| match (sims[a].is_nan(), sims[b].is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => sims[b].partial_cmp(&sims[a]).unwrap_or(Ordering::Equal),
+    });
+    order
 }
 
 /// Calls `embed_fn`, checks the returned matrix has one row per text and a consistent, non-zero
@@ -327,4 +338,20 @@ fn cosine(query: &[f64], docs: &[Vec<f64>]) -> Vec<f64> {
         }
     }
     sims
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank_order;
+
+    #[test]
+    fn rank_order_is_numpys_stable_argsort_of_the_negated_scores() {
+        let nan = f64::NAN;
+        assert_eq!(rank_order(&[0.0, -0.0]), [0, 1]);
+        assert_eq!(rank_order(&[-0.0, 0.0]), [0, 1]);
+        assert_eq!(rank_order(&[0.5, -0.0, 0.0, 0.5]), [0, 3, 1, 2]);
+        assert_eq!(rank_order(&[nan, 0.3, nan, 0.9, nan]), [3, 1, 0, 2, 4]);
+        assert_eq!(rank_order(&[0.1, nan, -0.2]), [0, 2, 1]);
+        assert_eq!(rank_order(&[-nan, 0.3]), [1, 0]);
+    }
 }

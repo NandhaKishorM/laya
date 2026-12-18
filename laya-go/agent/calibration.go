@@ -148,6 +148,11 @@ func applyCalibration(cfg *Config, t *decode.Temperatures, data []byte) (*decode
 		raw[m.Key.(string)] = m.Value
 	}
 	out := t.Calibrated(temps, raw, binning)
+	// A key no question can ask for is reported apart from the clamp line below, as Python's
+	// _install_temperatures does: the value may be fine and the entry is simply never read.
+	if w := unreachableBucketWarning(raw, "this calibration JSON"); w != "" {
+		cfg.Warnings = append(cfg.Warnings, w)
+	}
 	var rejected []string
 	note := func(name string, raw any, applied float64) {
 		if !sameNumber(raw, applied) {

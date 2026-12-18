@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -66,15 +67,16 @@ type Config struct {
 	HeadMaxLen int
 	// OptionLayout is option_layout, "sequential" by default and the only one accepted.
 	OptionLayout string
-	// Warnings are what loading changed without failing, such as temperatures outside
-	// [0.5, 5] that were clamped.
+	// Warnings are what loading changed or could not use without failing: temperatures outside
+	// [0.5, 5] that were clamped, and temperature_by_options keys no question can ask for.
 	Warnings []string
 
 	identity pyjson.Object // the file without its temperature fields, for a calibration's check
 }
 
 // LoadConfig reads and checks rl_agent_config.json from the root of checkpoint, as ONNXAgent
-// does: max_len, head_max_len and option_layout, and a warning for every temperature clamped.
+// does: max_len, head_max_len and option_layout, a warning for every temperature clamped, and one
+// for every temperature_by_options key no question can ask for.
 func LoadConfig(checkpoint fs.FS) (Config, error) {
 	cfg, _, err := loadConfig(checkpoint, nil)
 	return cfg, err
@@ -163,6 +165,19 @@ func loadConfig(checkpoint fs.FS, langs map[string]any) (Config, *decode.Tempera
 		}
 	}
 
+	// Python's ONNXAgent names the temperature_by_options keys no question can ask for before
+	// the clamp line: an entry filed under a bucket that is never read is not a value the clamp
+	// forgave. The order is the checkpoint table, then each language override, then the clamp.
+	if w := unreachableBucketWarning(byOptions, "this checkpoint"); w != "" {
+		cfg.Warnings = append(cfg.Warnings, w)
+	}
+	for _, lang := range sortedKeys(langs) {
+		rawLang, _ := langs[lang].(map[string]any)
+		if w := unreachableBucketWarning(rawLang["temperature_by_options"], "language override "+pyvalue.Repr(lang)); w != "" {
+			cfg.Warnings = append(cfg.Warnings, w)
+		}
+	}
+
 	// ONNXAgent warns once about every entry the clamp changed, buckets first.
 	var rejected []string
 	note := func(name string, raw any, applied float64) {
@@ -184,6 +199,34 @@ func loadConfig(checkpoint fs.FS, langs map[string]any) (Config, *decode.Tempera
 			decode.TempMin, decode.TempMax, strings.Join(rejected, ", ")))
 	}
 	return cfg, temps, nil
+}
+
+// unreachableBucketWarning is Python's warn_unreachable_temperature_buckets for one table: a
+// message naming the keys no question can ask for, or "" when every key is reachable. "where" is
+// the noun Python prints ("this checkpoint"; "language override 'de'"), and keys are quoted with
+// Python's repr and sorted, as Python does.
+func unreachableBucketWarning(raw any, where string) string {
+	keys := decode.UnreachableTemperatureBuckets(raw)
+	if len(keys) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(keys))
+	for i, key := range keys {
+		quoted[i] = pyvalue.Repr(key)
+	}
+	return "laya: " + where + " has temperature_by_options key(s) no question can ask for: " +
+		strings.Join(quoted, ", ") + "; these entries never apply. A bucket is " +
+		"'<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+}
+
+// sortedKeys returns m's keys sorted, the order NewTemperatures resolves language overrides in.
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // sameNumber is float(raw) == applied: false for anything float() refuses. A string is read as

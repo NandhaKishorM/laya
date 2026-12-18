@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -721,5 +722,36 @@ func TestNewTemperaturesRefusesSharedPrimarySubtag(t *testing.T) {
 	_, err := NewTemperatures(nil, nil, map[string]any{"PT": map[string]any{}, "pt-BR": map[string]any{}})
 	if err == nil || !strings.Contains(err.Error(), `"PT"`) || !strings.Contains(err.Error(), `"pt-BR"`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The 12 names temp_bucket can build, pinned literally so a band or type added to Bucket without a
+// thought about the reachable set is caught here.
+func TestUnreachableTemperatureBuckets(t *testing.T) {
+	for _, name := range []string{
+		"choice:2", "choice:3-5", "choice:6-10", "choice:11+",
+		"score:2", "score:3-5", "score:6-10", "score:11+",
+		"noul:2", "noul:3-5", "noul:6-10", "noul:11+",
+	} {
+		if got := UnreachableTemperatureBuckets(map[string]any{name: 1.0}); len(got) != 0 {
+			t.Errorf("reachable bucket %q reported as unreachable: %q", name, got)
+		}
+	}
+	got := UnreachableTemperatureBuckets(map[string]any{
+		"choise:3-5": 1.0, "": 2.0, "choice:2": 1.0, "score:3_5": 1.0, "valid:2": 1.0, "noul:11+": 1.0,
+	})
+	want := []string{"", "choise:3-5", "score:3_5", "valid:2"}
+	if !slices.Equal(got, want) {
+		t.Errorf("unreachable = %q, want %q", got, want)
+	}
+	// A table that is not a string-keyed mapping has nothing to report, and a typed map is read
+	// the way asMap reads it for resolution.
+	for _, raw := range []any{nil, false, 0, "", []any{}, []any{1}, map[int]any{1: 2.0}} {
+		if got := UnreachableTemperatureBuckets(raw); got != nil {
+			t.Errorf("UnreachableTemperatureBuckets(%#v) = %q, want nil", raw, got)
+		}
+	}
+	if got := UnreachableTemperatureBuckets(map[string]float64{"bogus": 1}); !slices.Equal(got, []string{"bogus"}) {
+		t.Errorf("typed map: unreachable = %q, want [bogus]", got)
 	}
 }

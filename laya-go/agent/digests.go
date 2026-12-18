@@ -23,6 +23,8 @@ var ErrUnsafeDigestPath = digest.ErrUnsafePath
 // checkpoint's own. Tags are reduced to their primary subtag, lower-cased. A call that names a
 // language through WithLanguage then decodes with that language's table. A malformed entry makes
 // Open fail with a *ConfigError whose Field is "lang_temperatures". Values are clamped to [0.5, 5].
+// A temperature_by_options key no question can ask for is named in Config.Warnings, as Python's
+// resolve_lang_temperatures warns.
 func WithLangTemperatures(langs map[string]map[string]any) Option {
 	return func(o *options) {
 		o.langTemps = make(map[string]any, len(langs))

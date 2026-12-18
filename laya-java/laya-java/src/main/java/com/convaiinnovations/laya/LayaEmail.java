@@ -368,7 +368,7 @@ public final class LayaEmail {
                 "confidenc|confidenti|sigilos|privil[eé]gi"
                 + "|antes de imprimir|received this"
                 + "|receb|recib|avez re[çc]u"
-                + "|exclusiv|[úu]nicamente|uniquement");
+                + "|exclusi|[úu]nicamente|uniquement");
 
         static final Pattern SENTENCE = compile("(?<=[.!?])" + S + "+");
         static final Pattern BLANK_LINE = compile("\n" + S + "*\n");

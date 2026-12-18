@@ -135,6 +135,13 @@ see [Installing](README.md#installing).
 - `scripts/prepare_checkpoint.py`: a pinned download and export, writing the two directories
   `Agent.open` takes. See [MODELS.md](MODELS.md).
 
+### Fixed
+
+- `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value
+  (`null`, `false`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) as an empty map to match Python's
+  `cfg.get("temperature_by_options") or {}`, while continuing to refuse truthy non-mappings
+  (#1711).
+
 ### Testing
 
 - 1,328 tests **run** with both shipped checkpoints present (1,334 registered,

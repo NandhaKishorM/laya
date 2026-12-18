@@ -6,9 +6,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -204,7 +207,7 @@ public final class AgentConfig {
                     byOptions.put(String.valueOf(option.getKey()),
                             clampTemperature(option.getValue()));
                 }
-            } else if (tbo != null) {
+            } else if (truthy(tbo)) {
                 throw new IllegalArgumentException(
                         "language override " + entry.getKey()
                         + " temperature_by_options must be a mapping");
@@ -212,6 +215,36 @@ public final class AgentConfig {
             resolved.put(language, new LangTemperatures(temperature, Map.copyOf(byOptions)));
         }
         return Map.copyOf(resolved);
+    }
+
+    /** Python's truth value of a parsed-JSON value ({@code cfg.get("temperature_by_options") or {}}). */
+    private static boolean truthy(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        if (value instanceof String) {
+            return !((String) value).isEmpty();
+        }
+        if (value instanceof Collection) {
+            return !((Collection<?>) value).isEmpty();
+        }
+        if (value instanceof Map) {
+            return !((Map<?, ?>) value).isEmpty();
+        }
+        if (value instanceof BigInteger) {
+            return ((BigInteger) value).signum() != 0;
+        }
+        if (value instanceof BigDecimal) {
+            return ((BigDecimal) value).signum() != 0;
+        }
+        if (value instanceof Number) {
+            // `0.0`, `-0.0` and `0` are all falsy; NaN is truthy, as every non-zero float is.
+            return ((Number) value).doubleValue() != 0.0;
+        }
+        return true;
     }
 
     /**

@@ -763,7 +763,7 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         object state, QuestionSet questions, int? window, int? stride, string aggregate, int? batchSize,
         string? model, string? task, string? lang, LangGuess? langGuess, LayaHookCallOptions? call)
     {
-        StateGuard.NotNull(state);
+        StateGuard.NotNull(state, StateGuard.RouterNullStateText);
         // router.py:277: the scan reads the agent, the state, the questions and the decision from the context, where a start
         // hook may have changed them, and runs only when nothing answered.
         return PredictRouted(state, questions, model, task, lang, langGuess, (_, _, ctx) =>
@@ -803,7 +803,7 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         Func<ILayaPredictor, RouteDecision, PredictContext, LayaResult> infer, MinConfidence? minConfidence,
         LayaHookCallOptions? call, int? maxLen, int? headMaxLen, bool scan)
     {
-        StateGuard.NotNull(state);
+        StateGuard.NotNull(state, StateGuard.RouterNullStateText);
         ArgumentNullException.ThrowIfNull(questions);
         // router.py:1338: validated after the state and questions, before routing or loading anything.
         var gate = minConfidence?.Check();

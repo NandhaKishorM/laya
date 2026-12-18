@@ -131,13 +131,16 @@ public sealed record SortByLengthReport(int Groups, int Reordered, int? Smallest
 /// <summary>Python's refusal of a missing state, shared by every prediction entry point.</summary>
 internal static class StateGuard
 {
-    /// <summary>The text of Python's <c>TypeError</c> (onnx_agent.py:413, router.py:1335).</summary>
+    /// <summary>The text of the engine's <c>TypeError</c> (onnx_agent.py:475, :577).</summary>
     internal const string NullStateText = "state must not be None; pass a string, dict, or list";
 
+    /// <summary>The text of the router's <c>TypeError</c> (router.py:1616-1617), which names the media arguments the router also takes.</summary>
+    internal const string RouterNullStateText = "state must not be None; pass a string, dict, or list (or image=, audio=, video=)";
+
     /// <summary>Refuse a null state: Python raises instead of answering a decision about the text <c>"null"</c>.</summary>
-    internal static void NotNull(object? state)
+    internal static void NotNull(object? state, string text = NullStateText)
     {
-        if (state is null) throw new ArgumentNullException(null, NullStateText);
+        if (state is null) throw new ArgumentNullException(null, text);
     }
 }
 

@@ -363,7 +363,7 @@ IReadOnlyList<LayaResult> results = engine.PredictBatch(
 - An empty `states` list returns an empty list and never looks at the questions. An empty
   `QuestionSet` gives each state an empty answer set with zero usage. A null state throws
   `ArgumentNullException` (`state must not be None; pass a string, dict, or list`, the text Python's `TypeError`
-  carries, as `Predict` and `PredictLong` now do too); a question whose options
+  carries, as `Predict` and `PredictLong` now do too; the router's text ends `(or image=, audio=, video=)`, as Python's router does); a question whose options
   cannot fit the head budget throws `ArgumentException`, as `Predict` does. States are encoded and run a
   window at a time, so an unanswerable state fails after the earlier windows have run, as in Python.
 - Each result carries the usage diagnostics Python's ONNX path reports (`StateTokens`,

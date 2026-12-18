@@ -84,7 +84,7 @@ goldens: 0.5.12).
   `ValueError` text. `PredictLong` takes none, as in Python. Existing signatures are unchanged.
 - Behaviour change, to match Python (`system_one` is `predict_batch([state])`): `LayaEngine.Predict` and
   `LayaRouter.Predict` / `PredictLong` refuse a null state with `ArgumentNullException` carrying Python's
-  text (`state must not be None; pass a string, dict, or list`) instead of answering the text `"null"`,
+  text (`state must not be None; pass a string, dict, or list`; the router's ends `(or image=, audio=, video=)`) instead of answering the text `"null"`,
   and `LayaEngine.Predict` with an empty `QuestionSet` returns an empty answer set with zero usage instead
   of throwing. `LayaEngine.Predict` now reports the usage diagnostics too, as `PredictBatch([state])[0]` does. An unknown model name now carries Python's exact message.
 - `LangGuess` (a language code or a callback of the state), Python's `lang_guess`: per call through new

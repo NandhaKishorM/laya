@@ -262,6 +262,68 @@ describe("structured/projection", () => {
   }
 });
 
+describe("structured/unreadable answer payloads", () => {
+  // Mirrors the payload block in tests/test_structured.py. `noul` and `score` read their payload
+  // through Python's `float()`: a null, list, mapping or non-numeric string raised TypeError or
+  // ValueError there, crashing the whole projection, while `Number()` in this port turned null,
+  // "" and [] into 0 (and [0.7] into 0.7, "0x10" into 16) and invented a decision. Both now treat
+  // a payload that does not read as a finite number as no usable answer.
+  const PAYLOAD_SCHEMA = { type: "object", properties: {
+    flag: { type: "boolean" }, level: { type: "integer", minimum: 1, maximum: 5 } } };
+  const UNREADABLE: Array<[string, unknown]> = [
+    ["null", null], ["empty string", ""], ["hex string", "0x10"], ["string false", "false"],
+    ["list []", []], ["list [0.7]", [0.7]], ["dict", { a: 1 }], ["NaN", NaN], ["infinity", Infinity],
+  ];
+  for (const [label, payload] of UNREADABLE) {
+    it(`omits a ${label} noul/score/probability payload, as Python does`, () => {
+      expect(answersToJson({ flag: { type: "noul", noul: payload } }, PAYLOAD_SCHEMA)).toEqual({});
+      expect(answersToJson({ level: { type: "score", score: payload } }, PAYLOAD_SCHEMA)).toEqual({});
+      expect(answersToJson({ level: { type: "score", probabilities: { "0": payload } } }, PAYLOAD_SCHEMA))
+        .toEqual({});
+    });
+  }
+  it("reads numeric text and bools as Python's float() does", () => {
+    expect(answersToJson({ flag: { type: "noul", noul: "1_0" } }, PAYLOAD_SCHEMA))
+      .toEqual({ flag: true });
+    expect(answersToJson({ flag: { type: "noul", noul: true } }, PAYLOAD_SCHEMA))
+      .toEqual({ flag: true });
+    expect(answersToJson({ level: { type: "score", score: "\u0661" } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 2 });
+    expect(answersToJson({ level: { type: "score", score: true } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 2 });
+    expect(answersToJson({ level: { type: "score", probabilities: { "0": "1_0" } } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 1 });
+    expect(answersToJson({ level: { type: "score", probabilities: { "0": true } } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 1 });
+  });
+  it("omits a truthy probabilities value that is not a mapping", () => {
+    expect(answersToJson({ level: { type: "score", probabilities: "0", score: 1 } }, PAYLOAD_SCHEMA))
+      .toEqual({});
+    expect(answersToJson({ level: { type: "score", probabilities: [0.7], score: 1 } }, PAYLOAD_SCHEMA))
+      .toEqual({});
+  });
+  const payloadRunner = (answers: Record<string, any>) => ({
+    async predict() { return { model: "fake", answers }; },
+  });
+  it("reports a missing default for an unreadable noul/confidence in details", async () => {
+    const det = await decide(payloadRunner({ flag: { type: "noul", noul: null, confidence: null } }),
+      "s", PAYLOAD_SCHEMA, { returnDetails: true }) as any;
+    expect(det.values).toEqual({});
+    expect(det.confidence.flag).toBe(0.0);
+    expect(det.probabilities.flag).toEqual({ false: 1.0, true: 0.0 });
+  });
+  it("does not read a hex confidence as 16", async () => {
+    const det = await decide(payloadRunner({ flag: { type: "noul", noul: 0.5, confidence: "0x10" } }),
+      "s", PAYLOAD_SCHEMA, { returnDetails: true }) as any;
+    expect(det.confidence.flag).toBe(0.0);
+  });
+  it("reads numeric text confidence like float()", async () => {
+    const det = await decide(payloadRunner({ flag: { type: "noul", noul: 0.5, confidence: "1_0" } }),
+      "s", PAYLOAD_SCHEMA, { returnDetails: true }) as any;
+    expect(det.confidence.flag).toBe(10.0);
+  });
+});
+
 describe("structured/rejections", () => {
   const bad = (schema: unknown) => () => questionsFromJsonSchema(schema);
   it("rejects enum values with the same choice label", () => {

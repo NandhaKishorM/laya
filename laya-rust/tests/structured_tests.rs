@@ -325,17 +325,204 @@ fn an_answer_that_names_nothing_the_field_has_is_omitted() {
     assert_eq!(Value::Object(values), json!({}));
 }
 
+/// A choice answer to a score field: `reported` are its label probabilities, in the order given.
+fn choice_reporting(reported: &[(&str, f64)]) -> Answer {
+    Answer::Choice(ChoiceAnswer::new(
+        reported[0].0,
+        reported.iter().map(|(l, p)| (l.to_string(), *p)).collect(),
+        0.5,
+        0.5,
+        ActionInfo::default(),
+    ))
+}
+
+/// Python 0.6.0 `_project` (b01d0a13): the level is the argmax over the reported keys that are
+/// canonical integers, not over `range(len(probs))`. Python's own checks are the first three
+/// (`{"2": 0.1, "4": 0.9}`, `{4: 0.5, 2: 0.5}` and `{"5": 1.0}` on a five-level field); integer
+/// keys cannot occur here (a choice answer's labels are strings).
 #[test]
-fn a_score_that_is_not_a_finite_number_cannot_be_rounded() {
-    let schema = json!({"properties": {"s": {"type": "integer", "minimum": 1, "maximum": 3}}});
-    for (value, text) in [
-        (f64::NAN, "cannot convert float NaN to integer"),
-        (f64::INFINITY, "cannot convert float infinity to integer"),
+fn a_score_field_reads_the_reported_level_indices() {
+    let schema = json!({"properties": {"x": {"type": "integer", "minimum": 3, "maximum": 7}}});
+    let project = |reported: &[(&str, f64)]| {
+        let answers = answer_set(vec![("x", choice_reporting(reported))]);
+        Value::Object(answers_to_json(&answers, &schema).unwrap())
+    };
+    assert_eq!(project(&[("2", 0.1), ("4", 0.9)]), json!({"x": 7}));
+    // Equal weights: the lowest index wins, whatever the order they were reported in.
+    assert_eq!(project(&[("4", 0.5), ("2", 0.5)]), json!({"x": 5}));
+    assert_eq!(project(&[("2", 0.5), ("4", 0.5)]), json!({"x": 5}));
+    // The highest reported index is past the five levels, so there is no usable answer.
+    assert_eq!(project(&[("5", 1.0)]), json!({}));
+    assert_eq!(project(&[("1", 0.1), ("5", 0.9)]), json!({}));
+    // Labels that name no level (a choice answer's own labels): nothing to project.
+    assert_eq!(project(&[("billing", 0.9), ("sales", 0.1)]), json!({}));
+    // Only a canonical integer is a level: `int(key)` must succeed and `key == str(int(key))`.
+    for spelled in [
+        "02", " 2", "2 ", "+2", "2.0", "-0", "0x2", "1_0", "\u{663}", "",
     ] {
-        let error =
-            answers_to_json(&answer_set(vec![("s", score(value, vec![]))]), &schema).unwrap_err();
-        assert_eq!(error.to_string(), text);
+        assert_eq!(project(&[(spelled, 1.0)]), json!({}), "{spelled:?}");
+        assert_eq!(
+            project(&[(spelled, 0.9), ("1", 0.1)]),
+            json!({"x": 4}),
+            "{spelled:?} is skipped, not read"
+        );
     }
+    // A negative index is canonical, and a level below the first is no answer.
+    assert_eq!(project(&[("-1", 0.9), ("0", 0.1)]), json!({}));
+    assert_eq!(project(&[("-1", 0.1), ("0", 0.9)]), json!({"x": 3}));
+    // An index beyond 64 bits is canonical too, and past the levels.
+    assert_eq!(
+        project(&[("99999999999999999999999", 0.9), ("0", 0.1)]),
+        json!({})
+    );
+}
+
+const NON_FINITE: [f64; 3] = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+
+/// Python 0.6.0 (#1697): a `noul`, a `score` or a probability weight that is not a finite number
+/// is no usable answer, and the field is omitted (`_answer_number`). The null, list, mapping and
+/// string payloads Python's checks also use are typed away; non-finite doubles are the payloads a
+/// typed answer can hold (its constructors are public and check nothing).
+#[test]
+fn a_non_finite_noul_score_or_weight_omits_the_field() {
+    let schema = json!({"properties": {
+        "flag": {"type": "boolean"},
+        "level": {"type": "integer", "minimum": 1, "maximum": 5},
+    }});
+    let project = |answer: (&str, Answer)| {
+        Value::Object(answers_to_json(&answer_set(vec![answer]), &schema).unwrap())
+    };
+    for bad in NON_FINITE {
+        assert_eq!(
+            project(("flag", noul(bad, 0.5, 0.5))),
+            json!({}),
+            "noul {bad}"
+        );
+        assert_eq!(
+            project(("level", score(bad, vec![]))),
+            json!({}),
+            "score {bad}"
+        );
+        assert_eq!(
+            project(("level", score(1.0, vec![bad]))),
+            json!({}),
+            "weight {bad}"
+        );
+    }
+    // Controls: the finite values project as before, an integer-valued score included.
+    assert_eq!(
+        project(("flag", noul(0.5, 0.5, 0.5))),
+        json!({"flag": true})
+    );
+    assert_eq!(
+        project(("flag", noul(0.49, 0.5, 0.5))),
+        json!({"flag": false})
+    );
+    assert_eq!(project(("level", score(1.0, vec![]))), json!({"level": 2}));
+    assert_eq!(
+        project(("level", score(0.0, vec![0.0]))),
+        json!({"level": 1})
+    );
+}
+
+#[test]
+fn one_non_finite_weight_omits_the_whole_score_field() {
+    let schema = json!({"properties": {"level": {"type": "integer", "minimum": 1, "maximum": 5}}});
+    for bad in NON_FINITE {
+        // At any position, and even when another weight would have won; the score is ignored.
+        for weights in [
+            vec![bad, 0.7, 0.3],
+            vec![0.2, bad, 0.8],
+            vec![0.1, 0.2, bad],
+        ] {
+            let answers = answer_set(vec![("level", score(1.0, weights.clone()))]);
+            let values = answers_to_json(&answers, &schema).unwrap();
+            assert_eq!(Value::Object(values), json!({}), "{weights:?}");
+        }
+        // A choice answer's weights on a score field are read the same way, but only the ones
+        // behind a level index count: an unreadable weight on a label that names no level is
+        // not a candidate.
+        let answers = answer_set(vec![("level", choice_reporting(&[("1", 0.3), ("2", bad)]))]);
+        let values = answers_to_json(&answers, &schema).unwrap();
+        assert_eq!(Value::Object(values), json!({}), "choice, level 2 is {bad}");
+        let answers = answer_set(vec![(
+            "level",
+            choice_reporting(&[("1", 0.3), ("other", bad)]),
+        )]);
+        let values = answers_to_json(&answers, &schema).unwrap();
+        assert_eq!(
+            Value::Object(values),
+            json!({"level": 2}),
+            "choice, a label is {bad}"
+        );
+    }
+    let answers = answer_set(vec![("level", score(1.0, vec![0.2, 0.5, 0.3]))]);
+    let values = answers_to_json(&answers, &schema).unwrap();
+    assert_eq!(Value::Object(values), json!({"level": 2}));
+}
+
+/// A predictor that answers with one fixed result.
+struct Fixed(LayaResult);
+
+impl LayaPredictor for Fixed {
+    fn predict(&self, _: Value, _: &QuestionSet) -> Result<LayaResult> {
+        Ok(self.0.clone())
+    }
+}
+
+fn decide_fixed(answers: Vec<(&str, Answer)>, schema: &Value) -> laya::DecisionResult {
+    let result = answer_set(answers);
+    let router = LayaRouter::with_factory(LayaRouterOptions::default(), move |_, _| {
+        Ok(Arc::new(Fixed(result.clone())) as Arc<dyn LayaPredictor>)
+    })
+    .unwrap();
+    router
+        .decide_detailed(
+            "some state",
+            Some(schema),
+            None,
+            None,
+            None,
+            None,
+            None,
+            &PredictOptions::new(),
+        )
+        .unwrap()
+}
+
+/// Python `_details`: an unreadable `confidence` reports 0.0, and an unreadable `noul` reports a
+/// missing payload's pair, `{"false": 1.0, "true": 0.0}`.
+#[test]
+fn details_report_zero_for_a_non_finite_confidence_or_noul() {
+    let schema = json!({"properties": {"flag": {"type": "boolean"}}});
+    for bad in NON_FINITE {
+        let detailed = decide_fixed(vec![("flag", noul(bad, bad, 0.5))], &schema);
+        assert_eq!(
+            Value::Object(detailed.values.clone()),
+            json!({}),
+            "noul {bad}"
+        );
+        assert_eq!(detailed.confidence["flag"], 0.0, "confidence {bad}");
+        let pair: Vec<(&str, f64)> = detailed.probabilities["flag"]
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
+            .collect();
+        assert_eq!(pair, [("false", 1.0), ("true", 0.0)], "noul {bad}");
+        // The unreadable `noul` is the only thing replaced.
+        assert_eq!(detailed.answer_confidence["flag"], Some(0.5));
+    }
+    // A readable noul beside an unreadable confidence, and the other way round.
+    let detailed = decide_fixed(vec![("flag", noul(0.7, f64::NAN, 0.7))], &schema);
+    assert_eq!(detailed.confidence["flag"], 0.0);
+    assert_eq!(detailed.probabilities["flag"]["true"], 0.7);
+    assert_eq!(Value::Object(detailed.values), json!({"flag": true}));
+    let detailed = decide_fixed(vec![("flag", noul(f64::NAN, 0.6, 0.6))], &schema);
+    assert_eq!(detailed.confidence["flag"], 0.6);
+    // Controls: finite values are as before.
+    let detailed = decide_fixed(vec![("flag", noul(0.25, 0.75, 0.75))], &schema);
+    assert_eq!(detailed.confidence["flag"], 0.75);
+    assert_eq!(detailed.probabilities["flag"]["false"], 0.75);
+    assert_eq!(detailed.probabilities["flag"]["true"], 0.25);
 }
 
 #[test]

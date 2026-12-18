@@ -1,5 +1,5 @@
 //! Schema-driven decisions: turn a JSON schema into Laya questions, and project the answers back
-//! onto the schema's shape. Ports `laya/structured.py` (laya 0.5.12).
+//! onto the schema's shape. Ports `laya/structured.py` (laya 0.6.0).
 //!
 //! The mapping is a documented subset: an object of properties, each an enum or `const` choice, a
 //! boolean, or a bounded integer scale. Anything that cannot be answered from a fixed option set
@@ -691,61 +691,94 @@ pub fn questions_from_json_schema_text(text: &str) -> Result<QuestionSet> {
 // ---------------------------------------------------------------------------------------------
 // Projection
 
-/// The index of the highest value, the first on a tie (Python `max(range(n), key=...)`).
-fn argmax_first(values: &[f64]) -> usize {
-    let mut best = 0;
-    for (i, &v) in values.iter().enumerate().skip(1) {
-        if v > values[best] {
-            best = i;
-        }
-    }
-    best
+/// The finite number a reported value reads as, `None` when it is not usable. Python's
+/// `_answer_number` (`float(value)`, or `None` when it raises or is not finite). The `None`,
+/// list, mapping and string payloads it also refuses cannot occur here: the answers are typed.
+/// Non-finite doubles can, because [`crate::ChoiceAnswer::new`], [`crate::ScoreAnswer::new`] and
+/// [`crate::NoulAnswer::new`] are public and check nothing.
+fn answer_number(value: f64) -> Option<f64> {
+    value.is_finite().then_some(value)
 }
 
 /// The level a score field's answer reports (an index into the field's levels), `None` for no
 /// usable answer. Python's `_project`, score branch.
-fn score_level(f: &Field, answer: &Answer) -> Result<Option<usize>> {
-    // `probs.get(str(i), probs.get(i, 0.0))`: a choice answer's map is keyed by label, not level.
-    let probabilities: Vec<f64> = match answer {
-        Answer::Score(s) => s.probabilities.clone(),
-        Answer::Choice(c) => (0..c.probabilities.len())
-            .map(|i| c.probabilities.get(&i.to_string()).copied().unwrap_or(0.0))
+fn score_level(f: &Field, answer: &Answer) -> Option<usize> {
+    // `probs`: a score answer reports its levels as "0", "1", ...; a choice answer reports its
+    // labels, which name a level only when a label is a canonical integer. A noul answer has none.
+    let reported: Vec<(String, f64)> = match answer {
+        Answer::Score(s) => s
+            .probabilities
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i.to_string(), *p))
+            .collect(),
+        Answer::Choice(c) => c
+            .probabilities
+            .iter()
+            .map(|(label, p)| (label.clone(), *p))
             .collect(),
         Answer::Noul(_) => Vec::new(),
     };
-    let index = if !probabilities.is_empty() {
-        argmax_first(&probabilities)
+    let index = if !reported.is_empty() {
+        // The keys that read as a level index: `int(key)` succeeds and `key == str(i)`. A
+        // truthy non-mapping `probabilities` cannot occur (typed).
+        let mut candidates: Vec<(PyInt, f64)> = reported
+            .iter()
+            .filter_map(|(key, weight)| {
+                let level = PyInt::parse(key).filter(|level| level.to_string() == *key)?;
+                Some((level, *weight))
+            })
+            .collect();
+        // None: the field is omitted (a choice answer's labels name no level).
+        if candidates.is_empty() {
+            return None;
+        }
+        // One unreadable weight among the candidates omits the whole field.
+        let mut weights = Vec::with_capacity(candidates.len());
+        for (_, weight) in &candidates {
+            weights.push(answer_number(*weight)?);
+        }
+        for (candidate, weight) in candidates.iter_mut().zip(&weights) {
+            candidate.1 = *weight;
+        }
+        // `max(sorted(indices), key=weight)`: the first of the highest, lowest index first.
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut best = &candidates[0];
+        for candidate in &candidates[1..] {
+            if candidate.1 > best.1 {
+                best = candidate;
+            }
+        }
+        // A negative or oversized index is past the field's own levels: no usable answer.
+        best.0.to_string().parse::<usize>().ok()?
     } else if let Answer::Score(s) = answer {
         // `int(round(float(answer["score"])))`: the probability-weighted level index, rounded half
-        // to even, with no minimum taken off.
-        if s.score.is_nan() {
-            return Err(LayaError::InvalidQuestion(
-                "cannot convert float NaN to integer".to_string(),
-            ));
+        // to even, with no minimum taken off. A non-finite score is no usable answer.
+        let score = answer_number(s.score)?;
+        let rounded = score.round_ties_even();
+        if rounded < 0.0 || rounded >= f.levels as f64 {
+            return None;
         }
-        if s.score.is_infinite() {
-            return Err(LayaError::InvalidQuestion(
-                "cannot convert float infinity to integer".to_string(),
-            ));
-        }
-        let rounded = s.score.round_ties_even();
-        // An index outside the field's own levels is no usable answer.
-        return Ok((rounded >= 0.0 && rounded < f.levels as f64).then_some(rounded as usize));
+        rounded as usize
     } else {
         // Neither `probabilities` nor `score`: no usable answer.
-        return Ok(None);
+        return None;
     };
-    Ok((index < f.levels).then_some(index))
+    (index < f.levels).then_some(index)
 }
 
-fn project_field(f: &Field, answer: &Answer) -> Result<Option<Value>> {
+fn project_field(f: &Field, answer: &Answer) -> Option<Value> {
     if answer.low_confidence() {
-        return Ok(Some(Value::Null));
+        return Some(Value::Null);
     }
-    Ok(match f.kind {
-        // An answer with no `noul` field is no usable answer: the field is omitted.
-        FieldKind::Noul => answer.as_noul().map(|n| Value::Bool(n.probability >= 0.5)),
-        FieldKind::Score => score_level(f, answer)?.map(|level| {
+    match f.kind {
+        // An answer with no `noul` field, or a non-finite one, is no usable answer: the field is
+        // omitted.
+        FieldKind::Noul => answer
+            .as_noul()
+            .and_then(|n| answer_number(n.probability))
+            .map(|p| Value::Bool(p >= 0.5)),
+        FieldKind::Score => score_level(f, answer).map(|level| {
             let minimum = f.minimum.clone().unwrap_or_else(|| PyInt::from_usize(0));
             minimum.add(&PyInt::from_usize(level)).to_value()
         }),
@@ -756,19 +789,19 @@ fn project_field(f: &Field, answer: &Answer) -> Result<Option<Value>> {
                 .find(|(label, _)| *label == c.choice)
                 .map(|(_, value)| value.clone())
         }),
-    })
+    }
 }
 
-fn project(answers: &LayaResult, fields: &[Field]) -> Result<Map<String, Value>> {
+fn project(answers: &LayaResult, fields: &[Field]) -> Map<String, Value> {
     let mut values = Map::new();
     for f in fields {
         if let Some(answer) = answers.get(&f.name)
-            && let Some(value) = project_field(f, answer)?
+            && let Some(value) = project_field(f, answer)
         {
             values.insert(f.name.clone(), value);
         }
     }
-    Ok(values)
+    values
 }
 
 /// Project Laya answers onto the schema values: a choice's value, an integer level (plus the
@@ -776,16 +809,18 @@ fn project(answers: &LayaResult, fields: &[Field]) -> Result<Map<String, Value>>
 /// entry for a property that was not answered, or whose answer names none of the field's options
 /// or levels, or is of another type (Python `answers_to_json`).
 ///
-/// A score answer with no probabilities and a `score` that is not a finite number is an error, as
-/// Python's `round()` raises ([`LayaError::InvalidQuestion`]).
+/// A `noul`, a `score` or a probability weight that is not a finite number is no usable answer,
+/// and omits the field (Python 0.6.0, #1697): a score field with one such weight among its
+/// candidate level indices is omitted whole, not just that index. The answer constructors are
+/// public and check nothing, so a caller can build such an answer; so can a model.
 pub fn answers_to_json(answers: &LayaResult, schema: &Value) -> Result<Map<String, Value>> {
-    project(answers, &plan_from_json_schema(schema)?)
+    Ok(project(answers, &plan_from_json_schema(schema)?))
 }
 
 /// [`answers_to_json`] over a schema given as JSON text, exact for integers wider than 64 bits;
 /// see [`questions_from_json_schema_text`].
 pub fn answers_to_json_text(answers: &LayaResult, schema: &str) -> Result<Map<String, Value>> {
-    project(answers, &plan_pyjson(&PyJson::parse(schema)?)?)
+    Ok(project(answers, &plan_pyjson(&PyJson::parse(schema)?)?))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -925,16 +960,21 @@ fn details(values: Map<String, Value>, result: LayaResult) -> DecisionResult {
     let mut answer_confidence = IndexMap::new();
     let mut probabilities = IndexMap::new();
     for (name, answer) in result.iter() {
-        confidence.insert(name.to_string(), answer.confidence());
+        // Python `_details`: an unreadable `confidence` reports 0.0 (`_answer_number` is None).
+        confidence.insert(
+            name.to_string(),
+            answer_number(answer.confidence()).unwrap_or(0.0),
+        );
         answer_confidence.insert(name.to_string(), answer_confidence_value(answer));
         let probs: IndexMap<String, f64> = match answer {
-            Answer::Noul(n) => IndexMap::from([
-                (
-                    "false".to_string(),
-                    Calibration::round4(1.0 - n.probability),
-                ),
-                ("true".to_string(), Calibration::round4(n.probability)),
-            ]),
+            Answer::Noul(n) => {
+                // An unreadable `noul` reports 0.0: {"false": 1.0, "true": 0.0}.
+                let p = answer_number(n.probability).unwrap_or(0.0);
+                IndexMap::from([
+                    ("false".to_string(), Calibration::round4(1.0 - p)),
+                    ("true".to_string(), Calibration::round4(p)),
+                ])
+            }
             Answer::Choice(c) => c.probabilities.clone(),
             Answer::Score(s) => s
                 .probabilities
@@ -1007,7 +1047,7 @@ impl Plan<'_> {
     /// The schema-shaped values of one result (schema mode only).
     pub(crate) fn values(&self, result: &LayaResult) -> Result<Map<String, Value>> {
         match &self.fields {
-            Some(fields) => project(result, fields),
+            Some(fields) => Ok(project(result, fields)),
             None => Ok(Map::new()),
         }
     }
@@ -1016,7 +1056,7 @@ impl Plan<'_> {
     /// answers.
     pub(crate) fn finish(&self, result: LayaResult) -> Result<DecisionResult> {
         let values = match &self.fields {
-            Some(fields) => project(&result, fields)?,
+            Some(fields) => project(&result, fields),
             None => raw_answers(&result),
         };
         Ok(details(values, result))

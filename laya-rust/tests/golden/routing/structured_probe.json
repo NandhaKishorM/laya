@@ -9970,10 +9970,7 @@
         "output_tokens": 0
       },
       "routing": null,
-      "values_error": {
-        "error_type": "ValueError",
-        "error_message": "cannot convert float NaN to integer"
-      },
+      "values": {},
       "details": {
         "confidence": {
           "s": 0.5
@@ -10012,10 +10009,7 @@
         "output_tokens": 0
       },
       "routing": null,
-      "values_error": {
-        "error_type": "OverflowError",
-        "error_message": "cannot convert float infinity to integer"
-      },
+      "values": {},
       "details": {
         "confidence": {
           "s": 0.5
@@ -10058,9 +10052,7 @@
         "output_tokens": 0
       },
       "routing": null,
-      "values": {
-        "s": 0
-      },
+      "values": {},
       "details": {
         "confidence": {
           "s": 0.5
@@ -10107,9 +10099,7 @@
         "output_tokens": 0
       },
       "routing": null,
-      "values": {
-        "s": 2
-      },
+      "values": {},
       "details": {
         "confidence": {
           "s": 0.5
@@ -11382,9 +11372,7 @@
         "output_tokens": 0
       },
       "routing": null,
-      "values": {
-        "s": 0
-      },
+      "values": {},
       "details": {
         "confidence": {
           "s": 0.5
@@ -11446,6 +11434,906 @@
         },
         "answer_confidence": {
           "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a choice answer reports level indices that are not contiguous",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "2",
+          "probabilities": {
+            "2": 0.1,
+            "4": 0.9
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "s": 7
+      },
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "2": 0.1,
+            "4": 0.9
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a tie between reported level indices goes to the lowest",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "4",
+          "probabilities": {
+            "4": 0.5,
+            "2": 0.5
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "s": 5
+      },
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "4": 0.5,
+            "2": 0.5
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a reported level index past the field's levels is omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "5",
+          "probabilities": {
+            "5": 1.0
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "5": 1.0
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a reported level past the levels beats a lower one and omits the field",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "1",
+          "probabilities": {
+            "1": 0.1,
+            "5": 0.9
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "1": 0.1,
+            "5": 0.9
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a negative reported level index is no level",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "-1",
+          "probabilities": {
+            "-1": 0.9,
+            "0": 0.1
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "-1": 0.9,
+            "0": 0.1
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a negative reported level index loses to a level",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "0",
+          "probabilities": {
+            "-1": 0.1,
+            "0": 0.9
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "s": 3
+      },
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "-1": 0.1,
+            "0": 0.9
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "keys that are not canonical integers are not levels",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "02",
+          "probabilities": {
+            "02": 0.9,
+            " 1": 0.05,
+            "+1": 0.03,
+            "1": 0.02
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "s": 4
+      },
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "02": 0.9,
+            " 1": 0.05,
+            "+1": 0.03,
+            "1": 0.02
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a level index beyond 64 bits is past the levels",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "0",
+          "probabilities": {
+            "0": 0.1,
+            "99999999999999999999999": 0.9
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "0": 0.1,
+            "99999999999999999999999": 0.9
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a NaN weight among the reported level indices omits the field",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "1",
+          "probabilities": {
+            "1": 0.3,
+            "2": "nan",
+            "4": 0.5
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "1": 0.3,
+            "2": "nan",
+            "4": 0.5
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a NaN weight on a label that is no level is not read",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "choice",
+          "choice": "1",
+          "probabilities": {
+            "1": 0.3,
+            "other": "nan"
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "s": 4
+      },
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "1": 0.3,
+            "other": "nan"
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "an infinite weight among score probabilities omits the field",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "score",
+          "score": 1.0,
+          "probabilities": {
+            "0": 0.1,
+            "1": "inf",
+            "2": 0.2
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "0": 0.1,
+            "1": "inf",
+            "2": 0.2
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a negative infinite weight among score probabilities omits the field",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "score",
+          "score": 1.0,
+          "probabilities": {
+            "0": 0.1,
+            "1": "-inf",
+            "2": 0.2
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "0": 0.1,
+            "1": "-inf",
+            "2": 0.2
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a NaN weight in the last score level omits the field",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "s": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 7
+          }
+        }
+      },
+      "answers": {
+        "s": {
+          "type": "score",
+          "score": 1.0,
+          "probabilities": {
+            "0": 0.1,
+            "1": 0.8,
+            "2": "nan"
+          },
+          "confidence": 0.5,
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "s": 0.5
+        },
+        "probabilities": {
+          "s": {
+            "0": 0.1,
+            "1": 0.8,
+            "2": "nan"
+          }
+        },
+        "answer_confidence": {
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a NaN noul is omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "b": {
+            "type": "boolean"
+          }
+        }
+      },
+      "answers": {
+        "b": {
+          "type": "noul",
+          "noul": "nan",
+          "confidence": 0.5,
+          "answer_confidence": 0.6
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "b": 0.5
+        },
+        "probabilities": {
+          "b": {
+            "false": 1.0,
+            "true": 0.0
+          }
+        },
+        "answer_confidence": {
+          "b": 0.6
+        }
+      }
+    },
+    {
+      "label": "an infinite noul is omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "boolean"
+          },
+          "b": {
+            "type": "boolean"
+          }
+        }
+      },
+      "answers": {
+        "a": {
+          "type": "noul",
+          "noul": "inf",
+          "confidence": 0.5,
+          "answer_confidence": 0.6
+        },
+        "b": {
+          "type": "noul",
+          "noul": "-inf",
+          "confidence": 0.5,
+          "answer_confidence": 0.6
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {},
+      "details": {
+        "confidence": {
+          "a": 0.5,
+          "b": 0.5
+        },
+        "probabilities": {
+          "a": {
+            "false": 1.0,
+            "true": 0.0
+          },
+          "b": {
+            "false": 1.0,
+            "true": 0.0
+          }
+        },
+        "answer_confidence": {
+          "a": 0.6,
+          "b": 0.6
+        }
+      }
+    },
+    {
+      "label": "a NaN or infinite confidence reports 0.0",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "boolean"
+          },
+          "b": {
+            "type": "boolean"
+          },
+          "c": {
+            "type": "boolean"
+          }
+        }
+      },
+      "answers": {
+        "a": {
+          "type": "noul",
+          "noul": 0.9,
+          "confidence": "nan",
+          "answer_confidence": 0.9
+        },
+        "b": {
+          "type": "noul",
+          "noul": 0.9,
+          "confidence": "inf",
+          "answer_confidence": 0.9
+        },
+        "c": {
+          "type": "noul",
+          "noul": 0.9,
+          "confidence": "-inf",
+          "answer_confidence": 0.9
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "a": true,
+        "b": true,
+        "c": true
+      },
+      "details": {
+        "confidence": {
+          "a": 0.0,
+          "b": 0.0,
+          "c": 0.0
+        },
+        "probabilities": {
+          "a": {
+            "false": 0.1,
+            "true": 0.9
+          },
+          "b": {
+            "false": 0.1,
+            "true": 0.9
+          },
+          "c": {
+            "false": 0.1,
+            "true": 0.9
+          }
+        },
+        "answer_confidence": {
+          "a": 0.9,
+          "b": 0.9,
+          "c": 0.9
+        }
+      }
+    },
+    {
+      "label": "a NaN confidence on a choice and a score reports 0.0",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "c": {
+            "enum": [
+              "a",
+              "b"
+            ]
+          },
+          "s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          }
+        }
+      },
+      "answers": {
+        "c": {
+          "type": "choice",
+          "choice": "a",
+          "probabilities": {
+            "a": 0.8,
+            "b": 0.2
+          },
+          "confidence": "nan",
+          "answer_confidence": 0.7
+        },
+        "s": {
+          "type": "score",
+          "score": 1.0,
+          "probabilities": {
+            "0": 0.1,
+            "1": 0.8,
+            "2": 0.1
+          },
+          "confidence": "inf",
+          "answer_confidence": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "c": "a",
+        "s": 1
+      },
+      "details": {
+        "confidence": {
+          "c": 0.0,
+          "s": 0.0
+        },
+        "probabilities": {
+          "c": {
+            "a": 0.8,
+            "b": 0.2
+          },
+          "s": {
+            "0": 0.1,
+            "1": 0.8,
+            "2": 0.1
+          }
+        },
+        "answer_confidence": {
+          "c": 0.7,
+          "s": 0.7
+        }
+      }
+    },
+    {
+      "label": "a finite noul beside a finite confidence is read as before",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "boolean"
+          },
+          "b": {
+            "type": "boolean"
+          }
+        }
+      },
+      "answers": {
+        "a": {
+          "type": "noul",
+          "noul": 0.25,
+          "confidence": 0.75,
+          "answer_confidence": 0.75
+        },
+        "b": {
+          "type": "noul",
+          "noul": 0.5,
+          "confidence": 0.5,
+          "answer_confidence": 0.5
+        }
+      },
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 0
+      },
+      "routing": null,
+      "values": {
+        "a": false,
+        "b": true
+      },
+      "details": {
+        "confidence": {
+          "a": 0.75,
+          "b": 0.5
+        },
+        "probabilities": {
+          "a": {
+            "false": 0.75,
+            "true": 0.25
+          },
+          "b": {
+            "false": 0.5,
+            "true": 0.5
+          }
+        },
+        "answer_confidence": {
+          "a": 0.75,
+          "b": 0.5
         }
       }
     },
@@ -11935,8 +12823,8 @@
       },
       "details": {
         "confidence": {
-          "a": "nan",
-          "b": "inf"
+          "a": 0.0,
+          "b": 0.0
         },
         "probabilities": {
           "a": {

@@ -69,7 +69,14 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
   Python-only. API note: `LayaError` has a new variant, `SchemaError` (Python's `SchemaError`, a
   `ValueError`), so an exhaustive `match` on it must add an arm.
   `questions_from_json_schema_text` and `answers_to_json_text` take the schema as JSON text and keep
-  integers wider than 64 bits exact, as Python does.
+  integers wider than 64 bits exact, as Python does. A score field's level is the highest-weighted
+  of the reported level indices, as in laya 0.6.0 (`b01d0a13`): the keys that are canonical
+  integers, the lowest index first on a tie, none meaning the field is omitted, so a choice
+  answer's label-keyed probabilities on a score field project nothing. Non-finite payloads are
+  no usable answer, as in laya 0.6.0 (#1697): a NaN or infinite `noul`, `score` or probability
+  weight omits the field (one such weight among a score field's candidate level indices omits it
+  whole), and `DecisionResult` reports a NaN or infinite `confidence` or `noul` as 0.0. A score
+  answer with no probabilities and a NaN or infinite `score` no longer returns `InvalidQuestion`.
 - Per-language temperatures and per-call overrides, ported from `laya/common.py`
   `resolve_lang_temperatures` and `ONNXAgent`: `LayaOptions::lang_temperatures` (a table of
   `LangTemperature` entries, resolved with Python's key normalisation `lang.split('-')[0].lower()`,

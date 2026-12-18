@@ -728,7 +728,7 @@ for (_id, answer) in result.iter() {
 
 `decide` and `decide_batch` turn a JSON schema into questions, answer them, and project the answers
 back onto the schema's shape. They port `laya.decide` / `decide_batch` (`laya/structured.py`,
-laya 0.5.12) on `LayaEngine` and `LayaRouter`.
+laya 0.6.0) on `LayaEngine` and `LayaRouter`.
 
 ```rust,no_run
 # use laya::{LayaEngine, PredictOptions};
@@ -767,8 +767,13 @@ println!("{:?}", detailed.answer_confidence);                         // per fie
   enum value, an integer level plus the schema's `minimum`, a boolean (`noul >= 0.5`), and `null`
   for an answer the `min_confidence` gate flagged. A property with no usable answer is omitted: an
   answer that names none of the field's options, a score level outside the field's levels, or an
-  answer of another type than the field's. A score answer with no probabilities and a `score` that
-  is NaN or infinite is `LayaError::InvalidQuestion`, as Python's `round()` raises. With questions
+  answer of another type than the field's. A score field's level is the highest-weighted of the
+  reported level indices (laya 0.6.0): a score answer's are `0..n`, a choice answer's are the labels
+  that are canonical integers (`int(label)` succeeds and spells back as the label), the lowest index
+  first on a tie; with none the field is omitted. A `noul`, a `score` (when there are no probabilities)
+  or a probability weight that is NaN or infinite is no usable answer and omits the field (laya
+  0.6.0, #1697); one such weight among a score field's candidate level indices omits the whole field.
+  Python's `null`, list, string and non-dict payloads cannot occur: the answers are typed. With questions
   `values` holds the raw answers as Python's answer dicts (`values = dict(answers)`).
   `questions_from_json_schema` and `answers_to_json` expose the two halves.
 - **Labels.** The labels a choice is asked with are the value's JSON spelling (Python's
@@ -776,7 +781,8 @@ println!("{:?}", detailed.answer_confidence);                         // per fie
   render to one label (`1` and `"1"`, or a repeated `true`) are refused, a two-valued boolean enum
   included. A local `$ref` token is unescaped as RFC 6901 says (`~1` is `/`, `~0` is `~`), and an
   `anyOf` or `oneOf` that is not an array of schemas is not an `Optional` wrapper.
-- **Details.** `confidence`, `probabilities` (a noul is `{"false", "true"}` rounded to four places),
+- **Details.** `confidence` (0.0 when it is NaN or infinite), `probabilities` (a noul is
+  `{"false", "true"}` rounded to four places; a NaN or infinite `noul` reports `{"false": 1.0, "true": 0.0}`),
   `answer_confidence` (`max(p)`, no fallback to `confidence`, `None` when not usable), the raw
   `answers` (by field), `usage` and `routing`.
 - **Arguments.** `decide_detailed` takes exactly one of `schema` and `questions` (both or neither is

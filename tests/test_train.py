@@ -674,6 +674,20 @@ class EndToEndTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TrainConfig(eval_data=123).validate()
 
+    def test_train_config_token_budget_validation(self):
+        # None keeps the checkpoint's own budget, and a positive integer overrides it.
+        TrainConfig().validate()
+        TrainConfig(max_len=1024, head_max_len=256).validate()
+
+        # 0 is falsy, so `config.max_len or cfg.get("max_len", 512)` used to replace it with the
+        # checkpoint's budget instead of honouring it; a negative value is truthy and reached
+        # `encode_state`, where `ids[:max_len]` drops the end of the state rather than capping it.
+        for bad in (0, -1, -5, True, 1.5, "512"):
+            with self.assertRaises(ValueError):
+                TrainConfig(max_len=bad).validate()
+            with self.assertRaises(ValueError):
+                TrainConfig(head_max_len=bad).validate()
+
     def test_evaluate_records(self):
         # Empty records returns default dict
         empty = evaluate_records([])

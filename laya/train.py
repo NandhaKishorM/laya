@@ -146,6 +146,19 @@ class TrainConfig:
             raise ValueError("min_abstain_n must be a positive integer, got %r" % (self.min_abstain_n,))
         if self.eval_data is not None and not isinstance(self.eval_data, str):
             raise ValueError("eval_data must be a string path, got %r" % (self.eval_data,))
+        # `None` means "take the checkpoint's own budget", which is why these are the only two
+        # integer fields the loop above cannot cover. A number is still a number: `finetune` reads
+        # them as `config.max_len or cfg.get(...)`, so 0 is silently replaced by the checkpoint's
+        # 512/192 rather than honoured, and a negative value is truthy and survives -- `encode_state`
+        # then slices `ids[:-5]` (dropping the END of the state, not capping it) and `make_item`'s
+        # `markers[-1] >= max_len` is true for every row, so the whole dataset is skipped as
+        # `options_beyond_max_len` and `dry_run` reports `valid_items: 0` while still exiting 0.
+        for name in ("max_len", "head_max_len"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError("%s must be a positive integer or None, got %r" % (name, value))
 
 
 # ------------------------------------------------------------------------------------- data

@@ -72,6 +72,17 @@ check_true("head/eager output matches the explicit reference",
 check_true("head/eager output matches the stock module",
            torch.allclose(stock_out, dynamic_out, atol=1e-6), "max diff %.2e" % (stock_out - dynamic_out).abs().max())
 
+# Self-attention projects q, k and v with one GEMM, not three: the identity check has to run before
+# the batch_first transposes, which return new tensors.
+rows, linear = [], F.linear
+F.linear = lambda x, w, b=None: rows.append(w.shape[0]) or linear(x, w, b)
+try:
+    with torch.no_grad():
+        DYNAMIC(X, X, X, need_weights=False)
+finally:
+    F.linear = linear
+check("head/self-attention projects q, k and v in one call", rows, [3 * D_MODEL, D_MODEL])
+
 # The encoder layer canonicalises a bool padding mask to 0 / -inf before attention sees it.
 padded = torch.zeros(2, 53)
 padded[:, 40:] = float("-inf")

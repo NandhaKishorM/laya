@@ -6,7 +6,7 @@ All notable changes to the `Laya.Onnx` NuGet package are documented here. The fo
 
 ## [0.1.0] - unreleased
 
-First release: a port of the Laya Python SDK, tested against laya (Python) 0.4.11 (routing
+First release: a port of the Laya Python SDK, tested against laya (Python) 0.4.14 (routing
 goldens: 0.5.12).
 
 ### Added

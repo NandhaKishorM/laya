@@ -632,3 +632,113 @@ fn near_typo_names_register_and_warn_once_with_pythons_text() {
     );
     assert!(r.registered().contains_key("enlgish"));
 }
+
+struct Rewrite(Box<dyn Fn(&mut laya::laya_router::RouteDecision) + Send + Sync>);
+
+impl Hook for Rewrite {
+    fn handles(&self, event: laya::hooks::HookEvent) -> bool {
+        event == laya::hooks::HookEvent::Route
+    }
+    fn on_route(
+        &self,
+        ctx: &mut PredictContext,
+    ) -> std::result::Result<(), laya::hooks::HookError> {
+        if let Some(decision) = ctx.decision.as_mut() {
+            (self.0)(decision);
+        }
+        Ok(())
+    }
+}
+
+fn rewriting(
+    options: LayaRouterOptions,
+    f: impl Fn(&mut laya::laya_router::RouteDecision) + Send + Sync + 'static,
+) -> (LayaRouter, Built) {
+    let hook: HookRef = Arc::new(Rewrite(Box::new(f)));
+    router(LayaRouterOptions {
+        hooks: laya::hooks::HookSettings {
+            hooks: vec![hook],
+            ..Default::default()
+        },
+        ..options
+    })
+}
+
+#[test]
+fn a_hook_that_changes_only_model_keeps_name_in_step() {
+    let _serial = serial();
+    let (r, built) = rewriting(LayaRouterOptions::default(), |d| {
+        d.model = laya::laya_options::LayaCheckpoint::TypedDecisions;
+    });
+    let d = r
+        .route(
+            &json!("Transparency improved operator performance in 11 of 17 studies."),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(d.name, "typed-decisions");
+    assert!(d.to_string().contains("'typed-decisions'"), "{d}");
+    let questions = QuestionSet::new();
+    let result = r
+        .predict(json!("hello there"), &questions, None, None, None)
+        .unwrap();
+    assert_eq!(result.routing().unwrap().name, "typed-decisions");
+    assert_eq!(built.lock().unwrap()[0].0, "typed-decisions");
+}
+
+#[test]
+fn a_hook_can_move_a_registered_decision_to_a_builtin_by_model_and_back_by_name() {
+    let _serial = serial();
+    let options = LayaRouterOptions {
+        default_name: Some("papers".into()),
+        ..with_models(&[("papers", dir("/p")), ("tone", dir("/t"))])
+    };
+    let (r, _) = rewriting(options, |d| {
+        if d.name == "papers" {
+            d.model = laya::laya_options::LayaCheckpoint::Multilingual;
+        } else if d.name == "english" {
+            d.name = "tone".to_string();
+        }
+    });
+    let state = json!("12345");
+    assert_eq!(
+        r.route(&state, None, Some("papers"), None, None)
+            .unwrap()
+            .name,
+        "multilingual"
+    );
+    assert_eq!(
+        r.route(&state, None, None, None, None).unwrap().name,
+        "multilingual"
+    );
+    let moved = r.route(&state, None, Some("english"), None, None).unwrap();
+    assert_eq!(moved.name, "tone");
+}
+
+#[test]
+fn a_registered_source_is_not_replaced_by_the_process_wide_export() {
+    let _env = EnvGuard::set(
+        "LAYA_ONNX_DIR",
+        Some("D:/nomodel/none-for-the-registered-source"),
+    );
+    let cache = tempfile::tempdir().unwrap();
+    let options = LayaRouterOptions {
+        engine_options: LayaOptions {
+            cache_directory: Some(cache.path().to_path_buf()),
+            ..LayaOptions::default()
+        },
+        ..with_models(&[("papers", CheckpointSource::repo("acme/laya-papers"))])
+    };
+    let (r, built) = router(options);
+    r.load("papers").unwrap();
+    let opts = built.lock().unwrap()[0].1.clone();
+    let error = laya::model_artifacts::ModelArtifacts::resolve(&opts)
+        .expect_err("nothing is cached for the registered source");
+    assert!(
+        matches!(error, LayaError::ArtifactsNotFound { .. }),
+        "LAYA_ONNX_DIR must not answer for a registered source: {error}"
+    );
+}

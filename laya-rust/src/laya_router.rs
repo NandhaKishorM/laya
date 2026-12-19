@@ -340,11 +340,15 @@ pub(crate) fn english_from_code(value: &str) -> Option<bool> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteDecision {
     /// The chosen built-in checkpoint. For a registered name, which is not a [`LayaCheckpoint`],
-    /// this is [`LayaCheckpoint::default`] and means nothing: read [`Self::name`].
+    /// this is [`LayaCheckpoint::TypedDecisions`] and means nothing: [`Self::name`] is the truth.
+    /// After an `on_route` hook, the router reads the fields the hook changed: `name` wins when
+    /// both changed; a changed `model` alone sets `name` to that built-in; a changed `name` alone
+    /// sets `model` when it is a built-in. A hook that sets `model` to the very value a registered
+    /// decision already holds changes nothing, so it must set `name`.
     pub model: LayaCheckpoint,
     /// The canonical name of the chosen checkpoint (Python's `decision["model"]`): a built-in's
-    /// name, or a name registered with [`LayaRouter::register`]. This is what the router loads
-    /// and runs, so a hook that replaces a decision must set it, not only [`Self::model`].
+    /// name, or a name registered with [`LayaRouter::register`]. A hook that replaces a decision
+    /// with a registered checkpoint sets this; see [`Self::target`] for what the router loads.
     pub name: String,
     /// Human-readable reason, byte-identical to Python's (including `%r`-style quoting and
     /// `%.0f%%` percentages) so the two are directly comparable in logs.
@@ -2058,9 +2062,12 @@ impl LayaRouter {
         }
         let mut ctx =
             PredictContext::new(vec![state.clone()], questions.cloned().unwrap_or_default());
-        ctx.decision = Some(decision);
+        ctx.decision = Some(decision.clone());
         dispatch(&active, HookEvent::Route, &mut ctx, &policy)?;
-        ctx.decision.ok_or_else(no_decision)
+        Ok(normalise_replaced(
+            &decision,
+            ctx.decision.ok_or_else(no_decision)?,
+        ))
     }
 
     /// `Router._route`: `given` is the state as the caller passed it (what a hint callback sees),
@@ -2355,9 +2362,12 @@ impl LayaRouter {
             }
             let mut ctx =
                 PredictContext::new(vec![request.state.clone()], (*request.questions).clone());
-            ctx.decision = Some(decision);
+            ctx.decision = Some(decision.clone());
             dispatch(&active, HookEvent::Route, &mut ctx, &policy)?;
-            decisions.push(ctx.decision.ok_or_else(no_decision)?);
+            decisions.push(normalise_replaced(
+                &decision,
+                ctx.decision.ok_or_else(no_decision)?,
+            ));
         }
         Ok(decisions)
     }
@@ -2954,6 +2964,18 @@ fn detected_lang(decision: Option<&RouteDecision>) -> Option<String> {
         .filter(|language| !language.is_empty())
 }
 
+/// Brings the two names of a decision a hook replaced back in step: see [`RouteDecision::model`].
+fn normalise_replaced(before: &RouteDecision, mut after: RouteDecision) -> RouteDecision {
+    if after.name != before.name {
+        if let Some(own) = builtin(&after.name) {
+            after.model = own;
+        }
+    } else if after.model != before.model {
+        after.name = after.model.subdir().to_string();
+    }
+    after
+}
+
 /// A decision for the checkpoint `name`, canonical.
 fn decision(
     name: &str,
@@ -2962,7 +2984,7 @@ fn decision(
     workflow: Option<String>,
 ) -> RouteDecision {
     RouteDecision {
-        model: builtin(name).unwrap_or_default(),
+        model: builtin(name).unwrap_or(LayaCheckpoint::TypedDecisions),
         name: name.to_string(),
         reason,
         detection,

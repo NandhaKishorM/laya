@@ -19,8 +19,10 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
   builds: an in-flight registry makes `unregister`, a replaced source and `unload` wait for the
   build, as Python's does. API notes (semver, pre-1.0): `RouteDecision` gains `name`, `LayaOptions`
   gains `cache_subdirectory`, and `LayaRouterOptions` gains the three fields above, so a struct
-  literal of any of them without `..Default::default()` needs them; `RouteDecision::name` is what
-  the router loads, so a hook that replaces a decision sets it. `LayaRouter::loaded()` and
+  literal of any of them without `..Default::default()` needs them; after an `on_route`
+  hook the router reads the field the hook changed (`name` wins if both changed), so a hook that
+  pins a built-in by assigning `model` alone still works and one that moves a decision to a
+  registered checkpoint sets `RouteDecision::name`; `model` means nothing for a registered name. `LayaRouter::loaded()` and
   `loaded_revisions()` list built-ins only, because a registered name is not a `LayaCheckpoint`.
   `LayaRouter::attach` of an unknown name used to be an error and now registers it.
 - Prediction hooks, ported from Python's `laya/hooks.py` for `LayaEngine::predict`,

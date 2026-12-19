@@ -27,7 +27,9 @@ import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, Sequ
 import type { Batch, SessionProvider } from "./providers.js";
 import type { OptionStabilityReport } from "./option-stability.js";
 import { predictLong, recordLongResults, finishLongResults, isLongCall, type LongPredictOptions, type LongResult } from "./predict-long.js";
-import { pyRepr, readCalibrationPayload, temperatureRejected, type CalibrationPayload } from "./common.js";
+import {
+  pyRepr, readCalibrationPayload, refuseUnsupportedOptionLayout, temperatureRejected, type CalibrationPayload,
+} from "./common.js";
 export type { LongPredictOptions, LongResult, LongUsage, LongAnswer, LongWindow } from "./predict-long.js";
 import { encodeWithData, parseTokenizerJson, type TokenizerLike } from "./tokenizer.js";
 import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
@@ -131,6 +133,11 @@ export interface AgentOptions {
   provider: SessionProvider;
   tok?: TokenizerLike;
   cfg?: AgentCfg;
+  /**
+   * The repo id or directory the checkpoint came from, named in load-time refusals as Python's
+   * `model_id_or_path` is. `Agent.load` sets it; a directly constructed Agent may leave it out.
+   */
+  modelIdOrPath?: string | null;
   /** Commit SHA the artifacts were loaded from (pinned/requested or `x-repo-commit`); null for local dirs. */
   revision?: string | null;
   max_len?: number;
@@ -501,17 +508,26 @@ export class Agent extends HookRegistry {
     if (opts.binning_map !== undefined) cfg.binning_map = opts.binning_map;
     if (opts.binningMap !== undefined) cfg.binning_map = opts.binningMap;
     this.cfg = cfg;
+    // Python's ONNX agent refuses the layout right after reading the config, before the
+    // temperature shape; `Agent.load` already checked it in the loader, this covers a cfg passed in.
+    refuseUnsupportedOptionLayout(cfg);
     this.maxLen = Number(cfg.max_len ?? 512);
     this.headMaxLen = Number(cfg.head_max_len ?? 192);
     this.tok = opts.tok ?? defaultTokenizer();
     const bmapRaw = cfg.binning_map;
     this.binningMap = bmapRaw !== undefined && bmapRaw !== null ? checkBinningMap(bmapRaw) : null;
-    const raw = (cfg.temperature ?? [1.0, 1.0, 1.0]) as unknown;
+    // `cfg.get("temperature", [1.0, 1.0, 1.0])`: only an absent key defaults; an explicit null is refused below.
+    const raw = (cfg.temperature === undefined ? [1.0, 1.0, 1.0] : cfg.temperature) as unknown;
     this.temperatureRaw = raw;
     // The decode indexes this by question type, so refuse any other shape here, as Python's
     // Agent.__init__ does (#502): a short list silently fell back to 1.0 per missing type.
     if (!Array.isArray(raw) || raw.length !== 3) {
-      throw new Error(`Incompatible model: temperature must be a list of 3 floats, got ${JSON.stringify(raw)}`);
+      // Python: "Incompatible model: %r temperature must be a list of 3 floats, got %r" with
+      // model_id_or_path first. A directly constructed Agent has no id, so it reads as None.
+      throw new Error(
+        `Incompatible model: ${pyRepr(opts.modelIdOrPath ?? null)} temperature must be a list of 3 floats, ` +
+          `got ${pyRepr(raw)}`,
+      );
     }
     const rawList: unknown[] = raw;
     this.temperature = rawList.map((t) => clampTemperature(t));
@@ -1123,6 +1139,7 @@ export class Agent extends HookRegistry {
     }
     return new Agent({
       provider, tok, cfg, revision, lang_temperatures: opts?.lang_temperatures, calibration: opts?.calibration,
+      modelIdOrPath: modelDirOrRepo,
     });
   }
 }

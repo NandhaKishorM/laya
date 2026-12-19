@@ -694,7 +694,9 @@ export class Router extends HookRegistry {
     scan?: LongPredictOptions,
   ): Promise<RoutedResult | RoutedLongResult> {
     if (state === null || state === undefined) {
-      throw new TypeError("state must not be None; pass a string, dict, or list");
+      // Python's Router names its media keywords here even though laya-ts has none, so a caller
+      // matching on the reference's text sees the same message (laya/router.py).
+      throw new TypeError("state must not be None; pass a string, dict, or list (or image=, audio=, video=)");
     }
     if (typeof questions !== "object" || questions === null || Array.isArray(questions)) {
       throw new TypeError(

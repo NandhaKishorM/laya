@@ -1,5 +1,6 @@
 /** ONNX session shim: Node (onnxruntime-node) + browser (onnxruntime-web).
  * Lazy imports only — unit tests with a fake provider never touch onnxruntime. */
+import { refuseUnsupportedOptionLayout } from "./common.js";
 
 /** Opt-in reviewed commit SHAs of the published checkpoints (mirror of laya/revisions.py).
  * They are not applied implicitly, so existing Hub/offline caches keep working. */
@@ -409,6 +410,8 @@ export async function loadNodeBundle(
       `Incompatible model: ${JSON.stringify(modelDirOrRepo)} does not contain 'rl_agent_config.json'.`,
     );
   }
+  // As Python's ONNX agent does right after reading the config, before any graph is opened.
+  refuseUnsupportedOptionLayout(cfg);
   let tokenizerJson: unknown | null = null;
   for (const candidate of TOKENIZER_CANDIDATES) {
     try {
@@ -479,6 +482,7 @@ export async function loadWebBundle(
     if ((e as Error)?.name === "AbortError") throw e;
     throw new Error(`Incompatible model: ${JSON.stringify(repoOrUrl)} does not contain 'rl_agent_config.json'.`);
   }
+  refuseUnsupportedOptionLayout(cfg);
   opts?.onProgress?.(1, 2, "rl_agent_config.json");
   let tokenizerJson: unknown | null = null;
   for (const candidate of TOKENIZER_CANDIDATES) {

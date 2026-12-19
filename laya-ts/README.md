@@ -389,7 +389,7 @@ const traced = await router.predictBatch(requests, null, {
 // per request even when the batch fails.
 ```
 
-Python's `sort_by_length` grouping is not ported yet.
+`sortByLength` (Python's `sort_by_length`) sorts each window of eight batches by the longest encoded question row. It needs a `batchSize` above 1 and below the number of states, and results keep input order. `Router.predictBatch` forwards it and fills `opts.diagnostics.sort_by_length` (`groups`, `reordered`, `smallest`, `largest`). `batchSize` must be an integer (`true`, `2.5` and `"3"` throw `batch_size must be an integer count of states, got ...`); `null`, `0` and negatives mean no cap.
 
 ## Shortlist (many labels)
 

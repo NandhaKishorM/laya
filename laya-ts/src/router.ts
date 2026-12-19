@@ -202,6 +202,19 @@ export interface PredictBatchOptions {
   minConfidence?: PredictOptions["minConfidence"];
   /** Python parity alias for minConfidence. */
   min_confidence?: PredictOptions["min_confidence"];
+  /**
+   * Forwarded to every `Agent.predictBatch` call, so each question group pads to a shorter maximum
+   * (see `PredictOptions.sortByLength`). Results keep input order. Dropped for an Agent-like object
+   * that only implements `systemOne`.
+   */
+  sortByLength?: boolean;
+  /**
+   * Receives `sort_by_length: { groups, reordered, smallest, largest }` once the batch has run:
+   * how many question groups reached an agent, how many of those could reorder, and the smallest
+   * and largest group size (`null` until a group ran). Untouched when `sortByLength` is false or
+   * the batch is empty or fails.
+   */
+  diagnostics?: Record<string, unknown> | null;
 }
 
 /**
@@ -966,6 +979,7 @@ export class Router extends HookRegistry {
    * gates this call the same way: validated on the entry line, before anything routes or loads,
    * and applied to every request's answers before its `onPredictEnd` runs. A batch is not a
    * second-class entry point for it -- an audit hook on either path sees the same marker.
+   * `opts.sortByLength` and `opts.diagnostics` are Python's `sort_by_length` and `diagnostics`.
    */
   async predictBatch(
     requests: BatchRequest[],
@@ -994,6 +1008,12 @@ export class Router extends HookRegistry {
     }
 
     const results: (RoutedResult | null)[] = new Array(requests.length).fill(null);
+    // The per-group sort outcome, kept only for a caller that asked for it (Python #1111).
+    const sortByLength = opts.sortByLength === true;
+    const sortReport: { groups: number; reordered: number; smallest: number | null; largest: number | null } | null =
+      sortByLength && opts.diagnostics !== undefined && opts.diagnostics !== null
+        ? { groups: 0, reordered: 0, smallest: null, largest: null }
+        : null;
     // `composeHooks`, not `this.hooks`: `setDefaultHooks` defaults, then installed hooks,
     // then per-call `opts.hooks`, then `opts.onPredictStart` / `opts.onPredictEnd`. The instance
     // list alone would drop every default `predict` keeps. `routeBatch` has already validated
@@ -1109,6 +1129,7 @@ export class Router extends HookRegistry {
         for (const group of questionGroups) {
           const agentOpts: {
             batchSize: number | null;
+            sortByLength?: boolean;
             maxLen?: number;
             headMaxLen?: number;
             lang?: string;
@@ -1118,6 +1139,10 @@ export class Router extends HookRegistry {
           if (group.maxLen !== null) agentOpts.maxLen = group.maxLen;
           if (group.headMaxLen !== null) agentOpts.headMaxLen = group.headMaxLen;
           if (group.lang !== null) agentOpts.lang = group.lang;
+          // Only to an agent whose `predictBatch` exists, as Python only passes the knob to a
+          // `predict_batch` that takes it.
+          const forwardsSort = sortByLength && typeof agent.predictBatch === "function";
+          if (forwardsSort) agentOpts.sortByLength = true;
           markDefaultsRan(agentOpts);
           let batchResults: SystemOneResult[];
           if (typeof agent.predictBatch === "function") {
@@ -1149,6 +1174,16 @@ export class Router extends HookRegistry {
             throw new Error(
               `internal error: Agent.predictBatch returned ${batchResults.length} results for ${group.items.length} states`,
             );
+          }
+          if (sortReport !== null) {
+            // What this group did with the knob: the agent reorders only when `batchSize` clears
+            // its own `1 < chunk < len(states)` gate over this group's states.
+            const n = group.items.length;
+            const reorders = forwardsSort && !!batchSize && batchSize > 1 && batchSize < n;
+            sortReport.groups += 1;
+            sortReport.reordered += reorders ? 1 : 0;
+            if (sortReport.smallest === null || n < sortReport.smallest) sortReport.smallest = n;
+            if (sortReport.largest === null || n > sortReport.largest) sortReport.largest = n;
           }
           for (let s = 0; s < group.items.length; s++) {
             const [i, ctx] = group.items[s];
@@ -1186,6 +1221,7 @@ export class Router extends HookRegistry {
     if (results.some((r) => r === null)) {
       throw new Error("internal error: batch execution did not produce every result");
     }
+    if (sortReport !== null) opts.diagnostics!["sort_by_length"] = sortReport;
     return results as RoutedResult[];
   }
 

@@ -179,7 +179,12 @@ Port of the Python `laya.hooks` lifecycle. A hook is a `(ctx) => void` for `onPr
 `onPredictEnd`, or an object implementing any subset of `onPredictStart`, `onPredictEnd`,
 `onRoute`, `onLoad`, `onEvict`, `onError`. A hook may be `async`: it is awaited, in order, before the
 call continues, and a rejection follows `hooksRaise` like a thrown error. `onRoute` runs inside the
-synchronous `route()`, so it is not awaited and a rejection there is only logged:
+synchronous `route()`, so it is not awaited and a rejection there is only logged.
+
+`hooksTimeout` (seconds; on the Router or per call on `predict`, `predictLong`, `predictBatch`, `route`,
+`routeBatch`) bounds each awaited hook. A per-call value replaces the Router's and is validated even
+when no hook is installed. `route()` and `routeBatch()` are synchronous: they validate the value but
+cannot interrupt a synchronous `onRoute` hook, so only `predict`/`predictBatch` enforce it:
 
 ```ts
 const tracer = {

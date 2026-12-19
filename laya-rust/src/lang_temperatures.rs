@@ -229,7 +229,7 @@ const TEMP_BUCKETS: [&str; 12] = [
     "noul:11+",
 ];
 
-fn unreachable_bucket_names<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn unreachable_bucket_names<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut names: Vec<String> = keys
         .filter(|key| !TEMP_BUCKETS.contains(key))
         .map(str::to_string)

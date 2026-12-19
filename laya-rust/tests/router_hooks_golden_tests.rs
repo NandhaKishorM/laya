@@ -166,8 +166,10 @@ impl Hook for RouteStub {
             .split_once(':')
             .unwrap_or((&self.behaviour, ""));
         let replace = |ctx: &mut PredictContext| {
+            let model = LayaRouter::normalise_name(arg).unwrap();
             ctx.decision = Some(RouteDecision {
-                model: LayaRouter::normalise_name(arg).unwrap(),
+                model,
+                name: model.subdir().to_string(),
                 reason: format!("replaced by {}", self.name),
                 detection: None,
                 workflow: None,

@@ -1,4 +1,5 @@
 """CLI tests. No model weights are loaded: the Router is stubbed throughout."""
+import builtins
 import io
 import os
 import sys
@@ -82,6 +83,85 @@ code, out, err, stub = run_cli(["some text"], router=BrokenRouter())
 check("error: exit code 2", code == 2, "got %r" % code)
 check("error: names the failure", "could not run Laya" in err, err)
 check("error: points at the fix", "Hugging Face hub" in err, err)
+
+# --------------------------------------------------------------------- interactive session
+# The page promises exit code 2 for a handled failure, and the interactive loop has to keep it:
+# `laya < requests.txt` is a script, so the session owes the code its requests earned.
+def run_session(lines, argv, router=None):
+    """Drive the interactive loop with `lines` as what gets typed, then Ctrl-D."""
+    stub = router or StubRouter()
+    original_router, original_input = cli.make_router, builtins.input
+    typed = iter(list(lines) + [None])
+
+    def fake_input(_prompt=""):
+        item = next(typed)
+        if item is None:
+            raise EOFError
+        return item
+
+    cli.make_router = lambda args: stub
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        builtins.input = fake_input
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(argv)
+    finally:
+        cli.make_router = original_router
+        builtins.input = original_input
+    return code, out.getvalue(), err.getvalue(), stub
+
+
+class AlwaysBrokenRouter:
+    """Fails every request but counts them, so a session cut short by one is visible."""
+
+    def __init__(self):
+        self.count = 0
+
+    def route(self, state, **kwargs):
+        self.count += 1
+        raise OSError("connection failed")
+
+
+class SecondRequestFails(AlwaysBrokenRouter):
+    def route(self, state, **kwargs):
+        if self.count:
+            raise OSError("connection failed")
+        self.count += 1
+        return StubDecision()
+
+
+class FirstRequestFails(SecondRequestFails):
+    def route(self, state, **kwargs):
+        if self.count:
+            self.count += 1
+            return StubDecision()
+        self.count += 1
+        raise OSError("connection failed")
+
+
+broken = AlwaysBrokenRouter()
+code, out, err, stub = run_session(["first request", "second request"], [], router=broken)
+check("interactive: a handled failure exits 2, not 0", code == 2, "got %r" % code)
+check("interactive: a handled failure keeps the session up",
+      broken.count == 2 and "could not run Laya" in err, "%d calls, err %r" % (broken.count, err))
+
+code, out, err, stub = run_session(["first request", "second request"], [])
+check("interactive: a clean session exits 0", code == 0, "got %r" % code)
+check("interactive: a clean session routes both lines",
+      [c[0] for c in stub.route_calls] == [{"text": "first request"}, {"text": "second request"}],
+      str(stub.route_calls))
+
+mixed = SecondRequestFails()
+code, out, err, stub = run_session(["ok", "bad"], [], router=mixed)
+check("interactive: one failed request is enough for exit 2", code == 2, "got %r" % code)
+
+mixed = FirstRequestFails()
+code, out, err, stub = run_session(["bad", "ok"], [], router=mixed)
+check("interactive: a later success does not erase an earlier failure",
+      code == 2 and mixed.count == 2, "code %r, %d calls" % (code, mixed.count))
+
+code, out, err, stub = run_session(["quit"], [], router=AlwaysBrokenRouter())
+check("interactive: leaving the prompt before a request exits 0", code == 0, "got %r" % code)
 
 # --------------------------------------------------------------------- explicit flags
 code, out, err, stub = run_cli(["--model", "english", "charged twice"])
@@ -304,6 +384,17 @@ code, out, err, stub = run_batch_cli(["--batch", os.path.join(tmp, "missing.txt"
 check("batch missing file: exit 2 with a named failure",
       code == 2 and "could not read" in err, "code %r err %r" % (code, err))
 
+# read_batch_lines opens FILE with encoding="utf-8", so a non-UTF-8 file fails inside the read
+# with a UnicodeDecodeError -- a ValueError, not an OSError -- which the old `except OSError`
+# let escape as a traceback with exit 1, naming no file. It is a usage error about this file.
+bad_bytes = os.path.join(tmp, "latin1.txt")
+with open(bad_bytes, "wb") as handle:
+    handle.write(b"caf\xe9 ticket\nsecond line\n")
+code, out, err, stub = run_batch_cli(["--batch", bad_bytes])
+check("batch non-UTF-8 file: exit 2 naming the file, not a traceback",
+      code == 2 and "could not read" in err and bad_bytes in err,
+      "code %r err %r" % (code, err))
+
 code, out, err, stub = run_batch_cli(["--batch", path, "inline text"])
 check("batch: text and --batch are mutually exclusive",
       code == 2 and "not both" in err, "code %r err %r" % (code, err))
@@ -314,6 +405,29 @@ code, out, err, stub = run_batch_cli(["--batch", empty, "--predict"])
 check("batch empty file: exit 2, no calls",
       code == 2 and "no requests" in err and stub.predict_batch_calls == [],
       "code %r err %r" % (code, err))
+
+# Same BOM, one reader over: a batch file saved by a Windows editor used to send U+FEFF as the
+# first character of the first request, which the model then read as part of the text.
+bom_batch = os.path.join(tmp, "bom-requests.txt")
+with open(bom_batch, "wb") as handle:
+    handle.write(b"\xef\xbb\xbffirst ticket\nsecond ticket\n")
+code, out, err, stub = run_batch_cli(["--batch", bom_batch, "--predict"])
+requests = stub.predict_batch_calls[0][0] if stub.predict_batch_calls else []
+check("batch: a UTF-8 BOM does not become part of the first request",
+      code == 0 and [r["state"]["request"] for r in requests] == ["first ticket", "second ticket"],
+      "code %r states %r err %r" % (code, [r["state"] for r in requests], err))
+
+_bom_stdin = io.TextIOWrapper(io.BytesIO(b"\xef\xbb\xbffirst ticket\nsecond ticket\n"), encoding="utf-8")
+_original_stdin = sys.stdin
+sys.stdin = _bom_stdin
+try:
+    code, out, err, stub = run_batch_cli(["--batch", "-", "--predict"])
+finally:
+    sys.stdin = _original_stdin
+requests = stub.predict_batch_calls[0][0] if stub.predict_batch_calls else []
+check("batch -: a UTF-8 BOM on a piped stream is not part of the first request",
+      code == 0 and [r["state"]["request"] for r in requests] == ["first ticket", "second ticket"],
+      "code %r states %r err %r" % (code, [r["state"] for r in requests], err))
 
 _original_stdin = sys.stdin
 sys.stdin = io.StringIO("piped one\npiped two\n")
@@ -407,6 +521,68 @@ code, out, err, stub = run_batch_cli(["--batch", many, "--sort-by-length"])
 check("sort: batch routing is untouched by a forward-pass knob",
       code == 0 and stub.predict_batch_calls == [] and len(stub.route_batch_calls) == 1,
       "predict=%r route=%r" % (stub.predict_batch_calls, len(stub.route_batch_calls)))
+
+# #1111: the two denominators split when routing groups. Six lines that route to two checkpoints
+# reach `Agent.predict_batch` as groups of 4 and 2 with the same `--batch-size` forwarded to each,
+# so the reorder switches per group while the note used to read the file -- a batch wider than a
+# group reordered nothing, silently. This router splits the way core does and reports the per-group
+# outcome the way core now does, so the post-run note is checkable without checkpoints.
+class GroupingRouter:
+    """One agent-sized call per checkpoint group, plus core's sort report."""
+
+    def __init__(self, sizes):
+        self.sizes = sizes
+        self.calls = []
+
+    def route_batch(self, requests):
+        return [StubDecision() for _ in requests]
+
+    def predict_batch(self, requests, batch_size=None, sort_by_length=False, diagnostics=None):
+        report = {"groups": 0, "reordered": 0, "smallest": None, "largest": None}
+        start = 0
+        for size in self.sizes:
+            n = len(requests[start:start + size])
+            self.calls.append((n, batch_size, sort_by_length))
+            reorders = bool(sort_by_length and batch_size and batch_size > 1 and batch_size < n)
+            report["groups"] += 1
+            report["reordered"] += int(reorders)
+            report["smallest"] = n if report["smallest"] is None else min(report["smallest"], n)
+            report["largest"] = n if report["largest"] is None else max(report["largest"], n)
+            start += size
+        if diagnostics is not None:
+            diagnostics["sort_by_length"] = report
+        return [{"model": "laya-rl", "answers": {"difficulty": {"score": float(i)}}, "usage": {}}
+                for i in range(len(requests))]
+
+
+six = os.path.join(tmp, "six.txt")
+with open(six, "w", encoding="utf-8") as handle:
+    handle.write("one\ntwo\nthree\nfour\nfive\nsix\n")
+
+code, out, err, stub = run_batch_cli(["--batch", six, "--predict", "--batch-size", "5",
+                                      "--sort-by-length"], router=GroupingRouter([4, 2]))
+check("sort: a split batch that reorders nothing is not silent any more",
+      code == 0 and stub.calls == [(4, 5, True), (2, 5, True)]
+      and "2 of 2 batches (2-4 states)" in err,
+      "code %r calls %r err %r" % (code, stub.calls, err))
+check("sort: the per-group note does not quote the file as the denominator",
+      "1 < N < 6" not in err, err)
+
+code, out, err, stub = run_batch_cli(["--batch", six, "--predict", "--batch-size", "3",
+                                      "--sort-by-length"], router=GroupingRouter([4, 2]))
+check("sort: a batch between the group sizes says which half missed out",
+      code == 0 and "1 of 2 batches (2-4 states)" in err, "err %r" % err)
+
+code, out, err, stub = run_batch_cli(["--batch", six, "--predict", "--batch-size", "2",
+                                      "--sort-by-length"], router=GroupingRouter([3, 3]))
+check("sort: a batch below every group reorders everywhere and stays quiet",
+      code == 0 and err == "" and stub.calls == [(3, 2, True), (3, 2, True)],
+      "code %r calls %r err %r" % (code, stub.calls, err))
+
+code, out, err, stub = run_batch_cli(["--batch", six, "--predict", "--batch-size", "6",
+                                      "--sort-by-length"], router=GroupingRouter([6]))
+check("sort: one group keeps the file-wide wording, sized by the group core saw",
+      code == 0 and "1 < N < 6" in err, "err %r" % err)
 
 # A flag nobody can find is a flag nobody uses. README is where `laya --batch` and `/predict/batch`
 # are taught, so the same pages that teach `--batch-size` have to teach the grouping that makes a
@@ -526,6 +702,56 @@ code, out, err, stub = run_cli(["hi", "--questions", os.path.join(_TMP, "missing
                                router=QuestionRecorder())
 check("questions: missing file is a handled error",
       code == 2 and "no such --questions file" in err, "code %r, err %r" % (code, err))
+
+
+def write_raw(name, data):
+    path = os.path.join(_TMP, name)
+    with open(path, "wb") as handle:
+        handle.write(data)
+    return path
+
+
+# A file that is not valid JSON, not UTF-8, or nested past what json.load can read used to leak
+# out of load_questions as a bare JSONDecodeError / UnicodeDecodeError / RecursionError: the first
+# two named the fault but not the file, and RecursionError was swallowed by run()'s
+# `except (ImportError, OSError, RuntimeError)` and reported as a checkpoint/download problem --
+# a false diagnosis for a corrupt question file. Each is now a path-naming ValueError (exit 2).
+not_json_path = write_raw("not_json.json", b"{ this is not json }")
+code, out, err, stub = run_cli(["hi", "--questions", not_json_path], router=QuestionRecorder())
+check("questions: invalid JSON is exit 2 naming the file",
+      code == 2 and "not valid JSON" in err and not_json_path in err, "code %r err %r" % (code, err))
+
+non_utf8_path = write_raw("latin1.json", b'{"\xe9": {"type": "noul"}}')
+code, out, err, stub = run_cli(["hi", "--questions", non_utf8_path], router=QuestionRecorder())
+check("questions: non-UTF-8 file is exit 2 naming the file",
+      code == 2 and "not UTF-8 text" in err and non_utf8_path in err, "code %r err %r" % (code, err))
+
+# Depth past the C scanner's limit raises RecursionError, not a decode/parse error.
+deep_path = write_raw("deep.json", b"[" * 100000 + b"]" * 100000)
+code, out, err, stub = run_cli(["hi", "--questions", deep_path], router=QuestionRecorder())
+check("questions: too-deep JSON is exit 2, not a download-error message",
+      code == 2 and "nested deeper" in err and "checkpoint" not in err,
+      "code %r err %r" % (code, err))
+
+# A path that exists but is not a readable file -- here a directory -- is the same fault one step
+# further out: `open()` raises IsADirectoryError, an OSError that run()'s
+# `except (ImportError, OSError, RuntimeError)` reports as "could not run Laya" with advice to check
+# the network. It has to name the path and stay a usage error, like the three cases above.
+questions_dir = os.path.join(_TMP, "a-directory")
+os.makedirs(questions_dir, exist_ok=True)
+code, out, err, stub = run_cli(["hi", "--questions", questions_dir], router=QuestionRecorder())
+check("questions: a directory is exit 2 naming the file, not a runtime error",
+      code == 2 and "cannot be read" in err and questions_dir in err and "could not run Laya" not in err,
+      "code %r err %r" % (code, err))
+check("questions: a directory never reaches predict", stub.questions is None, str(stub.questions))
+
+# A UTF-8 BOM is what Notepad and Excel write. The other file readers in this repo open with
+# `utf-8-sig` for exactly that reason (docker/entrypoint.py, laya/train.py), but this one read
+# plain utf-8, so the BOM became U+FEFF and a valid questions file was refused as "not valid JSON".
+bom_questions = write_raw("bom-questions.json", b"\xef\xbb\xbf" + _json.dumps(INTENTS).encode("utf-8"))
+code, out, err, stub = run_cli(["hello", "--questions", bom_questions], router=QuestionRecorder())
+check("questions: a UTF-8 BOM file is read, not refused as invalid JSON",
+      code == 0 and stub.questions == INTENTS, "code %r err %r" % (code, err))
 
 code, out, err, stub = run_cli(["hi", "--questions", INTENTS_PATH, "--preset", "triage"],
                                router=QuestionRecorder())
@@ -688,9 +914,43 @@ for argv, label in ((["--predict", "hello"], "--predict"),
           code == 0 and stub.kwargs.get("min_confidence") == 0.5,
           "code %r, kwargs %r, err %r" % (code, stub.kwargs, err))
 
+# The three media flags are answering modes too -- each says "implies --predict" in its own help,
+# and `run`'s media branch calls `router.predict` with `abstention_override(args)` like every other
+# answering path. The guard used to name only the three above, so the flag was refused here even
+# though the call it would have reached forwards it.
+for flag in ("--image", "--audio", "--video"):
+    code, out, err, stub = run_cli([flag, "sample.bin", "--min-confidence", "0.5"],
+                                   router=GatedRouter(mark=False))
+    check("threshold: %s mode takes it" % flag,
+          code == 0 and stub.kwargs.get("min_confidence") == 0.5,
+          "code %r, kwargs %r, err %r" % (code, stub.kwargs, err))
+
+# And the same flags are not routing, so `--explain` has nothing to explain beside them. It used to
+# be accepted and then dropped: the media branch never reads it, so the run answered and said
+# nothing about the reasons the flag asked for.
+for flag in ("--image", "--audio", "--video"):
+    code, out, err, stub = run_cli([flag, "sample.bin", "--explain"], router=GatedRouter(mark=False))
+    check("explain: %s mode refuses it" % flag, code == 2, "got %r, err %r" % (code, err))
+    check("explain: %s refusal names the flag" % flag, "--explain" in err, err)
+    check("explain: %s nothing was answered" % flag, stub.kwargs == {}, str(stub.kwargs))
+
 code, out, err, stub = run_batch_cli(["--batch", path, "--min-confidence", "0.5"])
 check("threshold: batch routing refuses it too", code == 2 and stub.predict_batch_calls == [],
       "code %r, calls %r" % (code, stub.predict_batch_calls))
+
+# `--batch` reads text lines and never inspects media flags, so combining them used to silently
+# drop `--image`/`--audio`/`--video` (and even bypass the `--min-confidence` routing refusal).
+for flag in ("--image", "--audio", "--video"):
+    for extra, label in (([], ""), (["--min-confidence", "0.5"], " with --min-confidence"),
+                         (["--predict"], " with --predict")):
+        code, out, err, stub = run_batch_cli(["--batch", path, flag, "sample.bin"] + extra)
+        check("batch + %s%s: refused with exit 2" % (flag, label), code == 2,
+              "got %r, out %r, err %r" % (code, out, err))
+        check("batch + %s%s: error names --batch and media flag" % (flag, label),
+              "--batch" in err and flag in err, err)
+        check("batch + %s%s: makes no router calls" % (flag, label),
+              stub.route_batch_calls == [] and stub.predict_batch_calls == [],
+              "route=%r predict=%r" % (stub.route_batch_calls, stub.predict_batch_calls))
 
 
 class ThresholdBatchRouter(BatchRouter):

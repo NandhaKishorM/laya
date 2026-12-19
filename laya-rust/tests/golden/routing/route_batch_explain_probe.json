@@ -1,0 +1,527 @@
+[
+  {
+    "label": "empty",
+    "router_kwargs": {},
+    "requests": [],
+    "decisions": []
+  },
+  {
+    "label": "order_with_detection",
+    "router_kwargs": {},
+    "requests": [
+      {
+        "state": "I was charged twice, please refund.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "Please review the error and send me the details of this and what you would like to do.\nEu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": {
+          "note": "Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. Please review the error and send me the details of this and what you would like to do. ",
+          "body": "žluťoučký kůň úpěl ďábelské ódy"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": {
+          "body": "मुझसे दो बार शुल्क लिया गया और मैं वापसी चाहता हूँ"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "12345",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      }
+    ],
+    "decisions": [
+      {
+        "model": "english",
+        "reason": "English Latin text",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": "en",
+          "is_english": true,
+          "language_undecided": false,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "language_evidence",
+            "source": null
+          }
+        },
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Eu nao consigo entrar na minha conta, por favor me ajude ago'); the English checkpoint cannot read it",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": "pt",
+          "is_english": false,
+          "language_undecided": false,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+          "diagnostic": {
+            "stage": "segment",
+            "reason": "named_segment",
+            "source": {
+              "leaf_index": 0,
+              "path": [],
+              "line": 2
+            }
+          }
+        },
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "Latin script, language not identified but 0% non-English letters; not safe for the English checkpoint",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": null,
+          "is_english": false,
+          "language_undecided": true,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "value",
+            "reason": "diacritic_value",
+            "source": {
+              "leaf_index": 1,
+              "path": [
+                "body"
+              ],
+              "line": 1
+            }
+          }
+        },
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "non-Latin script (devanagari, 100% of letters); the English checkpoint cannot read it",
+        "detection": {
+          "script": "devanagari",
+          "script_profile": {
+            "devanagari": 1.0
+          },
+          "language": null,
+          "is_english": false,
+          "language_undecided": true,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 1.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "non_latin_script",
+            "source": null
+          }
+        },
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "no letters detected in state; using default (multilingual)",
+        "detection": {
+          "script": "unknown",
+          "script_profile": {},
+          "language": null,
+          "is_english": true,
+          "language_undecided": true,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "no_letters",
+            "source": null
+          }
+        },
+        "workflow": null
+      }
+    ]
+  },
+  {
+    "label": "overrides_skip_detection",
+    "router_kwargs": {},
+    "requests": [
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "task": "typed_decisions"
+      },
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "lang": "en"
+      },
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "lang_guess": "ro"
+      },
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "lang": "C"
+      }
+    ],
+    "decisions": [
+      {
+        "model": "english",
+        "reason": "explicit model='english'",
+        "detection": null,
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "Latin script but language looks like 'pt', not English",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": "pt",
+          "is_english": false,
+          "language_undecided": false,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "language_evidence",
+            "source": null
+          }
+        },
+        "workflow": null
+      },
+      {
+        "model": "typed-decisions",
+        "reason": "explicit task='typed_decisions'",
+        "detection": null,
+        "workflow": null
+      },
+      {
+        "model": "english",
+        "reason": "explicit lang='en'",
+        "detection": null,
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "lang_guess: the caller identified this as non-English text",
+        "detection": null,
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "Latin script but language looks like 'pt', not English",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": "pt",
+          "is_english": false,
+          "language_undecided": false,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "language_evidence",
+            "source": null
+          }
+        },
+        "workflow": null
+      }
+    ]
+  },
+  {
+    "label": "workflow_and_detection",
+    "router_kwargs": {
+      "auto_task_detection": true
+    },
+    "requests": [
+      {
+        "state": {
+          "body": "I was charged twice"
+        },
+        "questions": {
+          "action": {
+            "type": "noul",
+            "instructions": "x"
+          },
+          "category": {
+            "type": "noul",
+            "instructions": "x"
+          },
+          "churn_risk": {
+            "type": "noul",
+            "instructions": "x"
+          },
+          "needs_human": {
+            "type": "noul",
+            "instructions": "x"
+          },
+          "urgency": {
+            "type": "noul",
+            "instructions": "x"
+          }
+        }
+      },
+      {
+        "state": {
+          "body": "I was charged twice"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "Eu nao consigo entrar na minha conta, por favor me ajude agora.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      }
+    ],
+    "decisions": [
+      {
+        "model": "typed-decisions",
+        "reason": "question ids match the 'customer_service' typed-decisions workflow",
+        "detection": null,
+        "workflow": "customer_service"
+      },
+      {
+        "model": "english",
+        "reason": "English Latin text",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": "en",
+          "is_english": true,
+          "language_undecided": false,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "language_evidence",
+            "source": null
+          }
+        },
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "Latin script but language looks like 'pt', not English",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1.0
+          },
+          "language": "pt",
+          "is_english": false,
+          "language_undecided": false,
+          "diacritic_rate": 0.0,
+          "non_latin_fraction": 0.0,
+          "mixed_segment": null,
+          "diagnostic": {
+            "stage": "whole_state",
+            "reason": "language_evidence",
+            "source": null
+          }
+        },
+        "workflow": null
+      }
+    ]
+  },
+  {
+    "label": "installed_lang_guess",
+    "router_kwargs": {
+      "lang_guess": "ro"
+    },
+    "requests": [
+      {
+        "state": "Care este ora in Tokyo?",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "Care este ora in Tokyo?",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "lang_guess": "und"
+      }
+    ],
+    "decisions": [
+      {
+        "model": "multilingual",
+        "reason": "Router(lang_guess=...): the caller identified this as non-English text",
+        "detection": null,
+        "workflow": null
+      },
+      {
+        "model": "multilingual",
+        "reason": "Router(lang_guess=...): the caller identified this as non-English text",
+        "detection": null,
+        "workflow": null
+      }
+    ]
+  }
+]

@@ -109,9 +109,18 @@ describe("optionBucket & resolveMinConfidence", () => {
     expect(optionBucket({ type: "choice", probabilities: eleven })).toBe("choice:11+");
 
     expect(optionBucket({ type: "score", probabilities: { "1": 0.3, "2": 0.3, "3": 0.4 } })).toBe("score:3-5");
+    expect(optionBucket({ type: "choice", probabilities: {} })).toBeNull();
+    expect(optionBucket({ type: "score", probabilities: {} })).toBeNull();
+    expect(optionBucket({ type: "noul", probabilities: {} })).toBe("noul:2");
     expect(optionBucket({ type: "noul" })).toBe("noul:2");
     expect(optionBucket({ type: "text" })).toBeNull();
     expect(optionBucket({ type: "choice" })).toBeNull();
+  });
+
+  it("uses the default threshold for an empty probabilities object", () => {
+    const answer = { type: "choice", probabilities: {}, answer_confidence: 0.5 };
+    flagLowConfidence([{ answers: { q: answer } }] as any, { "choice:2": 0.9, default: 0.1 });
+    expect(answer).not.toHaveProperty("low_confidence");
   });
 
   it("resolves per-bucket thresholds with default and unconfigured fallback", () => {
@@ -132,7 +141,7 @@ describe("optionBucket & resolveMinConfidence", () => {
 });
 
 describe("flagLowConfidence", () => {
-  it("is a no-op when minConfidence is 0.0", () => {
+  it("does not flag clean answers when minConfidence is 0.0", () => {
     const sample = [
       {
         answers: {
@@ -142,6 +151,87 @@ describe("flagLowConfidence", () => {
     ];
     flagLowConfidence(sample as any, 0.0);
     expect(sample[0].answers.q1).not.toHaveProperty("low_confidence");
+  });
+
+  it("clears stale low_confidence flag when re-evaluated with a more permissive threshold (#910)", () => {
+    const sample = [
+      {
+        answers: {
+          intent: { choice: "refund", answer_confidence: 0.8 },
+        },
+      },
+    ];
+    const ans = sample[0].answers.intent as any;
+
+    flagLowConfidence(sample as any, 0.9);
+    expect(ans.low_confidence).toBe(true);
+
+    flagLowConfidence(sample as any, 0.5);
+    expect(ans).not.toHaveProperty("low_confidence");
+  });
+
+  it("clears stale low_confidence flag when re-evaluated at minConfidence 0.0 (#910)", () => {
+    const sample = [
+      {
+        answers: {
+          intent: { choice: "refund", answer_confidence: 0.8 },
+        },
+      },
+    ];
+    const ans = sample[0].answers.intent as any;
+
+    flagLowConfidence(sample as any, 0.9);
+    expect(ans.low_confidence).toBe(true);
+
+    // 0.0 is the most permissive threshold: it marks no answer and clears any earlier marker
+    flagLowConfidence(sample as any, 0.0);
+    expect(ans).not.toHaveProperty("low_confidence");
+  });
+
+  it("clears stale low_confidence flag when there is no usable confidence to gate on", () => {
+    const sample = [
+      {
+        answers: {
+          q_missing: { choice: "a", low_confidence: true },
+          q_nan: { choice: "b", answer_confidence: NaN, low_confidence: true },
+          q_inf: { choice: "c", answer_confidence: Infinity, low_confidence: true },
+          q_bool: { choice: "d", answer_confidence: true, low_confidence: true },
+          q_str: { choice: "e", answer_confidence: "0.9", low_confidence: true },
+        },
+      },
+    ];
+    flagLowConfidence(sample as any, 0.5);
+    for (const key of ["q_missing", "q_nan", "q_inf", "q_bool", "q_str"]) {
+      expect((sample[0].answers as any)[key]).not.toHaveProperty("low_confidence");
+    }
+  });
+
+  // Python's `_gate_confidence` is the reference. Two rules there are easy to lose, and both
+  // were measured against `laya.confidence.flag_low_confidence` on the same inputs:
+  //
+  //   1. the fallback to `confidence` is taken whenever `answer_confidence` is not a usable
+  //      number, not only when it is absent or null. NaN, Infinity and a bool all take it.
+  //   2. a number outside [0, 1] is still a number, so it is compared rather than discarded.
+  //      A negative `answer_confidence` is below every threshold, 0.0 included, and one above
+  //      1 clears every threshold. Reading out-of-range as "nothing to gate on" would clear a
+  //      marker Python sets.
+  it("gates on the same number Python's _gate_confidence picks", () => {
+    const cases: Array<[string, Record<string, unknown>, number, boolean]> = [
+      ["unusable answer_confidence falls back to confidence", { answer_confidence: NaN, confidence: 0.3 }, 0.5, true],
+      ["and clears when that fallback passes", { answer_confidence: NaN, confidence: 0.9, low_confidence: true }, 0.5, false],
+      ["Infinity takes the fallback too", { answer_confidence: Infinity, confidence: 0.3 }, 0.5, true],
+      ["a bool is not a confidence, so it takes the fallback", { answer_confidence: true, confidence: 0.3 }, 0.5, true],
+      ["null still takes the fallback", { answer_confidence: null, confidence: 0.3 }, 0.5, true],
+      ["a negative confidence is below every threshold", { answer_confidence: -0.1 }, 0.5, true],
+      ["including exactly 0.0", { answer_confidence: -0.1 }, 0.0, true],
+      ["above 1 clears every threshold", { answer_confidence: 1.5, low_confidence: true }, 0.5, false],
+      ["no usable number anywhere clears", { answer_confidence: NaN, confidence: NaN, low_confidence: true }, 0.5, false],
+    ];
+    for (const [label, answer, threshold, flagged] of cases) {
+      const held = { ...answer };
+      flagLowConfidence([{ answers: { q: held } }] as any, threshold);
+      expect((held as any).low_confidence === true, label).toBe(flagged);
+    }
   });
 
   it("flags answers where answer_confidence falls below threshold", () => {

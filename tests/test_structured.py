@@ -2,6 +2,7 @@
 
 Run: python tests/test_structured.py
 """
+import inspect
 import os
 import sys
 
@@ -75,6 +76,27 @@ check("map/nullable boolean remains noul",
       questions_from_json_schema({"type": "object", "properties": {"a": {"type": ["null", "boolean"]}}})["a"]["type"],
       "noul")
 
+for value in (True, False):
+    for constraint in ({"enum": [value]}, {"const": value}):
+        schema = {"type": "object", "properties": {"flag": {"type": "boolean", **constraint}}}
+        question = questions_from_json_schema(schema)["flag"]
+        case = "boolean singleton %r" % constraint
+        label = "true" if value else "false"   # the JSON spelling, not str(value)
+        check("map/%s is a choice" % case, question["type"], "choice")
+        check("map/%s has only the allowed option" % case,
+              question.get("criteria"), {label: None})
+        projected = answers_to_json({"flag": {"type": "choice", "choice": label}}, schema)
+        check_true("project/%s preserves its boolean value" % case, projected["flag"] is value)
+
+for options in ([True, False], [False, True]):
+    schema = {"type": "object", "properties": {"flag": {"enum": options}}}
+    check("map/two boolean options %r remain noul" % options,
+          questions_from_json_schema(schema)["flag"]["type"], "noul")
+    for probability, value in ((0.2, False), (0.8, True)):
+        projected = answers_to_json({"flag": {"type": "noul", "noul": probability}}, schema)
+        check_true("project/boolean options %r with noul %s" % (options, probability),
+                   projected["flag"] is value)
+
 
 # --------------------------------------------------------------- projection
 ANSWERS = {
@@ -106,6 +128,138 @@ for score, want in ((0, 3), (2.4, 5), (4, 7)):
     got = answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA)["x"]
     check("project/score with no probabilities honours minimum (score=%r)" % score, got, want)
 
+# A level index past the field's own levels is no usable answer, the same way a choice naming none
+# of the field's options is no usable answer: the field is omitted. `minimum + idx` used to be
+# returned unchecked, so a score of 99 on this five-level field came back as 102 -- a value the
+# schema being projected onto forbids, handed to a caller whose next step is to validate against
+# that same schema.
+for score in (5, 99, -1, -0.6, 4.6):
+    check("project/score outside the field's levels is omitted (score=%r)" % score,
+          answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA), {})
+
+# The highest-probability reported index can fall outside the field's levels too.
+check("project/score probabilities past the levels are omitted",
+      answers_to_json({"x": {"type": "score",
+                             "probabilities": {"0": 0.0, "1": 0.0, "2": 0.0,
+                                               "3": 0.0, "4": 0.1, "5": 0.9}}},
+                      SEVERITY_SCHEMA), {})
+check("project/score probabilities within the levels still project",
+      answers_to_json({"x": {"type": "score",
+                             "probabilities": {"0": 0.0, "1": 0.0, "2": 0.1,
+                                               "3": 0.0, "4": 0.9}}},
+                      SEVERITY_SCHEMA), {"x": 7})
+for probabilities, expected in (
+    ({"2": 0.1, "4": 0.9}, {"x": 7}),
+    ({4: 0.5, 2: 0.5}, {"x": 5}),
+    ({"5": 1.0}, {}),
+):
+    check("project/score probabilities use reported level indices (%r)" % probabilities,
+          answers_to_json({"x": {"type": "score", "probabilities": probabilities}}, SEVERITY_SCHEMA),
+          expected)
+
+# An answer object that carries none of the keys its branch reads gives nothing to project either.
+# The defaults read a missing `noul` as 0.0 and a missing level index as 0.0, so `{}` came back as
+# a decided `False` and as the field's `minimum` -- values a caller cannot tell apart from a decode
+# that really chose them. `choice` already omitted this case, so one field of three was omitted and
+# the other two were invented.
+EMPTY_SCHEMA = {"type": "object", "properties": {"flag": {"type": "boolean"},
+                                                 "level": {"type": "integer", "minimum": 1, "maximum": 3},
+                                                 "kind": {"enum": ["a", "b"]}}}
+check("project/empty answer objects are omitted, not invented",
+      answers_to_json({"flag": {}, "level": {}, "kind": {}}, EMPTY_SCHEMA), {})
+check("project/an empty answer beside real ones omits only itself",
+      answers_to_json({"flag": {}, "level": {"type": "score", "score": 1},
+                       "kind": {"type": "choice", "choice": "b"}}, EMPTY_SCHEMA),
+      {"level": 2, "kind": "b"})
+
+# A value the runner did report is a decision, not an absence, even at the bottom of its range:
+# these must keep projecting, which is why the test is presence (`in`) and not truthiness.
+check("project/a reported noul of 0.0 is still an answer",
+      answers_to_json({"flag": {"type": "noul", "noul": 0.0}}, EMPTY_SCHEMA), {"flag": False})
+check("project/a reported level index of 0 is still an answer",
+      answers_to_json({"level": {"type": "score", "score": 0}}, EMPTY_SCHEMA), {"level": 1})
+
+# A payload that does not read as a finite number is no usable answer either. `noul` and `score`
+# read their field through `float()`, so a null, list, mapping or non-numeric string crashed the
+# whole projection with a raw TypeError/ValueError, while a NaN compared to 0.5 silently decided
+# the boolean as False. Omitting it is the same rule a missing key follows; values `float()`
+# reads (numeric text with underscores or non-ASCII decimal digits, a bool) still project.
+PAYLOAD_SCHEMA = {"type": "object", "properties": {
+    "flag": {"type": "boolean"},
+    "level": {"type": "integer", "minimum": 1, "maximum": 5},
+}}
+UNREADABLE_PAYLOADS = (None, "", "0x10", "false", [], [0.7], {}, float("nan"), float("inf"))
+for _i, _payload in enumerate(UNREADABLE_PAYLOADS):
+    check("project/unreadable noul payload %d is omitted" % _i,
+          answers_to_json({"flag": {"type": "noul", "noul": _payload}}, PAYLOAD_SCHEMA), {})
+    check("project/unreadable score payload %d is omitted" % _i,
+          answers_to_json({"level": {"type": "score", "score": _payload}}, PAYLOAD_SCHEMA), {})
+    check("project/unreadable probability payload %d is omitted" % _i,
+          answers_to_json({"level": {"type": "score", "probabilities": {"0": _payload}}},
+                          PAYLOAD_SCHEMA), {})
+check("project/noul numeric text is a decision",
+      answers_to_json({"flag": {"type": "noul", "noul": "1_0"}}, PAYLOAD_SCHEMA), {"flag": True})
+check("project/noul bool payload is a decision",
+      answers_to_json({"flag": {"type": "noul", "noul": True}}, PAYLOAD_SCHEMA), {"flag": True})
+check("project/score arabic-indic text is a level",
+      answers_to_json({"level": {"type": "score", "score": "\u0661"}}, PAYLOAD_SCHEMA), {"level": 2})
+check("project/score bool payload is a level",
+      answers_to_json({"level": {"type": "score", "score": True}}, PAYLOAD_SCHEMA), {"level": 2})
+check("project/score probability numeric text is a level",
+      answers_to_json({"level": {"type": "score", "probabilities": {"0": "1_0"}}},
+                      PAYLOAD_SCHEMA), {"level": 1})
+check("project/score probability bool payload is a weight",
+      answers_to_json({"level": {"type": "score", "probabilities": {"0": True}}},
+                      PAYLOAD_SCHEMA), {"level": 1})
+check("project/truthy non-mapping probabilities is omitted",
+      answers_to_json({"level": {"type": "score", "probabilities": "0", "score": 1}},
+                      PAYLOAD_SCHEMA), {})
+
+# A runner that reports a field as something other than an answer object -- a bare string, number
+# or list -- gives nothing to project. `apply_confidence_gate` already skips a non-dict answer
+# (confidence.py:298); the projection read `.get` off one and raised AttributeError, crashing the
+# whole result. It now omits the field, exactly as an absent answer does.
+malformed = dict(ANSWERS, department="oops", urgency=None, needs_human=["not", "an", "answer"])
+partial = answers_to_json(malformed, SCHEMA)
+check_true("project/non-dict answers are omitted, not fatal",
+           "department" not in partial and "urgency" not in partial
+           and "needs_human" not in partial)
+check("project/valid fields still project beside a non-dict one", partial["priority"], 2)
+check("project/all answers non-dict yields no values",
+      answers_to_json({"department": 5, "urgency": "x"}, SCHEMA), {})
+
+# A choice naming none of the field's options is no usable answer either: the field is omitted,
+# like a non-dict answer, instead of the raw label passing through as the value. The passthrough
+# let a {"const": false} schema return the string "true" -- a value the schema forbids.
+CONST_SCHEMA = {"type": "object", "properties": {"flag": {"const": False}}}
+check("project/off-option choice is omitted, not passed through",
+      answers_to_json({"flag": {"type": "choice", "choice": "true"}}, CONST_SCHEMA), {})
+check("project/off-option choice beside a valid one",
+      answers_to_json({"flag": {"type": "choice", "choice": "true"}, **ANSWERS},
+                      {"type": "object", "properties": {**SCHEMA["properties"], "flag": {"const": False}}}),
+      values)
+check("project/choice answer without a choice key is omitted",
+      answers_to_json({"flag": {"type": "choice"}}, CONST_SCHEMA), {})
+check_true("project/on-option const choice still projects its value",
+           answers_to_json({"flag": {"type": "choice", "choice": "false"}}, CONST_SCHEMA)["flag"] is False)
+check_true("project/boolean choice value matches the JSON-spelled label",
+           answers_to_json({"flag": {"type": "choice", "choice": True}},
+                           {"type": "object", "properties": {"flag": {"const": True}}})["flag"] is True)
+
+# The missing-key guard must discriminate: without it, _choice_label(answer.get("choice")) reads a
+# missing key as None and produces "null", so a malformed answer would select the null option of a
+# nullable enum. A missing key must stay omitted while an explicit "null" -- the wire spelling of a
+# selected null option, since the engine only ever emits a criteria key as a string -- still
+# matches, and a JSON null choice (hand-written answers only; the server never emits one) matches
+# the same option, exactly as the TS port's String(null) has always done.
+NULLABLE_SCHEMA = {"type": "object", "properties": {"x": {"enum": ["a", None]}}}
+check("project/choice answer without a choice key does not match the null option",
+      answers_to_json({"x": {"type": "choice"}}, NULLABLE_SCHEMA), {})
+check_true("project/explicit 'null' choice still matches the null option",
+           answers_to_json({"x": {"type": "choice", "choice": "null"}}, NULLABLE_SCHEMA)["x"] is None)
+check_true("project/JSON null choice matches the null option",
+           answers_to_json({"x": {"type": "choice", "choice": None}}, NULLABLE_SCHEMA)["x"] is None)
+
 
 # --------------------------------------------------------------- rejections
 def _bad(schema):
@@ -130,11 +284,27 @@ check_raises("reject/unbounded number", SchemaError,
              _bad({"type": "object", "properties": {"a": {"type": "integer", "minimum": 0}}}))
 check_raises("reject/score too wide", SchemaError,
              _bad({"type": "object", "properties": {"a": {"type": "integer", "minimum": 0, "maximum": 100}}}))
+# A JSON boolean is not an integer scale bound. `bool` subclasses `int`, so `isinstance(True, int)` is
+# true and a `minimum`/`maximum` of `true`/`false` used to slip through and silently become 1/0 -- even
+# though the same guard rejects `"0"` (str) and `1.5` (float). Refuse them on the same message.
+for bool_bound in ({"minimum": True, "maximum": 3}, {"minimum": 1, "maximum": False},
+                   {"minimum": False, "maximum": True}, {"minimum": True, "maximum": True}):
+    check_raises("reject/boolean score bound %r" % bool_bound, SchemaError,
+                 _bad({"type": "object", "properties": {"a": {"type": "integer", **bool_bound}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"type": "integer", "minimum": True, "maximum": 3}}})
+except SchemaError as exc:
+    check("reject/boolean bound names the field and the integer rule", str(exc),
+          "properties.x: a numeric field needs integer 'minimum' and 'maximum' to become a score")
+# Positive control: a real integer bound still maps to a score scale (the guard is not over-strict).
+check("accept/integer score bounds unchanged",
+      questions_from_json_schema({"type": "object", "properties": {"x": {"type": "integer", "minimum": 1, "maximum": 3}}})
+      ["x"]["criteria"], ["1", "2", "3"])
 check_raises("reject/too many properties", SchemaError,
              _bad({"type": "object", "properties": {("p%d" % i): {"type": "boolean"} for i in range(33)}}))
 check_raises("reject/too many options", SchemaError,
              _bad({"type": "object", "properties": {"a": {"type": "string", "enum": ["v%d" % i for i in range(33)]}}}))
-for colliding in ([1, "1"], [None, "null"], [True, "True"]):
+for colliding in ([1, "1"], [None, "null"], [True, "true"]):
     check_raises("reject/colliding enum %r" % colliding, SchemaError,
                  _bad({"type": "object", "properties": {"x": {"enum": colliding}}}))
 try:
@@ -142,6 +312,50 @@ try:
 except SchemaError as exc:
     check("reject/colliding enum names the field", str(exc),
           "properties.x: enum values produce duplicate choice labels")
+# Repeated enum values must be rejected for booleans as they are for other labels.
+for repeated in ([True, False, True], [False, True, False], [True, False, False, True],
+                 [True, True], [False, False], ["a", "b", "a"]):
+    check_raises("reject/repeated enum value %r" % (repeated,), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"enum": repeated}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"enum": [True, False, True]}}})
+except SchemaError as exc:
+    check("reject/repeated boolean enum names the field and the same rule", str(exc),
+          "properties.x: enum values produce duplicate choice labels")
+# Distinct two-valued boolean enums still map to a noul in either order.
+for honest in ([True, False], [False, True]):
+    check("accept/two-valued boolean enum %r is still a noul" % (honest,),
+          questions_from_json_schema({"type": "object", "properties": {"x": {"enum": honest}}})
+          ["x"]["type"], "noul")
+# A JSON 'enum' is an array. A bare scalar used to leak TypeError from len(), and a bare string
+# silently split into per-character options; both must now raise a SchemaError naming the path.
+for scalar in (5, 1.5, True, None, "abc"):
+    check_raises("reject/non-array enum %r" % (scalar,), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"enum": scalar}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"enum": "abc"}}})
+except SchemaError as exc:
+    check("reject/non-array enum names the field and type", str(exc),
+          "properties.x: 'enum' must be an array of values, got str")
+# The same guard the `allOf` branch already applies to its wrapper, `anyOf`/`oneOf` did not: a
+# non-array union leaked `TypeError: 'int' object is not iterable` (and a `bool`, which subclasses
+# `int`, leaked `TypeError: 'bool' object is not iterable`) instead of the path-naming SchemaError
+# the module raises for every other malformed property. Both must now reject as an unsupported schema.
+for nonarray in (3, 1.5, True, False):
+    check_raises("reject/non-array union %s %r" % ("anyOf", nonarray), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"anyOf": nonarray}}}))
+    check_raises("reject/non-array union %s %r" % ("oneOf", nonarray), SchemaError,
+                 _bad({"type": "object", "properties": {"x": {"oneOf": nonarray}}}))
+try:
+    questions_from_json_schema({"type": "object", "properties": {"x": {"anyOf": 3}}})
+except SchemaError as exc:
+    check("reject/non-array union names the field and shows the schema", str(exc),
+          "properties.x: unsupported schema {'anyOf': 3}")
+# Positive control: a real one-non-null-branch union still unwraps (the guard is not over-strict).
+check("accept/optional anyOf still maps",
+      questions_from_json_schema(
+          {"type": "object", "properties": {"x": {"anyOf": [{"type": "boolean"}, {"type": "null"}]}}}
+      )["x"]["type"], "noul")
 check_raises("reject/non-object root", SchemaError, _bad({"type": "array"}))
 check_raises("reject/empty properties", SchemaError, _bad({"type": "object", "properties": {}}))
 
@@ -169,6 +383,59 @@ check("decide/details confidence", details.confidence["department"], 0.9)
 check("decide/details noul probabilities", details.probabilities["needs_human"], {"false": 0.2, "true": 0.8})
 check("decide/details usage", details.usage, {"input_tokens": 1, "output_tokens": 0})
 check("decide/details routing", details.routing, {"model": "english"})
+
+# The same non-dict answer reaches decide through a runner, not only through answers_to_json:
+# `decide` projects onto the schema and builds the DecisionResult from the very same answer objects
+# the confidence gate walks. Before the fix both `decide` and `return_details` raised AttributeError
+# on a field whose answer was not a dict.
+mixed_answers = dict(ANSWERS, department="oops")
+runner = FakeRunner(mixed_answers)
+out = decide(runner, "some state", schema=SCHEMA)
+check_true("decide/non-dict answer omits the field, rest intact",
+           "department" not in out and out["urgency"] == 2 and out["needs_human"] is True)
+details = decide(FakeRunner(mixed_answers), "some state", schema=SCHEMA, return_details=True)
+check_true("decide/details a non-dict answer reports no confidence",
+           "department" not in details.confidence and "department" not in details.probabilities)
+check("decide/details valid answers still report confidence beside it",
+       details.confidence["needs_human"], 0.8)
+
+# The same rule reaches the detail maps: `confidence` and `noul` are read through `float()` there
+# too, so a null or a hex string crashed `decide(..., return_details=True)` while the missing key
+# defaulted to 0.0. The default is now the answer for an unreadable payload as well, and a numeric
+# string Python's `float()` reads still reports its value.
+NULL_DETAILS = decide(FakeRunner({"flag": {"type": "noul", "noul": None, "confidence": None}}),
+                      "some state", schema={"type": "object", "properties": {
+                          "flag": {"type": "boolean"}}}, return_details=True)
+check("details/unreadable noul projects no value", NULL_DETAILS.values, {})
+check("details/unreadable confidence defaults to 0.0", NULL_DETAILS.confidence["flag"], 0.0)
+check("details/unreadable noul reports a missing payload's pair",
+      NULL_DETAILS.probabilities["flag"], {"false": 1.0, "true": 0.0})
+HEX_DETAILS = decide(FakeRunner({"flag": {"type": "noul", "noul": 0.5, "confidence": "0x10"}}),
+                     "some state", schema={"type": "object", "properties": {
+                         "flag": {"type": "boolean"}}}, return_details=True)
+check("details/hex confidence is not read as 16", HEX_DETAILS.confidence["flag"], 0.0)
+TEXT_DETAILS = decide(FakeRunner({"flag": {"type": "noul", "noul": 0.5, "confidence": "1_0"}}),
+                      "some state", schema={"type": "object", "properties": {
+                          "flag": {"type": "boolean"}}}, return_details=True)
+check("details/numeric text confidence is read like float()", TEXT_DETAILS.confidence["flag"], 10.0)
+
+# An off-option choice is omitted from the projected VALUES but kept in the detail maps: unlike a
+# non-dict entry (omitted from all four), it is a real answer the model gave, and its confidence
+# and probabilities are what diagnose the mismatch. The TS port's detailsOf does the same.
+OFF_OPTION = {
+    "flag": {"type": "choice", "choice": "true", "confidence": 0.9, "answer_confidence": 0.9,
+             "probabilities": {"false": 0.1, "true": 0.9}},
+    "dept": {"type": "choice", "choice": "billing", "confidence": 0.8, "answer_confidence": 0.8,
+             "probabilities": {"billing": 0.8, "sales": 0.2}},
+}
+OFF_OPTION_SCHEMA = {"type": "object", "properties": {
+    "flag": {"const": False}, "dept": {"enum": ["billing", "sales"]}}}
+off_det = decide(FakeRunner(OFF_OPTION), "s", schema=OFF_OPTION_SCHEMA, return_details=True)
+check("decide/off-option choice omitted from values", off_det.values, {"dept": "billing"})
+check("decide/off-option choice keeps confidence", off_det.confidence["flag"], 0.9)
+check("decide/off-option choice keeps answer_confidence", off_det.answer_confidence["flag"], 0.9)
+check("decide/off-option choice keeps probabilities",
+      off_det.probabilities["flag"], {"false": 0.1, "true": 0.9})
 
 runner = FakeRunner({"a": {"type": "noul", "noul": 0.9, "confidence": 0.9}})
 out = decide(runner, "s", questions={"a": {"type": "noul", "instructions": "?"}})
@@ -334,11 +601,58 @@ check("batch/projection matches decide", outs[0], decide(FakeRunner(ANSWERS), "x
 check("batch/per-state values", outs[1],
       {"department": "sales", "urgency": 0, "needs_human": False, "priority": 1})
 
-# kwargs are forwarded to predict_batch (batch_size, model, hooks, ...)
+# Call-level keywords ride through to predict_batch -- but only the ones a real runner declares.
+# `lang`/`max_len` are Agent- and ONNXAgent-side keywords, so they are valid here for the Agent
+# convention and are per-request keys for the Router convention below. `model=` is only the second.
 batch_runner = FakeBatchRunner(BATCH_ANSWERS)
-decide_batch(batch_runner, STATES, schema=SCHEMA, batch_size=4, model="english")
+decide_batch(batch_runner, STATES, schema=SCHEMA, batch_size=4, lang="en")
 check("batch/forwards predict kwargs", batch_runner.calls[0]["kwargs"],
-      {"batch_size": 4, "model": "english"})
+      {"batch_size": 4, "lang": "en"})
+
+# No runner takes model= as a call-level keyword: the docstring used to list it among the keywords
+# forwarded to predict_batch, and this suite used to assert that forwarding -- against a fake whose
+# **kwargs absorbs anything. Bound against the real signatures instead, which loads no checkpoint.
+from laya.agent import Agent  # noqa: E402
+from laya.onnx_agent import ONNXAgent  # noqa: E402
+from laya.structured import _ROUTER_REQUEST_KEYS  # noqa: E402
+
+for _cls in (Agent, ONNXAgent, laya.Router):
+    check_raises("batch/%s.predict_batch rejects model=" % _cls.__name__, TypeError,
+                 lambda _cls=_cls: inspect.signature(_cls.predict_batch).bind(
+                     None, STATES, {}, model="english"))
+check_true("batch/model is one of the router's per-request keys",
+           "model" in _ROUTER_REQUEST_KEYS)
+
+
+class StrictAgentRunner:
+    """An ``Agent``-shaped ``predict_batch``: the keywords it names and no ``**kwargs`` to swallow
+    the rest. That is what makes ``model=`` an error a caller meets, not a silent extra argument."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def predict_batch(self, states, questions, batch_size=None, lang=None, hooks=None):
+        self.calls.append({"states": list(states), "kwargs": {"batch_size": batch_size,
+                                                             "lang": lang, "hooks": hooks}})
+        return [{"answers": self.answers[s], "routing": {"model": "english"}} for s in states]
+
+
+# Only half of the asymmetry is new here: `decide_batch` gives a Router-like runner the opposite
+# answer, because it copies `model=` onto every request instead of passing it as a keyword, and main
+# already pins that as "batch/router model= reaches a registered checkpoint".
+try:
+    decide_batch(StrictAgentRunner(BATCH_ANSWERS), STATES, schema=SCHEMA, model="english")
+    _model_error = None
+except TypeError as _e:
+    _model_error = str(_e)
+check("batch/agent-like decide_batch rejects model=",
+      "'model'" in (_model_error or ""), True)
+_strict = StrictAgentRunner(BATCH_ANSWERS)
+check("batch/agent-like decide_batch keeps the keywords it does declare",
+      decide_batch(_strict, STATES, schema=SCHEMA, batch_size=4, lang="en"), outs)
+check("batch/and the declared keywords reach predict_batch as keywords",
+      _strict.calls[0]["kwargs"], {"batch_size": 4, "lang": "en", "hooks": None})
 
 # return_details: one DecisionResult per state with the usual fields
 details = decide_batch(FakeBatchRunner(BATCH_ANSWERS), STATES, schema=SCHEMA, return_details=True)
@@ -494,6 +808,22 @@ try:
     })
     check("pydantic/instance", (ticket.department, ticket.urgency, ticket.needs_human),
           ("support", 1, True))
+
+    class BooleanLiterals(pydantic.BaseModel):
+        enabled: Literal[True]
+        disabled: Literal[False]
+
+    literal_questions = questions_from_pydantic(BooleanLiterals)
+    check("pydantic/true literal has one option", literal_questions["enabled"].get("criteria"),
+          {"true": None})
+    check("pydantic/false literal has one option", literal_questions["disabled"].get("criteria"),
+          {"false": None})
+    literals = answer_to_pydantic(BooleanLiterals, {
+        "enabled": {"type": "choice", "choice": "true"},
+        "disabled": {"type": "choice", "choice": "false"},
+    })
+    check_true("pydantic/boolean literals preserve their values",
+               literals.enabled is True and literals.disabled is False)
 except ImportError:
     PASS.append("pydantic/skipped (not installed)")
 
@@ -537,6 +867,45 @@ check("nullable/oneOf enum is a choice",
 check_raises("nullable/two real branches rejected", SchemaError,
              _bad({"type": "object",
                    "properties": {"a": {"anyOf": [{"type": "boolean"}, {"type": "integer"}]}}}))
+# Unsupported union members must not be dropped as if they were the null branch.
+for unsupported in (True, False, 3, 1.5, "x", None, [{"type": "boolean"}]):
+    for key in ("anyOf", "oneOf"):
+        check_raises("reject/unsupported union branch %s %r" % (key, unsupported), SchemaError,
+                     _bad({"type": "object",
+                           "properties": {"a": {key: [unsupported, {"type": "boolean"}]}}}))
+# Check the second position and the null branch too.
+check_raises("reject/union branch that is not a schema, in second position", SchemaError,
+             _bad({"type": "object", "properties": {"a": {"anyOf": [{"type": "boolean"}, True]}}}))
+check_raises("reject/union of a non-schema and the null branch", SchemaError,
+             _bad({"type": "object", "properties": {"a": {"anyOf": [True, {"type": "null"}]}}}))
+check_raises("reject/union of only a non-schema", SchemaError,
+             _bad({"type": "object", "properties": {"a": {"anyOf": [True]}}}))
+try:
+    questions_from_json_schema(
+        {"type": "object", "properties": {"a": {"anyOf": [True, {"type": "boolean"}]}}})
+except SchemaError as exc:
+    check("reject/a non-schema union branch names the path and shows the branch", str(exc),
+          "properties.a: unsupported schema {'anyOf': [True, {'type': 'boolean'}]}")
+# Existing unsupported cases and supported Optional[...] forms keep their behavior.
+try:
+    questions_from_json_schema({"type": "object", "properties": {"a": {"anyOf": True}}})
+except SchemaError as exc:
+    check("reject/non-array union is still the unsupported-schema rejection", str(exc),
+          "properties.a: unsupported schema {'anyOf': True}")
+try:
+    questions_from_json_schema(
+        {"type": "object", "properties": {"a": {"anyOf": [{"type": "boolean"}, {"type": "integer"}]}}})
+except SchemaError as exc:
+    check("reject/two real branches still report the count", str(exc),
+          "properties.a: only 'Optional[...]' unions (one non-null branch) are supported, got 2")
+check("accept/Optional[bool] still maps after the branch guard", nq["flag"]["type"], "noul")
+check("accept/Optional[Literal] still maps after the branch guard", nq["dept"]["type"], "choice")
+check("accept/Optional[int] still maps after the branch guard", nq["score"]["type"], "score")
+check("accept/Optional[ref] still maps after the branch guard",
+      questions_from_json_schema(
+          {"type": "object", "$defs": {"D": {"enum": ["x", "y"]}},
+           "properties": {"a": {"anyOf": [{"$ref": "#/$defs/D"}, {"type": "null"}]}}}
+      )["a"]["type"], "choice")
 
 
 # --------------------------------------------------------------- local $ref (pydantic Enum)
@@ -614,6 +983,36 @@ check("ref/recursion through Optional is rejected", _ref_error({"$ref": "#/$defs
       "properties.a: $ref '#/$defs/Maybe' is recursive; flatten the schema")
 check("ref/an object definition is a nested object", _ref_error({"$ref": "#/$defs/Node"}),
       "properties.a: nested objects are not supported; flatten the schema")
+
+# RFC 6901 escapes `/` as `~1` and `~` as `~0`; `~01` must decode to `~1`.
+ESCAPED_REFS = {
+    "type": "object",
+    "$defs": {
+        "a/b": {"enum": ["a", "b"]},
+        "a~b": {"enum": ["c", "d"]},
+        "~1": {"enum": ["tilde-one"]},
+        "/": {"enum": ["slash"]},
+    },
+    "properties": {
+        "slashed": {"$ref": "#/$defs/a~1b"},
+        "tilded": {"$ref": "#/$defs/a~0b"},
+        "ordered": {"$ref": "#/$defs/~01"},
+    },
+}
+eq = questions_from_json_schema(ESCAPED_REFS)
+check("ref/escape '~1' resolves a name holding '/'", eq["slashed"]["type"], "choice")
+check("ref/escape '~1' keeps the definition's options", list(eq["slashed"]["criteria"]), ["a", "b"])
+check("ref/escape '~0' resolves a name holding '~'", list(eq["tilded"]["criteria"]), ["c", "d"])
+check("ref/'~01' decodes to '~1', not to '/'", list(eq["ordered"]["criteria"]), ["tilde-one"])
+check("ref/escapes resolve under #/definitions/ too",
+      list(questions_from_json_schema(
+          {"type": "object", "definitions": {"a/b": {"enum": ["a", "b"]}},
+           "properties": {"a": {"$ref": "#/definitions/a~1b"}}}
+      )["a"]["criteria"]), ["a", "b"])
+# Missing escaped names remain rejected, with the original ref in the error.
+check("ref/an escaped name that is absent is still rejected", _ref_error({"$ref": "#/$defs/no~1such"}),
+      "properties.a: $ref '#/$defs/no~1such' does not resolve to an entry of this schema's '$defs' or "
+      "'definitions'")
 
 try:
     import enum

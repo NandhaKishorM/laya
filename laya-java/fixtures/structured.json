@@ -260,6 +260,80 @@
       ]
     },
     {
+      "case": "const-false-is-a-one-option-choice",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "off": {
+            "const": false
+          }
+        }
+      },
+      "questions": {
+        "off": {
+          "type": "choice",
+          "instructions": "What is `off`?",
+          "criteria": {
+            "false": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "off",
+          "kind": "choice",
+          "options": [
+            [
+              "false",
+              false
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "mixed-enum-labels-a-boolean-as-json",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ans": {
+            "enum": [
+              true,
+              "maybe"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "ans": {
+          "type": "choice",
+          "instructions": "What is `ans`?",
+          "criteria": {
+            "true": null,
+            "maybe": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "ans",
+          "kind": "choice",
+          "options": [
+            [
+              "true",
+              true
+            ],
+            [
+              "maybe",
+              "maybe"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
       "case": "integer-is-a-score",
       "schema": {
         "type": "object",
@@ -1186,6 +1260,150 @@
             [
               "3",
               3
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "ref-pointer-token-unescapes-a-slash",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/$defs/a~1b"
+          }
+        },
+        "$defs": {
+          "a/b": {
+            "enum": [
+              "a",
+              "b"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "p": {
+          "type": "choice",
+          "instructions": "What is `p`?",
+          "criteria": {
+            "a": null,
+            "b": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "p",
+          "kind": "choice",
+          "options": [
+            [
+              "a",
+              "a"
+            ],
+            [
+              "b",
+              "b"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "ref-pointer-token-unescapes-a-tilde",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/definitions/a~0b"
+          }
+        },
+        "definitions": {
+          "a~b": {
+            "enum": [
+              "c",
+              "d"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "p": {
+          "type": "choice",
+          "instructions": "What is `p`?",
+          "criteria": {
+            "c": null,
+            "d": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "p",
+          "kind": "choice",
+          "options": [
+            [
+              "c",
+              "c"
+            ],
+            [
+              "d",
+              "d"
+            ]
+          ],
+          "minimum": null
+        }
+      ]
+    },
+    {
+      "case": "ref-pointer-token-decodes-tilde-one-first",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "p": {
+            "$ref": "#/$defs/~01"
+          }
+        },
+        "$defs": {
+          "~1": {
+            "enum": [
+              "x",
+              "y"
+            ]
+          },
+          "/": {
+            "enum": [
+              "slash",
+              "other"
+            ]
+          }
+        }
+      },
+      "questions": {
+        "p": {
+          "type": "choice",
+          "instructions": "What is `p`?",
+          "criteria": {
+            "x": null,
+            "y": null
+          }
+        }
+      },
+      "plan": [
+        {
+          "name": "p",
+          "kind": "choice",
+          "options": [
+            [
+              "x",
+              "x"
+            ],
+            [
+              "y",
+              "y"
             ]
           ],
           "minimum": null
@@ -2208,7 +2426,39 @@
       }
     },
     {
-      "case": "choice-unknown-label-falls-back-to-the-label",
+      "case": "choice-json-null-selects-the-null-option",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "enum": [
+              "gold",
+              null
+            ]
+          }
+        }
+      },
+      "answers": {
+        "tier": {
+          "type": "choice",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "choice": null,
+          "probabilities": {
+            "gold": 0.2,
+            "null": 0.8
+          }
+        }
+      },
+      "values": {
+        "tier": null
+      }
+    },
+    {
+      "case": "choice-unknown-label-is-omitted",
       "schema": {
         "type": "object",
         "properties": {
@@ -2235,8 +2485,66 @@
           }
         }
       },
+      "values": {}
+    },
+    {
+      "case": "const-false-projects-to-false",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "off": {
+            "const": false
+          }
+        }
+      },
+      "answers": {
+        "off": {
+          "type": "choice",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "choice": "false",
+          "probabilities": {
+            "false": 1.0
+          }
+        }
+      },
       "values": {
-        "code": "99"
+        "off": false
+      }
+    },
+    {
+      "case": "mixed-enum-true-label-projects-to-the-boolean",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ans": {
+            "enum": [
+              true,
+              "maybe"
+            ]
+          }
+        }
+      },
+      "answers": {
+        "ans": {
+          "type": "choice",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "choice": "true",
+          "probabilities": {
+            "true": 0.9,
+            "maybe": 0.1
+          }
+        }
+      },
+      "values": {
+        "ans": true
       }
     },
     {
@@ -2462,6 +2770,93 @@
       "values": {
         "n": 0
       }
+    },
+    {
+      "case": "score-level-past-maximum-is-omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      },
+      "answers": {
+        "n": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 99.0,
+          "probabilities": {},
+          "legend": {}
+        }
+      },
+      "values": {}
+    },
+    {
+      "case": "score-negative-level-is-omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      },
+      "answers": {
+        "n": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": -2.0,
+          "probabilities": {},
+          "legend": {}
+        }
+      },
+      "values": {}
+    },
+    {
+      "case": "score-oversized-probabilities-past-levels-is-omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      },
+      "answers": {
+        "n": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 4.0,
+          "probabilities": {
+            "0": 0.05,
+            "1": 0.05,
+            "2": 0.05,
+            "3": 0.05,
+            "4": 0.8
+          },
+          "legend": {}
+        }
+      },
+      "values": {}
     },
     {
       "case": "noul-exactly-half-is-true",
@@ -2732,6 +3127,61 @@
     }
   ],
   "refusals": [
+    {
+      "case": "enum-of-one-boolean-twice",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "flag": {
+            "enum": [
+              true,
+              true
+            ]
+          }
+        }
+      },
+      "error": "properties.flag: enum values produce duplicate choice labels"
+    },
+    {
+      "case": "anyof-with-a-boolean-schema-branch",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "anyOf": [
+              {
+                "enum": [
+                  "a",
+                  "b"
+                ]
+              },
+              true
+            ]
+          }
+        }
+      },
+      "error": "properties.x: unsupported schema {'anyOf': [{'enum': ['a', 'b']}, True]}"
+    },
+    {
+      "case": "oneof-with-a-null-literal-branch",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "oneOf": [
+              {
+                "enum": [
+                  "a",
+                  "b"
+                ]
+              },
+              null
+            ]
+          }
+        }
+      },
+      "error": "properties.x: unsupported schema {'oneOf': [{'enum': ['a', 'b']}, None]}"
+    },
     {
       "case": "free-string",
       "schema": {
@@ -3204,7 +3654,7 @@
           }
         }
       },
-      "error": "properties.x: only 'Optional[...]' unions (one non-null branch) are supported, got 0"
+      "error": "properties.x: unsupported schema {'anyOf': 'abc'}"
     },
     {
       "case": "truthy-non-array-anyof-with-a-oneof-to-shadow",
@@ -3226,7 +3676,31 @@
           }
         }
       },
-      "error": "properties.x: only 'Optional[...]' unions (one non-null branch) are supported, got 0"
+      "error": "properties.x: unsupported schema {'anyOf': {'a': 1}, 'oneOf': [{'type': 'boolean'}, {'type': 'null'}]}"
+    },
+    {
+      "case": "truthy-non-array-anyof-number",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "anyOf": 5
+          }
+        }
+      },
+      "error": "properties.x: unsupported schema {'anyOf': 5}"
+    },
+    {
+      "case": "truthy-non-array-oneof-boolean",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "oneOf": true
+          }
+        }
+      },
+      "error": "properties.x: unsupported schema {'oneOf': True}"
     },
     {
       "case": "top-level-is-null",

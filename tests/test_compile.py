@@ -379,6 +379,50 @@ def test_cuda_graph_step_marks_each_forward_and_releases_after_failure():
             raise AssertionError("unsupported CUDA graph step API accepted")
 
 
+def _warmup_shapes_submitted(max_len, shapes):
+    """What `Agent.warmup` hands `_infer` for `shapes`, with no model and no weights."""
+    agent = Agent.__new__(Agent)
+    agent.cfg = {"max_len": max_len}
+    agent.tok = SimpleNamespace(cls_token_id=1)
+    agent.device = torch.device("cpu")
+    submitted = []
+
+    def record(b):
+        submitted.append((b["input_ids"].shape[0], b["input_ids"].shape[1],
+                          int(b["marker_pos"].max()), b["marker_mask"].shape[1]))
+        for key in ("attention_mask",):
+            assert b[key].shape == b["input_ids"].shape, key
+        return None
+
+    agent._infer = record
+    assert agent.warmup(shapes=shapes) >= 0.0
+    return submitted
+
+
+def test_warmup_never_submits_a_row_wider_than_max_len():
+    # The ceiling the docstring promises was applied before the `markers + 2` floor rather than
+    # after it, so `max(markers + 2, min(tokens, max_len))` let a wide-marker shape walk through
+    # it. Measured on a checkpoint with max_len=64, `warmup(shapes=[(1, 64, 64)])` submitted a
+    # 66-token row -- and against a checkpoint whose position table is max_len wide the forward
+    # raised "The expanded size of the tensor (66) must match the existing size (64)".
+    assert _warmup_shapes_submitted(64, [(1, 64, 64)]) == [(1, 64, 62, 62)]
+    # Every marker position still has to land inside the row it is handed.
+    for max_len in (8, 64, 512):
+        for shape in [(1, 1, 1), (2, 4, 400), (1, 10_000, 3), (3, 64, 62), (1, 7, max_len + 10)]:
+            rows, tokens, markers, mask = _warmup_shapes_submitted(max_len, [shape])[0]
+            assert rows == shape[0], shape
+            assert tokens <= max_len, (max_len, shape, tokens)
+            assert markers < tokens, (max_len, shape, markers, tokens)
+            assert mask >= 1, (max_len, shape)
+
+
+def test_warmup_default_shapes_are_unchanged_by_the_ceiling():
+    # The shipped `WARMUP_SHAPES` fit inside any real `max_len`, so the fix must not move them;
+    # a `max_len` narrower than a shape still narrows that shape, as it always did.
+    assert _warmup_shapes_submitted(512, None) == [(1, 64, 3, 3), (4, 128, 5, 5)]
+    assert _warmup_shapes_submitted(64, None) == [(1, 64, 3, 3), (4, 64, 5, 5)]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

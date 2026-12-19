@@ -9,8 +9,12 @@
 | `tilelang` | fused TileLang kernels, 16-bit weights, one CUDA graph per bucket   | CUDA, `laya[fast]`, bf16/fp16 |
 | `onnx`     | ONNX Runtime via `laya.onnx_agent.ONNXAgent` (the explicit CPU option, its own class) | `laya[onnx]`, an exported model |
 
-`auto` picks per device: CUDA -> `tilelang` when tilelang imports and the encoder is a
-ModernBERT-family model (the shipped checkpoints), else `compile`; CPU and MPS -> `eager`.
+`auto` resolves through `auto_policy`, which answers `eager` before it looks at the device whenever
+the accelerated forwards cannot take the agent's input layout -- `Agent.parallel_options`, a
+checkpoint whose config sets `option_layout: "parallel"`, whose masks only the stock forward reads.
+Otherwise it picks per device: CUDA -> `tilelang` when tilelang imports, the encoder is a
+ModernBERT-family model (the shipped checkpoints) and `agent.dtype` is `bfloat16` or `float16`,
+else `compile`; CPU and MPS -> `eager`.
 Every backend honours `agent.dtype`, and one that cannot run falls back to `eager` with one
 `RuntimeWarning`; `strict=True` raises instead. See `laya.backends.base` for the contract and
 the padding policy.

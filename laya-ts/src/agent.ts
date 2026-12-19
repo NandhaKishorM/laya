@@ -4,24 +4,33 @@ import {
   applyBinningMap,
   buildQuestionPrefix,
   checkBinningMap,
+  choiceEntries,
   clampTemperature,
   collateItems,
   collapsedOptions,
   confidenceFromProbs,
   answerConfidence,
   checkMinConfidence,
-  flagLowConfidence,
+  applyConfidenceGate,
   renderCriterion,
   renderOptions,
   sequenceWithState,
   serializeState,
+  setOwn,
   softmax,
   tempBucket,
+  unpermuteProbs,
+  warnUnreachableTemperatureBuckets,
+  round4 as r4,
 } from "./common.js";
-import type { BinningMap, MinConfidence, OptionStats, SequenceStats } from "./common.js";
+import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
 import type { Batch, SessionProvider } from "./providers.js";
+import type { OptionStabilityReport } from "./option-stability.js";
+import { predictLong, recordLongResults, finishLongResults, isLongCall, type LongPredictOptions, type LongResult } from "./predict-long.js";
+import { pyRepr, readCalibrationPayload, temperatureRejected, type CalibrationPayload } from "./common.js";
+export type { LongPredictOptions, LongResult, LongUsage, LongAnswer, LongWindow } from "./predict-long.js";
 import { encodeWithData, parseTokenizerJson, type TokenizerLike } from "./tokenizer.js";
-import { decide, type DecideOptions, type DecisionResult } from "./structured.js";
+import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
 import {
   HookRegistry,
   PredictContext,
@@ -30,8 +39,9 @@ import {
   defaultsAlreadyRan,
   dispatchAsync,
   normaliseHooks,
+  validateHooksTimeout,
   type HookArg,
-  type PredictHook,
+  type PredictHookArg,
 } from "./hooks.js";
 
 export const QTYPES: Record<string, number> = { choice: 0, score: 1, noul: 2 };
@@ -55,6 +65,9 @@ export interface ChoiceAnswer {
   answer_confidence: number;
   action: ActionInfo;
   low_confidence?: boolean;
+  abstention?: GateState;
+  abstention_threshold?: number;
+  reliability?: OptionStabilityReport;
 }
 
 export interface ScoreAnswer {
@@ -66,6 +79,8 @@ export interface ScoreAnswer {
   answer_confidence: number;
   action: ActionInfo;
   low_confidence?: boolean;
+  abstention?: GateState;
+  abstention_threshold?: number;
 }
 
 export interface NoulAnswer {
@@ -75,6 +90,8 @@ export interface NoulAnswer {
   answer_confidence: number;
   action: ActionInfo;
   low_confidence?: boolean;
+  abstention?: GateState;
+  abstention_threshold?: number;
 }
 
 export type SystemAnswer = ChoiceAnswer | ScoreAnswer | NoulAnswer;
@@ -123,6 +140,16 @@ export interface AgentOptions {
   binning_map?: BinningMap | null;
   binningMap?: BinningMap | null;
   /**
+   * A parsed calibration file, as Python's `Agent.save_calibration` writes it (`JSON.parse` the
+   * file and pass the value). Installed last, as Python's `load_calibration` is: its
+   * `temperature`, `temperature_by_options` and `binning_map` replace the checkpoint's and any
+   * given above, a file with no `binning_map` clears the map, and language overrides keep the
+   * checkpoint's temperatures. A bad shape or binning value throws with Python's message; an
+   * unusable temperature is clamped with a warning. The version-2 checkpoint identity check is
+   * not made: this port is not given the model id it compares.
+   */
+  calibration?: unknown;
+  /**
    * Per-language temperature overrides, keyed by language code; keys are normalised to
    * their base subtag (`de-AT` -> `de`), matching Python `Agent(lang_temperatures=...)`.
    * Each entry may carry a `temperature` list of 3 floats (default: the base raw
@@ -134,8 +161,8 @@ export interface AgentOptions {
     { temperature?: unknown; temperature_by_options?: Record<string, unknown> } | null
   >;
   hooks?: HookArg;
-  onPredictStart?: PredictHook;
-  onPredictEnd?: PredictHook;
+  onPredictStart?: PredictHookArg;
+  onPredictEnd?: PredictHookArg;
   hooksRaise?: boolean;
   /** Timeout for each hook call in seconds (null = no limit). */
   hooksTimeout?: number | null;
@@ -150,10 +177,15 @@ export interface PredictOptions {
    */
   lang?: string | null;
   hooks?: HookArg;
-  onPredictStart?: PredictHook;
-  onPredictEnd?: PredictHook;
+  onPredictStart?: PredictHookArg;
+  onPredictEnd?: PredictHookArg;
   hooksRaise?: boolean;
-  /** Timeout for each hook call in seconds (null = no limit). */
+  /**
+   * Timeout for each hook call in seconds (null = no limit). Applies on the paths that wait for
+   * their hooks -- `Agent.systemOne`/`predict` and `Router.load`/`Router.predict`. `Router`'s batch
+   * and routing paths dispatch hooks without waiting for a promise, so a limit there is not a
+   * deadline the request can miss.
+   */
   hooksTimeout?: number | null;
   /** Per-call token-budget overrides; null = agent config. A start hook may also set them. */
   maxLen?: number | null;
@@ -168,6 +200,15 @@ export interface PredictOptions {
 
 function qidStr(qid: string): string {
   return JSON.stringify(qid);
+}
+
+/** How many options a validated question definition renders to -- `laya.agent._option_count`
+ * (`laya/agent.py:321-330`): a choice has one per criterion, a score one per level, a noul is always
+ * the pair [false, true]. */
+function optionCount(qdef: Record<string, unknown>): number {
+  if (qdef["type"] === "noul") return 2;
+  const crit = qdef["criteria"];
+  return Array.isArray(crit) || (typeof crit === "object" && crit !== null) ? Object.keys(crit).length : 0;
 }
 
 export function checkQuestion(qid: string, qdef: unknown): void {
@@ -290,6 +331,29 @@ export function checkQuestion(qid: string, qdef: unknown): void {
       );
     }
   }
+  // Slot `s` of the head's row shows option `order[s]`, so an order that is not a permutation of the
+  // option indices would either drop an option or show one twice. Python refuses it here
+  // (`laya/agent.py:1088-1099`) rather than let it reach the encoder, and the same numbers say why:
+  // the decoder un-permutes by the same list, so a short order leaves slots unmapped.
+  if (Object.hasOwn(q, "option_order")) {
+    const order = q["option_order"];
+    const n = optionCount(q);
+    const ints = Array.isArray(order)
+      // Python keeps `isinstance(i, int) and not isinstance(i, bool)`, which rejects a float option
+      // index; JavaScript has one number type, so an integral value is the closest match, and
+      // `[1.0, 0.0]` is not a value a caller can even write here.
+      ? order.filter((i) => typeof i === "number" && Number.isInteger(i))
+      : null;
+    const isPermutation =
+      ints !== null && ints.length === n &&
+      [...ints].sort((a, b) => a - b).join(",") === Array.from({ length: n }, (_, i) => i).join(",");
+    if (!isPermutation) {
+      throw new Error(
+        `question ${qidStr(qid)}: 'option_order' must be a permutation of range(${n}) -- one slot per ` +
+          `option, each option once -- got ${JSON.stringify(order)}`,
+      );
+    }
+  }
   if ("labels" in q && t !== "noul") {
     throw new Error(`question ${qidStr(qid)}: 'labels' is only supported for noul questions`);
   }
@@ -332,22 +396,36 @@ function isEmptyOverride(v: unknown): boolean {
   return Array.isArray(v) && v.length === 0; // [] -- truthy in JavaScript
 }
 
-export function toInternal(qdef: QuestionDef): { t: "choice" | "score" | "noul"; ins: string; crit: unknown; labels?: { false: string; true: string } } {
+export function toInternal(qdef: QuestionDef): InternalQ {
   const t = qdef["type"] as "choice" | "score" | "noul";
   let crit: unknown = qdef["criteria"];
   if (t === "choice" && Array.isArray(crit)) {
-    crit = Object.fromEntries(crit.map((c: unknown) => [c as string, null]));
+    const map = new Map<unknown, null>();
+    const seen = new Set<string>();
+    for (const c of crit) {
+      const k = String(c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      map.set(c, null);
+    }
+    crit = map;
   } else if (t === "noul" && crit !== null && crit !== undefined && typeof crit === "object" && !Array.isArray(crit)) {
     crit = Object.fromEntries(Object.entries(crit as Record<string, unknown>).map(([k, v]) => [String(k).toLowerCase(), v]));
   }
   let ins: unknown = qdef["instructions"];
   if (typeof ins !== "string") ins = serializeState(ins);
-  const out: { t: "choice" | "score" | "noul"; ins: string; crit: unknown; labels?: { false: string; true: string } } = {
+  const out: InternalQ = {
     t, ins: ins as string, crit,
   };
   if (t === "noul" && qdef["labels"] && typeof qdef["labels"] === "object" && !Array.isArray(qdef["labels"])) {
     const labels = qdef["labels"] as Record<string, unknown>;
     out.labels = { false: String(labels["false"]).trim(), true: String(labels["true"]).trim() };
+  }
+  // `Agent._to_internal` carries the validated order onto the internal question (`laya/agent.py:1128-1129`),
+  // which is what lets one object drive both halves: `_encodeItems` presents options in it and
+  // `_decodeRow` inverts the row back out of it.
+  if (Object.hasOwn(qdef, "option_order")) {
+    out.optionOrder = (qdef["option_order"] as number[]).map((i) => Math.trunc(Number(i)));
   }
   return out;
 }
@@ -378,10 +456,13 @@ function tokenizerFromHF(tokenizerJson: unknown): TokenizerLike | null {
     padId: data.ids.pad,
     maskToken: data.maskToken,
     encode: (text: string) => encodeWithData(data, text),
+    ...(data.decode ? { decode: data.decode } : {}),
   };
 }
 
-const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
+// Python rounds every reported field with `round(x, 4)` (laya/agent.py:1487-1527), which
+// rounds the double's own decimal expansion and breaks a real tie to even. `Math.round(v * 1e4)`
+// disagrees on 632 of 10,015 sampled values -- see `round4` in common.ts for why.
 
 export class Agent extends HookRegistry {
   hooksRaise: boolean;
@@ -410,7 +491,7 @@ export class Agent extends HookRegistry {
     // Hooks are opt-in; an unset hook list is a no-op. See hooks.ts.
     this.hooks = normaliseHooks(opts.hooks, opts.onPredictStart, opts.onPredictEnd);
     this.hooksRaise = opts.hooksRaise ?? true;
-    this.hooksTimeout = opts.hooksTimeout ?? null;
+    this.hooksTimeout = validateHooksTimeout(opts.hooksTimeout ?? null);
     const cfg = { ...(opts.cfg ?? {}) } as AgentCfg;
     if (opts.max_len !== undefined) cfg.max_len = opts.max_len;
     if (opts.head_max_len !== undefined) cfg.head_max_len = opts.head_max_len;
@@ -434,6 +515,7 @@ export class Agent extends HookRegistry {
     const rawList: unknown[] = raw;
     this.temperature = rawList.map((t) => clampTemperature(t));
     this.temperatureByOptionsRaw = (cfg.temperature_by_options ?? {}) as Record<string, unknown>;
+    warnUnreachableTemperatureBuckets(this.temperatureByOptionsRaw, "this checkpoint");
     this.temperatureByOptions = Object.fromEntries(
       Object.entries(this.temperatureByOptionsRaw).map(([k, v]) => [k, clampTemperature(v)]),
     );
@@ -447,7 +529,10 @@ export class Agent extends HookRegistry {
     ];
     const rejected: string[] = [];
     for (const [name, rawV, applied] of entries) {
-      if (Number(rawV) === applied) continue;
+      // `clampTemperature` refuses a bool and installs the neutral 1.0, and `Number(true)` is
+      // exactly that 1.0, so comparing the two numbers alone read a JSON `true` as an accepted
+      // temperature and loaded it in silence. `false` was reported only because it floats to 0.0.
+      if (!temperatureRejected(rawV, applied)) continue;
       rejected.push(`${name}=${JSON.stringify(rawV) ?? String(rawV)} -> ${applied}`);
     }
     if (rejected.length > 0) {
@@ -456,18 +541,26 @@ export class Agent extends HookRegistry {
           `using ${rejected.join(", ")}. Treat confidence from the affected entries as uncalibrated.`,
       );
     }
-    // Mirrors Agent.__init__ (agent.py): keys normalise to the base subtag, an omitted
-    // temperature defaults to the base raw temperature, and every value is clamped.
+    // Mirrors resolve_lang_temperatures (common.py): keys normalise to the base subtag, a null
+    // entry is an empty override, an omitted temperature defaults to the base raw temperature,
+    // and every clamped/replaced value in the override itself is reported once per language.
     this.langTemperatures = {};
     for (const [l, lc] of Object.entries(opts.lang_temperatures ?? {})) {
       const normL = l.split("-")[0].toLowerCase();
-      const tRaw = lc?.temperature ?? rawList;
-      if (!Array.isArray(tRaw) || tRaw.length !== 3) {
+      if (lc !== null && lc !== undefined && !isPlainDict(lc)) {
         throw new Error(
-          `Language override ${JSON.stringify(l)} temperature must be a list of 3 floats`,
+          `Language override ${JSON.stringify(l)} must be a mapping, got ${Array.isArray(lc) ? "list" : typeof lc}`,
         );
       }
-      const tboRaw: unknown = lc?.temperature_by_options;
+      const entry = lc ?? {};
+      const inherited = entry.temperature === undefined || entry.temperature === null;
+      const tRaw = inherited ? rawList : entry.temperature;
+      if (!Array.isArray(tRaw) || tRaw.length !== 3) {
+        throw new Error(
+          `Language override ${JSON.stringify(l)} temperature must be a list of 3 floats, got ${pyRepr(tRaw)}`,
+        );
+      }
+      const tboRaw: unknown = entry.temperature_by_options;
       // Python: `cfg.get("temperature_by_options") or {}`, then `isinstance(..., dict)`. So a
       // Python-falsy value is an empty override, a dict is kept, and anything else is rejected
       // naming the language. isPlainDict is the module's own mapping test, so a Map, Set or Date
@@ -480,12 +573,60 @@ export class Agent extends HookRegistry {
         );
       }
       const tboDict: Record<string, unknown> = isPlainDict(tboRaw) ? tboRaw : {};
-      this.langTemperatures[normL] = {
-        temperature: [0, 1, 2].map((i) => clampTemperature(tRaw[i])),
-        temperatureByOptions: Object.fromEntries(
-          Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
+      warnUnreachableTemperatureBuckets(tboDict, `language override ${pyRepr(l)}`);
+      const temperature = [0, 1, 2].map((i) => clampTemperature(tRaw[i]));
+      const temperatureByOptions = Object.fromEntries(
+        Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
+      );
+      // Inherited base temperatures were already reported by the checkpoint loader above.
+      const langEntries: Array<[string, unknown, number]> = [
+        ...(inherited
+          ? []
+          : [0, 1, 2].map(
+              (i) => [`temperature[${i}]`, tRaw[i], temperature[i]] as [string, unknown, number],
+            )),
+        ...Object.entries(tboDict).map(
+          ([k, v]) => [k, v, temperatureByOptions[k]] as [string, unknown, number],
         ),
-      };
+      ];
+      const langRejected = langEntries
+        .filter(([, rawV, applied]) => temperatureRejected(rawV, applied))
+        .map(([name, rawV, applied]) => `${name}=${pyRepr(rawV)} -> ${applied}`);
+      if (langRejected.length > 0) {
+        console.warn(
+          `laya: language override ${pyRepr(l)} ships invalid temperatures or values outside [${TEMP_MIN}, ${TEMP_MAX}]; ` +
+            `using ${langRejected.join(", ")}. Treat confidence from the affected entries as uncalibrated.`,
+        );
+      }
+      this.langTemperatures[normL] = { temperature, temperatureByOptions };
+    }
+    if (opts.calibration !== undefined) this.installCalibration(readCalibrationPayload(opts.calibration));
+  }
+
+  /** Python `calibrate._install_temperatures` plus the binning map, from a validated payload. */
+  private installCalibration(cal: CalibrationPayload): void {
+    this.temperatureRaw = cal.temperature;
+    this.temperature = cal.temperature.map((t) => clampTemperature(t));
+    this.temperatureByOptionsRaw = cal.temperatureByOptions;
+    warnUnreachableTemperatureBuckets(cal.temperatureByOptions, "this calibration JSON");
+    this.temperatureByOptions = Object.fromEntries(
+      Object.entries(cal.temperatureByOptions).map(([k, v]) => [k, clampTemperature(v)]),
+    );
+    (this as { binningMap: BinningMap | null }).binningMap = cal.binningMap;
+    const entries: Array<[string, unknown, number]> = [
+      ...cal.temperature.map((t, i) => [`temperature[${i}]`, t, this.temperature[i]] as [string, unknown, number]),
+      ...Object.entries(cal.temperatureByOptions).map(
+        ([k, v]) => [k, v, this.temperatureByOptions[k]] as [string, unknown, number],
+      ),
+    ];
+    const rejected = entries
+      .filter(([, raw, applied]) => temperatureRejected(raw, applied))
+      .map(([name, raw, applied]) => `${name}=${pyRepr(raw)} -> ${applied}`);
+    if (rejected.length > 0) {
+      console.warn(
+        `laya: calibration temperatures are invalid or outside [${TEMP_MIN}, ${TEMP_MAX}]; ` +
+          `using ${rejected.join(", ")}. Treat confidence from the affected entries as uncalibrated.`,
+      );
     }
   }
 
@@ -516,8 +657,8 @@ export class Agent extends HookRegistry {
       ? [...this.hooks, ...normaliseHooks(opts.hooks, opts.onPredictStart, opts.onPredictEnd)]
       : composeHooks(this.hooks, opts.hooks, opts.onPredictStart, opts.onPredictEnd);
     const raiseErrors = opts.hooksRaise ?? this.hooksRaise;
-    const hooksTimeout = opts.hooksTimeout ?? this.hooksTimeout;
-    const timeoutMs = typeof hooksTimeout === "number" ? hooksTimeout * 1000 : null;
+    const hooksTimeout = validateHooksTimeout(opts.hooksTimeout ?? this.hooksTimeout);
+    const timeoutMs = hooksTimeout === null ? null : hooksTimeout * 1000;
     const ctx = new PredictContext({
       states,
       questions: questions as Record<string, unknown>,
@@ -570,11 +711,10 @@ export class Agent extends HookRegistry {
       throw err;
     } finally {
       ctx.markElapsed();
-      if (ctx.results !== null) {
+      if (ctx.results !== null && (!isLongCall(opts) || Array.isArray(ctx.results))) {
         ctx.usage = aggregateUsage(ctx.results);
-        if (mc !== null) {
-          flagLowConfidence(ctx.results as unknown as Record<string, unknown>[], mc);
-        }
+        applyConfidenceGate(ctx.results as unknown as Record<string, unknown>[], mc);
+        recordLongResults(opts, ctx);
       }
       try {
         await dispatchAsync(active, "onPredictEnd", ctx, { raiseErrors, timeoutMs });
@@ -583,6 +723,7 @@ export class Agent extends HookRegistry {
         if (ctx.error === null) throw hookErr;
       }
     }
+    finishLongResults(opts, ctx);
     return ctx.results as unknown as SystemOneResult[];
   }
 
@@ -590,7 +731,7 @@ export class Agent extends HookRegistry {
   private _encodeItems(
     state: unknown,
     ids: string[],
-    internals: { t: "choice" | "score" | "noul"; ins: string; crit: unknown }[],
+    internals: InternalQ[],
     maxLen: number,
     headMaxLen: number,
   ): { items: { ids: number[]; markers: number[]; qtype: number }[]; nTokens: number; stats: SequenceStats[] } {
@@ -602,7 +743,7 @@ export class Agent extends HookRegistry {
     for (let qi = 0; qi < ids.length; qi++) {
       const qid = ids[qi];
       const q = internals[qi];
-      const prefix = buildQuestionPrefix(this.tok, q, maxLen, headMaxLen);
+      const prefix = buildQuestionPrefix(this.tok, q, maxLen, headMaxLen, q.optionOrder);
       const seq = sequenceWithState(
         prefix,
         stAll,
@@ -684,13 +825,19 @@ export class Agent extends HookRegistry {
       for (let s = 0; s < chunk.length; s++) {
         const answers: Record<string, SystemAnswer> = {};
         for (let qi = 0; qi < ids.length; qi++) {
-          answers[ids[qi]] = this._decodeRow(
+          setOwn(answers, ids[qi], this._decodeRow(
             logits[row] as number[],
-            (act[row] as number[]) ?? [1, 0],
+            // The action head is normalised here, at the model boundary, as `laya/agent.py`'s
+            // `_forward` (agent.py:1329) and `laya/onnx_agent.py` (onnx_agent.py:805) do: the decode
+            // layer's contract -- the Java decoder's `actionProbabilities`, and the `act` rows in
+            // `laya-java/fixtures/decode.json` -- is a probability row. Softmaxing it a second time
+            // inside `_decodeRow` reported 0.6899 for the row `[0.9, 0.1]`, where the reference
+            // reports 0.9.
+            softmax((act[row] as number[]) ?? [1, 0]),
             internals[qi],
             built[s].items[qi].markers.length,
             opts.lang ?? null,
-          );
+          ));
           row++;
         }
         // How much of the state actually reached the encoder. Truncation is a token budget, so it
@@ -720,11 +867,15 @@ export class Agent extends HookRegistry {
     return out;
   }
 
-  /** Decode one head row into the answer for its question. */
+  /**
+   * Decode one head row into the answer for its question. `actRow` is the model boundary's
+   * normalised action-probability row, so its first entry is the reported `act_probability` --
+   * exactly what `Agent._decode_answers` reads as `act[r, 0]`.
+   */
   private _decodeRow(
     logitsRow: number[],
     actRow: number[],
-    q: { t: "choice" | "score" | "noul"; ins: string; crit: unknown },
+    q: InternalQ,
     k: number,
     lang: string | null = null,
   ): SystemAnswer {
@@ -738,9 +889,13 @@ export class Agent extends HookRegistry {
       ? (langCfg.temperatureByOptions[bucket] ?? langCfg.temperature[qt] ?? 1.0)
       : (this.temperatureByOptions[bucket] ?? this.temperature[qt] ?? 1.0);
     const z = logitsRow.slice(0, k).map((v) => v / scale);
-    const p = softmax(z);
-    const actP = softmax(actRow.slice(0, Math.max(2, actRow.length)));
-    const ext = { act_probability: r4(actP[0]) };
+    // The row comes back in slot order and everything below indexes by option, so invert it
+    // here -- `p.argmax()`/`keys[best]`, `i * p[i]` and `p[1]` are all option-indexed. Same
+    // position as `laya/agent.py:1350`, immediately after the softmax.
+    const p = unpermuteProbs(softmax(z), q.optionOrder);
+    // Read, not re-normalised: the row arrives as probabilities. The `slice(0, Math.max(2, ...))`
+    // this replaces could only pad an Act row that validation had already refused for being empty.
+    const ext = { act_probability: r4(actRow[0]) };
     // Same quantity on every question type (max(p)), so callers can gate across types on
     // one number; `confidence` stays as-is for existing callers (entropy for choice/score).
     // Histogram-binning recalibration (issue #871, Python parity) recalibrates ans_raw
@@ -753,7 +908,7 @@ export class Agent extends HookRegistry {
         : ansRaw,
     );
     if (q.t === "choice") {
-      const keys = Object.keys(q.crit as Record<string, unknown>);
+      const keys = choiceEntries(q.crit).map(([k]) => k);
       let best = 0;
       for (let i = 1; i < p.length; i++) if (p[i] > p[best]) best = i;
       return {
@@ -822,6 +977,19 @@ export class Agent extends HookRegistry {
     return this._predictHooked(states, questions, opts);
   }
 
+  /** Scan overlapping token windows locally and keep each question's strongest answer.
+   * Attribution refers to the original candidate token slice; decoding and re-encoding can
+   * change its length. Confidence belongs to the winning window, not the whole document.
+   * Agent hooks wrap one batch of windows. A hook budget change is checked after inference.
+   */
+  async predictLong(
+    state: unknown,
+    questions: Record<string, QuestionDef>,
+    opts: LongPredictOptions = {},
+  ): Promise<LongResult> {
+    return predictLong(this, state, questions, opts);
+  }
+
   /**
    * Answer `state` against a JSON schema (or explicit `opts.questions`) and return typed
    * values — see `structured.ts`. Pass exactly one of `schema` or `opts.questions`; other
@@ -845,6 +1013,31 @@ export class Agent extends HookRegistry {
     return decide(this, state, schema, opts);
   }
 
+  /**
+   * Answer many states against one schema in one batched call, in input order.
+   *
+   * The throughput form of `decide`: the schema is planned once and evaluated
+   * over every state through `predictBatch` (shared forward passes, results in input order).
+   * See `structured.ts`.
+   */
+  async decideBatch(
+    states: unknown[],
+    schema: unknown,
+    opts: DecideBatchOptions & PredictOptions & { returnDetails: true },
+  ): Promise<DecisionResult[]>;
+  async decideBatch(
+    states: unknown[],
+    schema?: unknown,
+    opts?: DecideBatchOptions & PredictOptions,
+  ): Promise<Record<string, unknown>[]>;
+  async decideBatch(
+    states: unknown[],
+    schema?: unknown,
+    opts: DecideBatchOptions & PredictOptions = {},
+  ): Promise<Record<string, unknown>[] | DecisionResult[]> {
+    return decideBatch(this, states, schema, opts);
+  }
+
   static async load(
     modelDirOrRepo: string,
     opts?: {
@@ -855,6 +1048,8 @@ export class Agent extends HookRegistry {
       numThreads?: number;
       /** Per-language temperature overrides; see AgentOptions.lang_temperatures. */
       lang_temperatures?: AgentOptions["lang_temperatures"];
+      /** A parsed calibration file; see AgentOptions.calibration. */
+      calibration?: unknown;
       /** Optional commit SHA/branch/tag to fetch; omitted uses the Hub default and existing cache. */
       revision?: string | null;
       /**
@@ -925,6 +1120,8 @@ export class Agent extends HookRegistry {
         `Incompatible model: tokenizer.json is missing or invalid in ${JSON.stringify(dir)}: ${String(error)}`,
       );
     }
-    return new Agent({ provider, tok, cfg, revision, lang_temperatures: opts?.lang_temperatures });
+    return new Agent({
+      provider, tok, cfg, revision, lang_temperatures: opts?.lang_temperatures, calibration: opts?.calibration,
+    });
   }
 }

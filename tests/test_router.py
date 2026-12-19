@@ -9,6 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from laya.common import QTYPES, TEMP_MAX, TEMP_MIN, clamp_temperature, temp_bucket  # noqa: E402
 from laya.lang import analyse, detect_script, guess_latin_language, is_english, state_text  # noqa: E402
+from laya.lang import NON_EN_DIACRITIC_RATE  # noqa: E402
+from laya.lang import _non_english_segment  # noqa: E402
 from laya.router import (  # noqa: E402
     BUNDLE_REPO,
     DEFAULT_MODELS,
@@ -102,6 +104,13 @@ for label, text in [("english", "Please refund the duplicate charge"), ("hindi",
     check("analyse/keys " + label, set(analyse(text)), _KEYS)
 # A 0-0 tie between non-English stopword lists is no evidence for any of them
 check("latin_lang/zero tie invents nothing", guess_latin_language("Cât e ora acum la Tokyo"), None)
+# Plain English made of question words, auxiliaries and contractions used to match no English
+# function word at all, so it stayed undecided and took the router default (multilingual).
+for text in ["Why hasn't my card been delivered?",
+             "How long does a card delivery take?",
+             "Where should my refund show up?"]:
+    check("latin_lang/english question words " + text, guess_latin_language(text), "en")
+    check("route/english question words " + text, Router().route(text).model, "english")
 
 # Known limitation, kept visible on purpose: Romanian short enough to carry no diacritics and an
 # English function word ("in") still reads as English. A real LID model is the fix, not more
@@ -166,6 +175,10 @@ check("state_text/dict", "charged twice" in state_text({"body": "charged twice",
 check("state_text/nested", "deep" in state_text({"a": {"b": ["deep"]}}), True)
 check("state_text/list", "x" in state_text(["x", {"y": "z"}]), True)
 check("state_text/none", state_text(None), "")
+check("state_text/plain string", state_text("hello world"), "hello world")
+check("state_text/plain string budget", state_text("hello world", max_chars=5), "hello")
+check("state_text/bytes budget", state_text(b"hello world", max_chars=5), "hello")
+check("state_text/budget truncation halts", state_text(["part1", "part2", "part3"], max_chars=5), "part1")
 # keys must not drive detection: English keys around Hindi content stay non-English
 check("state_text/keys ignored",
       analyse({"subject": "नमस्ते", "body": "ग्राहक से दो बार शुल्क लिया गया"})["is_english"], False)
@@ -532,6 +545,19 @@ for label, state, segment in [
     check("mixed/routes multilingual: " + label, _r_lat.route(state).model, "multilingual")
 check("mixed/reason names the segment",
       "a line or field reads as 'pt'" in _r_lat.route(_TRACE).reason, True)
+# ...but only the segment scan fills it. `_non_english_segment` reads 4,000 characters in all across
+# every leaf, so a long English first field can leave a foreign one unread; the per-value read that
+# then catches it (#384) keeps the leaf in a local and does not report it. `mixed_segment` is None
+# here even though `language` names the field's language -- asserted rather than assumed, because a
+# future change could fill it and no caller can tell the two provenances apart otherwise.
+_BUDGET_NOTE = "Thanks for reaching out. " * 200          # 5,000 chars, first leaf, all English
+_BUDGET_BODY = "WIE SPAET IST ES IN KOELN HEUTE ABEND"
+check("mixed/segment budget exhausted before the foreign field",
+      _non_english_segment({"note": _BUDGET_NOTE, "body": _BUDGET_BODY}), None)
+check("mixed/the per-value read still names the language",
+      analyse({"note": _BUDGET_NOTE, "body": _BUDGET_BODY})["language"], "de")
+check("mixed/and leaves mixed_segment None",
+      analyse({"note": _BUDGET_NOTE, "body": _BUDGET_BODY})["mixed_segment"], None)
 # English stays English: several English lines, a short foreign sign-off, and code pasted into a request
 # (`os.path` reads as Portuguese, `round(el, 2)` as Spanish, `np.mean(na)` as Portuguese)
 for label, state in [
@@ -666,6 +692,42 @@ for text in [
     check("route/pt-br control " + text[:32], _r_lat.route(text).model, "english")
 
 
+# --------------------------------------------------------------------- short unaccented Spanish & Portuguese
+# ASCII-normalising ticket and telephony pipelines strip accents; without first-person modals,
+# possessives and unaccented function words (`puedo`, `hago`, `mis`, `estoy`, `despues`, `faco`,
+# `qual`), short Spanish and Portuguese messages stayed undecided -- and inside a structured state
+# with English boilerplate, `_non_english_segment` skipped them so the whole ticket routed english.
+for lang, text in [
+    ("es", "no puedo entrar a mi cuenta"),
+    ("es", "como hago para pedir un reembolso?"),
+    ("es", "como actualizo mis datos?"),
+    ("es", "estoy esperando desde ayer una respuesta"),
+    ("es", "con alguien por favor con quien sea"),
+    ("es", "vaya pues gracias hasta luego"),
+    ("pt", "como faco para reembolsar?"),
+    ("pt", "qual o prazo de entrega amanha?"),
+    ("pt", "eles ainda nao fizeram o estorno"),
+]:
+    check("latin_lang/short ascii " + lang + " " + text[:32], guess_latin_language(text), lang)
+    check("is_english/short ascii " + lang + " " + text[:32], is_english(text), False)
+    check("route/short ascii " + lang + " " + text[:32],
+          Router(default="english").route(text).model, "multilingual")
+    mixed = {"header": "Customer support ticket received from web form", "body": text}
+    check("route/short ascii mixed " + lang + " " + text[:32],
+          Router().route(mixed).model, "multilingual")
+# Italian elided `qual` must stay Italian, not flip to Portuguese
+check("latin_lang/italian qual stays italian",
+      guess_latin_language("qual è l'ultima notizia da rete quattro"), "it")
+# English controls must stay English
+for text in [
+    "Please send me the MIS report before tomorrow morning",
+    "I ate lunch and did not spend a dime on the trip",
+    "Do me a favor and check the solo plan settings",
+]:
+    check("is_english/short es-pt control " + text[:32], is_english(text), True)
+    check("route/short es-pt control " + text[:32], Router().route(text).model, "english")
+
+
 # --------------------------------------------------------------------- romanized Bangla
 # Bangla is often typed in Latin letters ("Banglish") when no Bengali keyboard is at hand. It has no
 # diacritics and matched no stopword list, so it was reported `is_english=True` and handed to the
@@ -702,6 +764,9 @@ for text in [
 from laya.lang import _STOP  # noqa: E402
 check("latin_lang/bn list shares no word with another list",
       sorted(w for w in _STOP.get("bn", ()) for lg, words in _STOP.items() if lg != "bn" and w in words), [])
+check("latin_lang/en list shares only in, is, as, was with another list",
+      sorted({w for w in _STOP["en"] for lg, words in _STOP.items() if lg != "en" and w in words}),
+      ["as", "in", "is", "was"])
 check("latin_lang/romanian with ei stays romanian",
       guess_latin_language("Ei nu sunt de acord cu factura, vreau o corecție"), "ro")
 
@@ -835,6 +900,16 @@ check("clamp/nan falls back to neutral", clamp_temperature(float("nan")), 1.0)
 check("clamp/inf falls back to neutral", clamp_temperature(float("inf")), 1.0)
 check("clamp/bools are not temperatures", clamp_temperature(True), 1.0)
 check("clamp/False is not a sharpening zero", clamp_temperature(False), 1.0)
+# A JSON integer wider than a double is not a temperature either. `json.load` keeps arbitrary
+# precision, so a 401-digit literal arrives as an `int` and `float()` answers it with
+# `OverflowError` -- which used to escape the clamp, and every load that calls it, after the
+# checkpoint had already been read off disk. `2 ** 1024` is the smallest power of two `float()`
+# refuses, and the same number written as a JSON *float* (`1e400`) parses as `inf`, which the
+# clamp has always answered with 1.0.
+check("clamp/wide integer falls back to neutral", clamp_temperature(10 ** 400), 1.0)
+check("clamp/negative wide integer falls back to neutral", clamp_temperature(-(10 ** 400)), 1.0)
+check("clamp/smallest unconvertible power of two", clamp_temperature(2 ** 1024), 1.0)
+check("clamp/convertible neighbor still clamps", clamp_temperature(2 ** 1023), TEMP_MAX)
 check("clamp/bounds are sane", TEMP_MIN <= 1.0 <= TEMP_MAX, True)
 # 13 options is the bucket the reported skill-router landed in
 check("clamp/13 options is the 11+ bucket", temp_bucket(QTYPES["choice"], 13), "choice:11+")
@@ -1026,6 +1101,157 @@ _load_stub(ra, "multilingual")
 check("attach/survives a later load", sorted(ra.loaded), ["english", "multilingual"])
 check("attach/still the same object", ra._agents["english"] is sentinel, True)
 check("attach/accepts aliases", stubbed_router(1).attach("en", _Stub("x")) is not None, True)
+
+
+# --------------------------------------------------------------------- run_ids per predict
+# docs/hooks/tracing.md tells a tracer to correlate a call's events by `run_id`, and claimed one
+# `Router.predict` "hands out three different `run_id`s". Three is the cold path only: `on_load` is
+# dispatched on a `PredictContext` of its own, so a call that finds its checkpoint resident -- every
+# call after the first, and `attach` fires no `on_load` -- hands out two, and a load that also evicts
+# an LRU checkpoint hands out four. The count is a property of the Router's cache rather than of
+# `predict`, so the gate runs the three cache states and then requires the page to state each
+# measured number beside the clause that earns it. Only `laya.agent.Agent` is stubbed, as above.
+import re as _re  # noqa: E402
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+
+
+class _RunIds:
+    """Records `(event, ctx.run_id)` for every Router event one call dispatches."""
+
+    def __init__(self):
+        self.seen = []
+
+    def _see(self, event, ctx):
+        self.seen.append((event, ctx.run_id))
+
+    def on_route(self, ctx):
+        self._see("on_route", ctx)
+
+    def on_load(self, ctx):
+        self._see("on_load", ctx)
+
+    def on_evict(self, ctx):
+        self._see("on_evict", ctx)
+
+    def on_predict_start(self, ctx):
+        self._see("on_predict_start", ctx)
+
+    def on_predict_end(self, ctx):
+        self._see("on_predict_end", ctx)
+
+
+def _one_predict(attach_name=None, max_loaded=2):
+    rec = _RunIds()
+    rr = Router(max_loaded=max_loaded, hooks=[rec])
+    if attach_name is not None:
+        rr.attach(attach_name, _Stub(attach_name))
+        del rec.seen[:]                    # the record starts at the call, and attach adds nothing
+    with patch("laya.agent.Agent", side_effect=lambda repo, **kw: _Stub(repo)):
+        rr.predict("I was charged twice", Q_GENERIC, model="english")
+    return rec.seen
+
+
+def _events(seen):
+    return [event for event, _ in seen]
+
+
+def _distinct(seen):
+    return len({run_id for _, run_id in seen})
+
+
+_warm = _one_predict(attach_name="english")
+_cold = _one_predict()
+_evicting = _one_predict(attach_name="multilingual", max_loaded=1)
+
+check("run_ids/attach dispatches no lifecycle event", _events(_warm),
+      ["on_route", "on_predict_start", "on_predict_end"])
+check("run_ids/a warm predict hands out two run_ids", _distinct(_warm), 2)
+check("run_ids/a cold predict adds on_load", _events(_cold)[:3],
+      ["on_route", "on_load", "on_predict_start"])
+check("run_ids/a cold predict hands out three run_ids", _distinct(_cold), 3)
+check("run_ids/an evicting cold predict adds on_evict too", _events(_evicting)[:3],
+      ["on_route", "on_evict", "on_load"])
+check("run_ids/an evicting cold predict hands out four run_ids", _distinct(_evicting), 4)
+check("run_ids/start and end share the call's run_id",
+      len({rid for e, rid in _cold if e.startswith("on_predict")}), 1)
+check("run_ids/on_route is not the prediction's run_id",
+      {rid for e, rid in _cold if e == "on_route"} == {rid for e, rid in _cold
+                                                      if e.startswith("on_predict")}, False)
+
+
+def _check_cached_usage_failure(*, tokens, start_failure=None):
+    events = []
+    end_usage = []
+
+    class Cache:
+        def on_predict_start(self, ctx):
+            events.append(("start", ctx.run_id, None))
+            ctx.skip([{"answers": [], "usage": {"input_tokens": tokens}}])
+            if start_failure is not None:
+                raise start_failure
+
+        def on_error(self, ctx):
+            events.append(("error", ctx.run_id, ctx.error))
+
+        def on_predict_end(self, ctx):
+            events.append(("end", ctx.run_id, ctx.error))
+            end_usage.append(ctx.usage)
+
+    router = Router(hooks=[Cache()], hooks_raise=True)
+    router.attach("english", _Stub("english"))
+    try:
+        router.predict("cached text", Q_GENERIC, model="english")
+    except (ValueError, RuntimeError) as error:
+        if start_failure is None:
+            check("cached usage failure propagates the parse error", type(error), ValueError)
+        else:
+            check("cached result processing preserves the start hook failure", error, start_failure)
+        check("cached usage failure runs error and end", [name for name, _, _ in events],
+              ["start", "error", "end"])
+        check("cached usage failure shares the start run_id", len({run_id for _, run_id, _ in events}), 1)
+        check("cached usage hooks receive the caller's error", [exc for _, _, exc in events],
+              [None, error, error])
+        check("end hook receives valid cached usage even on failure", end_usage,
+              [{"input_tokens": 7, "output_tokens": 0}] if tokens == 7 else [None])
+    else:
+        check("cached usage failure propagates to the caller", False, True)
+
+
+_check_cached_usage_failure(tokens="unknown")
+_check_cached_usage_failure(tokens=7, start_failure=RuntimeError("start hook failed"))
+_check_cached_usage_failure(tokens="unknown", start_failure=RuntimeError("start hook failed"))
+
+with open(os.path.join(_ROOT, "docs", "hooks", "tracing.md"), encoding="utf-8") as _trace_file:
+    _trace_page = _trace_file.read()
+check("run_ids/tracing.md keeps the run_id bullet the gate reads",
+      "**Not** shared with `on_route`" in _trace_page, True)
+_bullet = _re.sub(r"\s+", " ", _trace_page.split("**Not** shared with `on_route`", 1)[1]
+                  .split("\n- ", 1)[0])
+check("run_ids/the page states no single count for one predict",
+      _re.search(r"hands out \w+ different", _bullet) is None, True)
+# Each "N when ..." clause is read up to the next one, so a needle has to sit in exactly one of
+# them -- which is what makes the pairing a transcription check rather than a word search.
+_clauses = {}
+for _part in _re.split(r"(?=\b(?:one|two|three|four|five)\b when\b)", _bullet, flags=_re.I):
+    _m = _re.match(r"\b(one|two|three|four|five)\b when\b(.*)", _part, _re.I)
+    if _m:
+        _clauses[_m.group(2)] = _WORDS[_m.group(1).lower()]
+
+
+def _stated(needle):
+    """The count the page pairs with the clause holding `needle`, or None unless exactly one does."""
+    hits = {n for cond, n in _clauses.items() if needle in cond}
+    return hits.pop() if len(hits) == 1 else None
+
+
+check("run_ids/the page's resident clause states the measured warm count",
+      _stated("resident"), _distinct(_warm))
+check("run_ids/the page's on_load clause states the measured cold count",
+      _stated("on_load"), _distinct(_cold))
+check("run_ids/the page's on_evict clause states the measured evicting count",
+      _stated("on_evict"), _distinct(_evicting))
 
 
 # --------------------------------------------------------------------- thread safety (issue #95)
@@ -1721,6 +1947,24 @@ try:
 except TypeError:
     check("register/a source must be a path, repo or pair", True, True)
 
+# The pair half of that sentence was unchecked, and an empty one is the worst case: `register`
+# reported success, stored the spec, and `registered` / `route(model=...)` / `load()` then raised
+# `ValueError: not enough values to unpack (expected 2, got 1)` from `_split` on every later call.
+for bad_source, why in (([], "empty pair"), (["a", "b", "c"], "three parts"),
+                        ((None, None), "a pair naming no repo"),
+                        (("acme/laya-tone", 5), "a number among the parts")):
+    _r = Router()
+    try:
+        _r.register("tone", bad_source)
+        check("register/refuses %s" % why, False, True)
+    except TypeError as _e:
+        check("register/refuses %s" % why, "'tone'" in str(_e), True)
+    check("register/%s stores nothing" % why, "tone" in _r.registered, False)
+for good in (("acme/laya-tone", None), ["org/repo", "folder"], ("only-repo",)):
+    check("register/still accepts %r" % (good,),
+          Router(models={"tone": good}).registered["tone"]["source"],
+          "/".join([p for p in (good if isinstance(good, list) else list(good)) if p is not None]))
+
 # Every name-taking option accepts a registered name, the way it accepts a built-in one.
 r3 = Router(models={"papers": "/tmp/laya-papers"}, revisions={"papers": "abc123"}, default="papers",
             sha256_digests={"papers": {"model.safetensors": "a" * 64}})
@@ -2063,6 +2307,222 @@ check("near-typo/warnings-as-errors names both",
       _roll_raised is not None and "englsh" in str(_roll_raised) and "english" in str(_roll_raised), True)
 check("near-typo/warnings-as-errors leaves the router unchanged",
       (dict(_roll.models), dict(_roll.descriptions), dict(_roll.sha256_digests)), _roll_before)
+
+
+# --------------------------------------------------------------------- sort report (#1111)
+# The reorder switches per checkpoint/question group inside predict_batch, on each group's own
+# state count -- a denominator no caller outside can see, which is why the shell's old note read
+# the file and went quiet exactly when auto-routing split a batch into smaller groups. The
+# `diagnostics` out-dict hands the per-group outcome back once the batch has run. Explicit
+# `model` overrides split the batch without loading anything and `load` is stubbed, so this
+# runs with no checkpoints.
+class _SortAgent:
+    def __init__(self, name):
+        self.name = name
+        self.calls = []
+
+    def predict_batch(self, states, questions, batch_size=None, sort_by_length=False):
+        chunk = batch_size if (batch_size and batch_size > 0) else len(states)
+        self.calls.append((len(states), batch_size, sort_by_length,
+                           bool(sort_by_length and 1 < chunk < len(states))))
+        return [{"model": self.name, "answers": {}, "usage": {}} for _ in states]
+
+
+_sr = Router()
+_sr_agents = {}
+
+
+def _sr_load(name, _rr=_sr):
+    key = _rr.resolve(name)
+    if key not in _sr_agents:
+        _sr_agents[key] = _SortAgent(key)
+    return _sr_agents[key]
+
+
+_sr.load = _sr_load
+# Six requests like the issue's file: four that route to one checkpoint, two to another.
+_sr_requests = [{"state": {"body": "line %d" % i}, "questions": Q_GENERIC,
+                 "model": "english" if i < 4 else "multilingual"} for i in range(6)]
+
+_report = {}
+_sr.predict_batch(_sr_requests, batch_size=5, sort_by_length=True, diagnostics=_report)
+check("sort report/two groups, a batch wider than both reorders neither", _report,
+      {"sort_by_length": {"groups": 2, "reordered": 0, "smallest": 2, "largest": 4}})
+check("sort report/each group still got the knob and kept its own size",
+      [_sr_agents["english"].calls, _sr_agents["multilingual"].calls],
+      [[(4, 5, True, False)], [(2, 5, True, False)]])
+
+for _a in _sr_agents.values():
+    _a.calls = []
+_report = {}
+_sr.predict_batch(_sr_requests, batch_size=3, sort_by_length=True, diagnostics=_report)
+check("sort report/a batch between the group sizes reorders exactly one", _report,
+      {"sort_by_length": {"groups": 2, "reordered": 1, "smallest": 2, "largest": 4}})
+check("sort report/only the group that cleared the gate reordered",
+      [_sr_agents["english"].calls, _sr_agents["multilingual"].calls],
+      [[(4, 3, True, True)], [(2, 3, True, False)]])
+
+_report = {}
+_sr.predict_batch(_sr_requests, batch_size=2, diagnostics=_report)
+check("sort report/untouched when the knob is off", _report, {})
+
+check("sort report/results keep input order regardless",
+      [r["routing"]["model"] for r in _sr.predict_batch(_sr_requests, batch_size=3,
+                                                        sort_by_length=True)],
+      ["english"] * 4 + ["multilingual"] * 2)
+
+
+# --------------------------------------------------------------------- predict input validation (#707)
+_r_val = Router()
+for label, state, qs, exc_type, err_match in [
+    ("state is None", None, Q_GENERIC, TypeError, "state must not be None"),
+    ("questions not dict", "text", ["q"], TypeError, "questions must be a dict"),
+]:
+    try:
+        _r_val.predict(state, qs)
+        FAIL.append("predict validation/%s: should have raised %s" % (label, exc_type.__name__))
+    except exc_type as _exc:
+        check("predict validation/%s raises %s" % (label, exc_type.__name__), err_match in str(_exc), True)
+    except Exception as _exc:  # noqa: BLE001
+        FAIL.append("predict validation/%s: raised %s instead of %s: %s" %
+                    (label, type(_exc).__name__, exc_type.__name__, _exc))
+check("predict validation/failed calls loaded nothing", _r_val.loaded, [])
+
+try:
+    _r_val.route("text", ["q"])
+    FAIL.append("route validation/questions not dict: should have raised TypeError")
+except TypeError as _exc:
+    check("route validation/questions not dict raises TypeError", "questions must be a dict" in str(_exc), True)
+except Exception as _exc:  # noqa: BLE001
+    FAIL.append("route validation/questions not dict: raised %s instead of TypeError: %s" %
+                (type(_exc).__name__, _exc))
+
+
+# --------------------------------------------------------------------- Vietnamese
+# Vietnamese is a Latin-script language with no stopword list of its own, so the non-English
+# diacritic set is the only signal that keeps it off the English checkpoint -- but every
+# tone-marked Vietnamese letter (`ả`, `ạ`, `ề`, `ơ`, `ư`, ...) is a precomposed codepoint the
+# set did not hold, and it already claimed Vietnamese coverage through `đ` alone. Everyday
+# sentences carried a diacritic rate of 0.0 and routed to the English checkpoint.
+for text in [
+    "Cảm ơn bạn nhiều nhẻ",
+    "Cảm ơn bạn rất nhiều",
+    "Mình muốn hỏi về đơn hàng đã đặt",
+    "Cho tôi xin hoàn tiền cho đơn hàng này",
+    "CẢM ƠN BẠN RẤT NHIỀU",
+]:
+    check("latin/vietnamese diacritic rate " + text[:24],
+          analyse(text)["diacritic_rate"] > NON_EN_DIACRITIC_RATE, True)
+    check("is_english/vietnamese " + text[:24], is_english(text), False)
+    check("route/vietnamese " + text[:24], _r_lat.route(text).model, "multilingual")
+# English must not move: Vietnamese dishes and names that made it into English (`pho`,
+# `banh mi`, `ao dai`) are plain ASCII, and an accented Vietnamese surname in an otherwise
+# English sentence is one loanword, not a Vietnamese state (#337 rescue).
+for text in [
+    "The pho was great and the banh mi was the best in town",
+    "The ao dai show at the cafe was wonderful",
+    "Thanks Nguyen for the meal we had last night",
+    "Please help Nguyễn with the invoice for the last order",
+]:
+    check("is_english/vietnamese control " + text[:24], is_english(text), True)
+    check("route/vietnamese control " + text[:24], _r_lat.route(text).model, "english")
+
+
+# ----------------------------------- an agent's own TypeError is not a signal about `lang` (#1569)
+# `predict` and `predict_batch` decided whether their agent takes `lang` by passing it and reading
+# the text of any `TypeError` that came back. Matching the text cannot tell the entry point
+# refusing the keyword from an inner helper deeper inside it refusing one, and both failures spell
+# the same words. Measured before the fix, for an attached agent whose `system_one` /
+# `predict_batch` takes `lang` and hands it to a helper that does not:
+#   calls=[('system_one', 'fr'), ('system_one', None)]  -- run twice, the first error replaced
+#   and when the helper is only reached with a language set, the retry answered and the caller's
+#   `lang='fr'` was gone with no error and no warning.
+# Both sites read the signature now, as `_ScanLong.run` already did for `predict_long`.
+def _inner_helper(states, questions):
+    """An inner helper that does not take `lang`; the thing the text match could not distinguish."""
+    return [{"model": "helper", "answers": {}, "usage": {}} for _ in states]
+
+
+class _InnerLangRefuser:
+    """Takes `lang` at the entry point and passes it to a helper that refuses it."""
+
+    def __init__(self, only_with_lang=False):
+        self.calls = []
+        self.only_with_lang = only_with_lang
+
+    def _answer(self, states, questions, lang):
+        if lang is not None or not self.only_with_lang:
+            return _inner_helper(states, questions, lang=lang)
+        return [{"model": "mine", "answers": {}, "usage": {}} for _ in states]
+
+    def system_one(self, state, questions, lang=None):
+        self.calls.append(lang)
+        return self._answer([state], questions, lang)[0]
+
+    def predict_batch(self, states, questions, batch_size=None, lang=None, sort_by_length=False):
+        self.calls.append(lang)
+        return self._answer(states, questions, lang)
+
+    # `predict_batch` only computes a group language for an agent that carries per-language
+    # temperatures, so the fixture has to carry them for `lang` to reach it at all.
+    lang_temperatures = {"fr": {}}
+
+
+for _only in (False, True):
+    for _entry in ("predict", "predict_batch"):
+        _agent = _InnerLangRefuser(only_with_lang=_only)
+        _r_te = Router()
+        _r_te.attach("mine", _agent)
+        _label = "%s/%s" % (_entry, "helper reached only with lang" if _only else "helper always reached")
+        try:
+            if _entry == "predict":
+                _r_te.predict("bonjour le monde", Q_GENERIC, model="mine", lang="fr")
+            else:
+                _r_te.predict_batch([{"state": "bonjour le monde", "questions": Q_GENERIC,
+                                      "model": "mine", "lang": "fr"}])
+            FAIL.append("agent TypeError/%s: should have raised the helper's TypeError" % _label)
+        except TypeError as _e:
+            check("agent TypeError/%s names the helper, not the entry point" % _label,
+                  "_inner_helper() got an unexpected keyword argument 'lang'" in str(_e), True)
+        check("agent TypeError/%s calls the agent once, with the language" % _label,
+              _agent.calls, ["fr"])
+
+# An agent that really does not take `lang` is still called without it, on both entry points.
+class _NoLangAgent:
+    def __init__(self):
+        self.calls = []
+
+    def system_one(self, state, questions):
+        self.calls.append("system_one")
+        return {"model": "mine", "answers": {}, "usage": {}}
+
+    def predict_batch(self, states, questions, batch_size=None):
+        self.calls.append("predict_batch")
+        return [{"model": "mine", "answers": {}, "usage": {}} for _ in states]
+
+    lang_temperatures = {"fr": {}}
+
+
+_nl = _NoLangAgent()
+_r_nl = Router()
+_r_nl.attach("mine", _nl)
+check("agent TypeError/an agent without lang still answers predict",
+      _r_nl.predict("bonjour le monde", Q_GENERIC, model="mine", lang="fr")["routing"]["model"], "mine")
+check("agent TypeError/an agent without lang still answers predict_batch",
+      [r["routing"]["model"] for r in _r_nl.predict_batch(
+          [{"state": "bonjour le monde", "questions": Q_GENERIC, "model": "mine", "lang": "fr"}])],
+      ["mine"])
+check("agent TypeError/each entry point called once", _nl.calls, ["system_one", "predict_batch"])
+
+# `sort_by_length` is withheld from an agent that predates it (#294) without a failed call first,
+# and the sort report still says that group did not reorder.
+_sbl_report = {}
+_r_nl.predict_batch([{"state": "a", "questions": Q_GENERIC, "model": "mine"},
+                     {"state": "bb", "questions": Q_GENERIC, "model": "mine"},
+                     {"state": "ccc", "questions": Q_GENERIC, "model": "mine"}],
+                    batch_size=2, sort_by_length=True, diagnostics=_sbl_report)
+check("agent TypeError/sort_by_length withheld from an agent that predates it", _sbl_report,
+      {"sort_by_length": {"groups": 1, "reordered": 0, "smallest": 3, "largest": 3}})
 
 
 # --------------------------------------------------------------------- report

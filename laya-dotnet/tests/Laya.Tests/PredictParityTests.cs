@@ -12,7 +12,7 @@ namespace Laya.Tests;
 /// which is why the tolerances sit a little above 1e-4 rather than at zero.
 /// </remarks>
 [Collection(AllEnginesCollection.Name)]
-public sealed class PredictParityTests(AllEnginesFixture fixture)
+public sealed partial class PredictParityTests(AllEnginesFixture fixture)
 {
     /// <summary>Probabilities and confidences: 4-dp values, so a rounding boundary is 1e-4 wide.</summary>
     private const double ProbTolerance = 2e-4;
@@ -44,14 +44,16 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
         select new object[] { c, info };
 
     /// <summary>
-    /// The same cases as <see cref="AllSuccessCases"/>, for the split ONNX layout. The golden
-    /// answers are recorded once per checkpoint (not once per layout), so the same expected
-    /// values apply: the split graph is mathematically the fused graph cut in two, not a
-    /// different model. Skips per-checkpoint at run time via <see cref="AllEnginesFixture.RequireSplit"/>
+    /// The <see cref="SplitLayoutSubset"/> of <see cref="AllSuccessCases"/>, for the split ONNX
+    /// layout. The golden answers are recorded once per checkpoint (not once per layout), so the
+    /// same expected values apply: the split graph is mathematically the fused graph cut in two,
+    /// not a different model. Cases outside the subset are not listed at all (never skipped).
+    /// Skips per-checkpoint at run time via <see cref="AllEnginesFixture.RequireSplit"/>
     /// when <c>&lt;repo&gt;/onnx-split/&lt;checkpoint&gt;</c> is absent, exactly like the fused
     /// theories below skip when <c>onnx/&lt;checkpoint&gt;</c> is absent.
     /// </summary>
-    public static IEnumerable<object[]> AllSuccessCasesSplit() => AllSuccessCases();
+    public static IEnumerable<object[]> AllSuccessCasesSplit() =>
+        AllSuccessCases().Where(values => SplitLayoutSubset.Contains((GoldenCaseInfo)values[1]));
 
     /// <summary>Structured score levels whose legend must retain the exact rendered JSON text.</summary>
     public static IEnumerable<object[]> StructuredScoreCases() =>
@@ -63,22 +65,22 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
     [MemberData(nameof(StructuredScoreCases))]
     public void StructuredScoreLegendsAreRenderedText(LayaCheckpoint checkpoint, GoldenCaseInfo info)
     {
+        // Fused only: rendered legend text does not depend on the artifact layout.
         ReproducesTheRecordedAnswers(checkpoint, info);
-        ReproducesTheRecordedAnswersSplit(checkpoint, info);
     }
 
     [Theory]
     [MemberData(nameof(AllSuccessCases))]
     public void ReproducesTheRecordedAnswers(LayaCheckpoint checkpoint, GoldenCaseInfo info)
     {
-        var engine = fixture.Require(checkpoint);
         var golden = GoldenData.For(checkpoint);
         using var doc = golden.Load(info);
         var root = doc.RootElement;
+        var engine = fixture.RequireFor(checkpoint, root);
 
         var state     = GoldenData.ToClr(root.GetProperty("state"));
         var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-        var result    = engine.Predict(state, questions);
+        var result    = engine.Predict(state, questions, CallOptions.Predict(root));
         var expected  = root.GetProperty("result");
 
         Assert.Equal(expected.GetProperty("model").GetString(), result.Model);
@@ -86,6 +88,7 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
                      result.Usage.InputTokens);
         Assert.Equal(expected.GetProperty("usage").GetProperty("output_tokens").GetInt32(),
                      result.Usage.OutputTokens);
+        AssertBatchUsage(expected.GetProperty("usage"), result.Usage);
 
         var answers = expected.GetProperty("answers");
         // Ids in order: a result that answered the right questions in the wrong order would attach
@@ -101,6 +104,7 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
             Assert.Equal(want.GetProperty("type").GetString(), SequenceBuilder.TypeName(got.Type));
             AssertClose(want.GetProperty("confidence").GetDouble(), got.Confidence,
                         ProbTolerance, $"{where}.confidence");
+            ConfidenceGateTests.AssertGateFields(want, got, where);
             AssertClose(want.GetProperty("action").GetProperty("act_probability").GetDouble(),
                         got.Action.ActProbability, ProbTolerance, $"{where}.action.act_probability");
 
@@ -128,22 +132,24 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
     /// Not run in CI or locally until an <c>onnx-split/</c> export exists — see the class remarks.
     /// </summary>
     [Theory]
+    [Trait(TestArtifacts.LayoutTrait, TestArtifacts.SplitOnly)]
     [MemberData(nameof(AllSuccessCasesSplit))]
     public void ReproducesTheRecordedAnswersSplit(LayaCheckpoint checkpoint, GoldenCaseInfo info)
     {
-        var engine = fixture.RequireSplit(checkpoint);
         var golden = GoldenData.For(checkpoint);
         using var doc = golden.Load(info);
         var root = doc.RootElement;
+        var engine = fixture.RequireFor(checkpoint, root, split: true);
 
         var state     = GoldenData.ToClr(root.GetProperty("state"));
         var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
-        var result    = engine.Predict(state, questions);
+        var result    = engine.Predict(state, questions, CallOptions.Predict(root));
         var expected  = root.GetProperty("result");
 
         Assert.Equal(expected.GetProperty("model").GetString(), result.Model);
         Assert.Equal(expected.GetProperty("usage").GetProperty("input_tokens").GetInt32(),
                      result.Usage.InputTokens);
+        AssertBatchUsage(expected.GetProperty("usage"), result.Usage);
 
         var answers = expected.GetProperty("answers");
         Assert.Equal([.. answers.EnumerateObject().Select(p => p.Name)], result.Ids);
@@ -156,6 +162,7 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
 
             AssertClose(want.GetProperty("confidence").GetDouble(), got.Confidence,
                         ProbTolerance, $"{where}.confidence");
+            ConfidenceGateTests.AssertGateFields(want, got, where);
 
             switch (got.Type)
             {
@@ -187,7 +194,8 @@ public sealed class PredictParityTests(AllEnginesFixture fixture)
         var state     = GoldenData.ToClr(root.GetProperty("state"));
         var questions = GoldenData.BuildQuestions(root.GetProperty("questions"));
 
-        var error = Assert.Throws<ArgumentException>(() => engine.Predict(state, questions));
+        var options = CallOptions.Predict(root);
+        var error = Assert.Throws<ArgumentException>(() => engine.Predict(state, questions, options));
         // ArgumentException appends the parameter name, so the recorded text is a prefix of the
         // message rather than all of it.
         Assert.StartsWith(root.GetProperty("error_message").GetString()!, error.Message, StringComparison.Ordinal);

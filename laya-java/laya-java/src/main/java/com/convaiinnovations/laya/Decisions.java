@@ -88,13 +88,6 @@ import java.util.Set;
  *       {@code int()} refuses it too — {@code ValueError} for a NaN, {@code OverflowError} for
  *       an infinity — so the verdict matches and only the wording differs: this one names the
  *       field, as the rest of the answer-shape refusals do.</li>
- *   <li>An {@code anyOf}/{@code oneOf} that is neither falsy nor iterable — a number, or
- *       {@code true} — is a {@link SchemaException} naming the key, where the reference raises
- *       {@code TypeError: 'int' object is not iterable} from inside its own comprehension. The
- *       truthiness itself is reproduced: a falsy {@code anyOf} falls through to {@code oneOf}
- *       and a truthy non-array reaches the same "got 0" refusal the reference raises. This is
- *       the <b>one</b> exception to the rule that a refusal message matches character for
- *       character.</li>
  *   <li>A top level that is not an object is a <b>compile error</b>, not a refusal:
  *       {@link #plan} takes a {@link Map}, where the reference raises
  *       {@code expected a JSON schema object, got list}. A caller who reaches it through an
@@ -177,8 +170,10 @@ public final class Decisions {
          *     verdict is {@link ConfidenceGate.Gated#lowConfidence()} projects to <b>null</b>.
          *     The flag is read from the report rather than recomputed here, so the value a caller
          *     acts on and the state the gate reports cannot disagree
-         * @return the values, in the schema's property order. A field with no answer is absent
-         *     rather than null; nulls are legitimate values here, which is why the map is an
+         * @return the values, in the schema's property order. A field with no answer, a choice
+         *     naming none of its options, or a score whose level falls outside the field's levels
+         *     that the gate did not flag is absent rather than null; nulls are legitimate values
+         *     here, which is why the map is an
          *     unmodifiable {@link LinkedHashMap} and not {@code Map.copyOf}
          */
         public Map<String, Object> project(Map<String, Answer> answers,
@@ -197,10 +192,16 @@ public final class Decisions {
                     values.put(field.name(), null);
                     continue;
                 }
-                values.put(field.name(), value(field, answer));
+                Object value = value(field, answer);
+                if (value != OMITTED) {
+                    values.put(field.name(), value);
+                }
             }
             return Collections.unmodifiableMap(values);
         }
+
+        /** What {@link #value} returns for an answer with no usable value; never null, a legal value. */
+        private static final Object OMITTED = new Object();
 
         private static Object value(Field field, Answer answer) {
             switch (field.kind()) {
@@ -233,19 +234,33 @@ public final class Decisions {
                         // even. Math.round is half up and gives 3 for 2.5.
                         level = (long) Math.rint(score.score());
                     }
+                    // A level outside the field's own levels is omitted, just as an unknown choice
+                    // label is: returning `minimum + level` unchecked would hand back a value the
+                    // schema forbids.
+                    int levels = field.question().labels().size();
+                    if (level < 0 || level >= levels) {
+                        return OMITTED;
+                    }
                     return (field.minimum() == null ? 0L : field.minimum()) + level;
                 }
                 default: {
                     String label = expect(field, answer, Answer.Choice.class).choice();
+                    if (label == null) {
+                        // A JSON null choice is the null option's label: Python's _choice_label(None).
+                        label = "null";
+                    }
                     for (Option option : field.options()) {
                         if (option.label().equals(label)) {
                             return option.value();
                         }
                     }
-                    // A label no option carries comes back as the label. The model is constrained
-                    // to the options, so this only reaches a hand-built answer -- and raising
-                    // would turn a caller's own test double into a crash.
-                    return label;
+                    // A label no option carries is omitted, as an absent answer is. Passing it
+                    // through handed back a value the schema forbids (the string "99" for an
+                    // enum of 10 and 20); raising would turn a caller's own test double into a
+                    // crash. The decoder is constrained to the options it is given, so only an
+                    // answer not decoded against this field's options reaches this: hand-built,
+                    // rewritten by a hook, or decoded for another schema.
+                    return OMITTED;
                 }
             }
         }
@@ -436,32 +451,25 @@ public final class Decisions {
             // A FALSY `anyOf` falls through to `oneOf`, because the reference spells this
             // `prop.get("anyOf") or prop.get("oneOf")`. Falsy is Python's, not "not a list":
             // an empty list, an empty object, an empty string, zero and false are all falsy
-            // there and all fall through, while a NON-EMPTY string or object is truthy and does
-            // NOT -- it is iterated, yields no mapping branch, and lands on the `got 0` refusal
-            // below. Reproducing only the empty-list case sent a truthy `{"anyOf": "abc"}`
-            // through to `oneOf` and, with no `oneOf` to find, out to "unsupported schema".
+            // there and all fall through. What survives is handled only when it is an array: the
+            // reference guards with `isinstance(union, list)`, so a truthy `{"anyOf": "abc"}`, a
+            // truthy `{"anyOf": {...}}`, a `{"anyOf": 5}` or a `{"anyOf": true}` is neither
+            // iterated nor unwrapped -- it falls past this block to the terminal "unsupported
+            // schema" below. Iterating them used to reach the `got 0` refusal, which blamed a
+            // union arity the request never had, and a non-iterable leaked a TypeError.
             Object union = prop.get("anyOf");
             if (!truthy(union)) {
                 union = prop.get("oneOf");
             }
-            if (union != null) {
+            // The reference also requires every member to be an object schema (`all(isinstance(b,
+            // dict) ...)`): a union with `true` or `null` in it is no Optional[...] wrapper and
+            // falls through to "unsupported schema", rather than having that member dropped.
+            if (union instanceof List && ((List<?>) union).stream().allMatch(b -> b instanceof Map)) {
                 List<Map<String, Object>> branches = new ArrayList<>();
-                if (union instanceof List) {
-                    for (Object candidate : (List<?>) union) {
-                        if (candidate instanceof Map
-                                && !"null".equals(((Map<?, ?>) candidate).get("type"))) {
-                            branches.add((Map<String, Object>) candidate);
-                        }
+                for (Object candidate : (List<?>) union) {
+                    if (!"null".equals(((Map<?, ?>) candidate).get("type"))) {
+                        branches.add((Map<String, Object>) candidate);
                     }
-                } else if (!(union instanceof String) && !(union instanceof Map)) {
-                    // A string iterates its characters and an object its keys, so both reach the
-                    // refusal below with zero branches, which is what the reference raises. A
-                    // number or a boolean is not iterable at all: the reference raises TypeError
-                    // there, and this is the one recorded exception to the
-                    // message-for-message rule -- see the class note.
-                    throw new SchemaException(path + ": '"
-                            + (truthy(prop.get("anyOf")) ? "anyOf" : "oneOf")
-                            + "' must be an array of branches, got " + pythonType(union));
                 }
                 if (branches.size() != 1) {
                     throw new SchemaException(path + ": only 'Optional[...]' unions (one non-null"
@@ -542,24 +550,23 @@ public final class Decisions {
         if (values.isEmpty()) {
             throw new SchemaException(path + ": 'enum' must not be empty");
         }
-        boolean allBoolean = true;
-        for (Object value : values) {
-            allBoolean &= value instanceof Boolean;
-        }
-        if (allBoolean) {
-            // An enum of nothing but booleans is a noul, not a two-option choice: the labels
-            // would be "True"/"False" and the head would be asked to pick between them.
-            return noulField(name, description);
-        }
         List<Option> options = new ArrayList<>(values.size());
         Set<String> labels = new LinkedHashSet<>();
         for (Object value : values) {
-            String label = value == null ? "null" : pythonStr(value);
+            // As Python's _choice_label: a boolean is "true"/"false", not str(True) "True".
+            String label = value == null ? "null"
+                    : value instanceof Boolean ? value.toString() : pythonStr(value);
             options.add(new Option(label, value));
             labels.add(label);
         }
         if (labels.size() != options.size()) {
             throw new SchemaException(path + ": enum values produce duplicate choice labels");
+        }
+        // Only two distinct booleans are a noul. A const false is a one-option choice: as a noul
+        // its answer could come back true, a value the schema forbids.
+        if (values.size() == 2 && values.get(0) instanceof Boolean
+                && values.get(1) instanceof Boolean) {
+            return noulField(name, description);
         }
         Map<String, Object> criteria = new LinkedHashMap<>();
         for (Option option : options) {
@@ -686,8 +693,10 @@ public final class Decisions {
         for (String[] local : locals) {
             Object defs = root.get(local[1]);
             if (((String) ref).startsWith(local[0]) && defs instanceof Map) {
-                Object target = ((Map<String, Object>) defs)
-                        .get(((String) ref).substring(local[0].length()));
+                // Python's _unescape_pointer_token: '~1' is '/', then '~0' is '~'; the suffix is one key.
+                String name = ((String) ref).substring(local[0].length())
+                        .replace("~1", "/").replace("~0", "~");
+                Object target = ((Map<String, Object>) defs).get(name);
                 if (target instanceof Map) {
                     found = (Map<String, Object>) target;
                 }

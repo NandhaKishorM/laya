@@ -3912,10 +3912,18 @@ STRUCTURED_SCHEMAS = [
      {"type": "object", "properties": {"kind": {"const": None}}}),
     ("boolean-is-a-noul",
      {"type": "object", "properties": {"needs_human": {"type": "boolean"}}}),
-    # An enum whose values are ALL bools is a noul, not a two-option choice: the labels would be
-    # "True"/"False" and the head would be asked a choice question about a boolean.
+    # An enum of the two booleans is a noul, not a two-option choice: the head would be asked a
+    # choice question about a boolean.
     ("enum-of-booleans-is-a-noul",
      {"type": "object", "properties": {"flag": _sd_enum([True, False])}}),
+    # Only a two-valued boolean enum is a noul. A const false has one value and is a one-option
+    # choice: planned as a noul, its answer could come back true, a value the schema forbids.
+    ("const-false-is-a-one-option-choice",
+     {"type": "object", "properties": {"off": {"const": False}}}),
+    # A boolean inside a mixed enum is labelled with its JSON spelling, "true", not Python's
+    # str(True), so a label is the same string in every port.
+    ("mixed-enum-labels-a-boolean-as-json",
+     {"type": "object", "properties": {"ans": _sd_enum([True, "maybe"])}}),
     ("integer-is-a-score",
      {"type": "object", "properties": {"urgency": {"type": "integer",
                                                    "minimum": 1, "maximum": 5}}}),
@@ -4001,6 +4009,17 @@ STRUCTURED_SCHEMAS = [
     ("ref-into-definitions-draft-07",
      {"type": "object", "properties": {"dept": {"$ref": "#/definitions/Desk"}},
       "definitions": {"Desk": _sd_enum([1, 2, 3])}}),
+    # A $ref name escapes '/' as '~1' and '~' as '~0' (RFC 6901), decoded '~1' first, so '~01'
+    # names '~1' and not '/'.
+    ("ref-pointer-token-unescapes-a-slash",
+     {"type": "object", "properties": {"p": {"$ref": "#/$defs/a~1b"}},
+      "$defs": {"a/b": _sd_enum(["a", "b"])}}),
+    ("ref-pointer-token-unescapes-a-tilde",
+     {"type": "object", "properties": {"p": {"$ref": "#/definitions/a~0b"}},
+      "definitions": {"a~b": _sd_enum(["c", "d"])}}),
+    ("ref-pointer-token-decodes-tilde-one-first",
+     {"type": "object", "properties": {"p": {"$ref": "#/$defs/~01"}},
+      "$defs": {"~1": _sd_enum(["x", "y"]), "/": _sd_enum(["slash", "other"])}}),
     ("ref-with-a-sibling-description",
      {"type": "object",
       "properties": {"dept": {"$ref": "#/$defs/Desk", "description": "the field's"}},
@@ -4046,11 +4065,24 @@ STRUCTURED_PROJECTIONS = [
      {"type": "object", "properties": {"tier": _sd_enum(["gold", None])}},
      {"tier": _sd_answer("choice", choice="null",
                          probabilities={"gold": 0.2, "null": 0.8})}),
-    # A label no option carries comes back as the label itself rather than raising -- the model
-    # is constrained to the options, so this is a contract for a hand-built answer.
-    ("choice-unknown-label-falls-back-to-the-label",
+    # A JSON null choice is the null option's label, not an answer naming no option: Python's
+    # `_choice_label(None)` is "null", so a port reading the label as a raw string drops it.
+    ("choice-json-null-selects-the-null-option",
+     {"type": "object", "properties": {"tier": _sd_enum(["gold", None])}},
+     {"tier": _sd_answer("choice", choice=None,
+                         probabilities={"gold": 0.2, "null": 0.8})}),
+    # A label no option carries is omitted from the values rather than raising or passing the
+    # raw label through -- the model is constrained to the options, so this is a contract for a
+    # hand-built answer, and the label is a value the schema forbids.
+    ("choice-unknown-label-is-omitted",
      {"type": "object", "properties": {"code": _sd_enum([10, 20])}},
      {"code": _sd_answer("choice", choice="99", probabilities={"10": 0.5, "20": 0.5})}),
+    ("const-false-projects-to-false",
+     {"type": "object", "properties": {"off": {"const": False}}},
+     {"off": _sd_answer("choice", choice="false", probabilities={"false": 1.0})}),
+    ("mixed-enum-true-label-projects-to-the-boolean",
+     {"type": "object", "properties": {"ans": _sd_enum([True, "maybe"])}},
+     {"ans": _sd_answer("choice", choice="true", probabilities={"true": 0.9, "maybe": 0.1})}),
     # argmax over the probabilities, plus `minimum`. `score` itself is ignored when they exist,
     # and it is set here to a level that disagrees so a port reading it is caught.
     ("score-is-argmax-plus-minimum",
@@ -4082,6 +4114,18 @@ STRUCTURED_PROJECTIONS = [
     ("score-without-probabilities-rounds-half-to-even-odd-case",
      {"type": "object", "properties": {"n": {"type": "integer", "minimum": -2, "maximum": 2}}},
      {"n": _sd_answer("score", score=1.5, probabilities={})}),
+    # A level index outside the field's own levels is omitted, just as an unknown choice label is:
+    # returning `minimum + idx` unchecked would hand back a value the schema forbids.
+    ("score-level-past-maximum-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=99.0, probabilities={})}),
+    ("score-negative-level-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=-2.0, probabilities={})}),
+    ("score-oversized-probabilities-past-levels-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=4.0,
+                      probabilities={"0": 0.05, "1": 0.05, "2": 0.05, "3": 0.05, "4": 0.8})}),
     # Exactly 0.5 is TRUE: the comparison is `>=`, so a port spelling it `>` flips this one case
     # and no other.
     ("noul-exactly-half-is-true",
@@ -4126,6 +4170,15 @@ STRUCTURED_PROJECTIONS = [
 #: Every schema the mapping refuses, and the message a caller reads. The message is the contract
 #: here: it names the path, which is the only thing that makes a 32-field schema debuggable.
 STRUCTURED_REFUSALS = [
+    # A boolean repeated is a duplicate label, not a noul: only two distinct booleans are one.
+    ("enum-of-one-boolean-twice",
+     {"type": "object", "properties": {"flag": _sd_enum([True, True])}}),
+    # Only an array of object schemas is an Optional[...] wrapper. A boolean schema or a null
+    # branch is not dropped to leave one real branch: the whole union is unsupported.
+    ("anyof-with-a-boolean-schema-branch",
+     {"type": "object", "properties": {"x": {"anyOf": [_sd_enum(["a", "b"]), True]}}}),
+    ("oneof-with-a-null-literal-branch",
+     {"type": "object", "properties": {"x": {"oneOf": [_sd_enum(["a", "b"]), None]}}}),
     ("free-string", {"type": "object", "properties": {"note": {"type": "string"}}}),
     ("array", {"type": "object",
                "properties": {"tags": {"type": "array", "items": {"type": "string"}}}}),
@@ -4179,17 +4232,29 @@ STRUCTURED_REFUSALS = [
     ("recursive-ref",
      {"type": "object", "properties": {"c": {"$ref": "#/$defs/Node"}},
       "$defs": {"Node": {"$ref": "#/$defs/Node"}}}),
-    # A TRUTHY non-array `anyOf` does NOT fall through to `oneOf`: it is iterated, yields no
-    # mapping branch, and lands here. The other side of `falsy-anyof-falls-through-to-oneof`,
-    # and the case a port testing "is it a list" gets wrong in the opposite direction -- it
-    # falls through and, with nothing to fall through to, refuses with "unsupported schema"
-    # instead of this.
+    # A non-array `anyOf`/`oneOf` is not a recognised optional wrapper, so it is left to the
+    # terminal "unsupported schema" rejection: the reference guards the unwrap with
+    # `isinstance(union, list)` (structured.py), which is what a port must test. Falsiness still
+    # decides the fall-through to `oneOf` first -- that is `falsy-anyof-falls-through-to-oneof`
+    # above -- and what survives it is only unwrapped when it is an array.
+    #
+    # The four shapes below are the whole surface, and each was a separate defect before #1364:
+    # a truthy string and a truthy object were ITERATED, yielding no mapping branch and reaching
+    # the `got 0` refusal, which blamed a union arity the request never had; a truthy number and
+    # a truthy boolean are not iterable at all and leaked `TypeError: 'int' object is not
+    # iterable` (`bool` subclasses `int`, so `true` leaked the same way). Keep all four pinned:
+    # they are the cases a port gets wrong in different directions, and only the first two would
+    # be caught by a fixture that stopped at strings and objects.
     ("truthy-non-array-anyof-is-not-a-fallthrough",
      {"type": "object", "properties": {"x": {"anyOf": "abc"}}}),
     ("truthy-non-array-anyof-with-a-oneof-to-shadow",
      {"type": "object", "properties": {"x": {"anyOf": {"a": 1},
                                              "oneOf": [{"type": "boolean"},
                                                        {"type": "null"}]}}}),
+    ("truthy-non-array-anyof-number",
+     {"type": "object", "properties": {"x": {"anyOf": 5}}}),
+    ("truthy-non-array-oneof-boolean",
+     {"type": "object", "properties": {"x": {"oneOf": True}}}),
     # The one case of the reference's top-level `isinstance(schema, dict)` check that is
     # reachable on a side where the argument is typed: a list, a string or a number cannot be
     # passed at all, and null can.
@@ -5328,6 +5393,9 @@ def main(argv=None):
                         help="do not write; exit 1 if a committed fixture would change")
     parser.add_argument("--only", action="append", metavar="FILE",
                         help="restrict to one fixture file (repeatable)")
+    parser.add_argument("--out", metavar="DIR",
+                        help="read and write fixtures in DIR instead of laya-java/fixtures, so a "
+                             "port that keeps its own copy can regenerate without touching this one")
     parser.add_argument("--strict", action="store_true",
                         help="treat a family that cannot be regenerated as an error, for a lane "
                              "that is supposed to have the checkpoints")
@@ -5343,18 +5411,21 @@ def main(argv=None):
                   % (", ".join(unknown), ", ".join(sorted(FAMILIES))), file=sys.stderr)
             return 2
 
+    target_dir = os.path.abspath(args.out) if args.out else FIXTURES
     if not args.check:
-        os.makedirs(FIXTURES, exist_ok=True)
+        os.makedirs(target_dir, exist_ok=True)
     stale, written, unverified = [], [], []
     examined = 0
     for filename, build in sorted(FAMILIES.items()):
         if args.only and filename not in args.only:
             continue
         examined += 1
-        path = os.path.join(FIXTURES, filename)
+        path = os.path.join(target_dir, filename)
         payload = build()
         fresh = render(payload)
-        if unverifiable(payload) and os.path.exists(path):
+        # A fresh --out directory holds nothing to protect, so "left alone" there would leave the
+        # file absent and look like success; under --strict it is the error it is everywhere else.
+        if unverifiable(payload) and (os.path.exists(path) or (args.out and args.strict)):
             unverified.append(filename)
             continue
         if args.check:

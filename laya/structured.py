@@ -16,6 +16,7 @@ rejected with an error that names the path.
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -98,16 +99,35 @@ def _schema_of(model: Any) -> Dict[str, Any]:
     raise SchemaError("expected a JSON schema dict or a pydantic model, got %s" % type(model).__name__)
 
 
+def _choice_label(value: Any) -> str:
+    # The option label is the value's JSON spelling, not Python's: a bool is "true"/"false" and
+    # None is "null", exactly as the schema itself writes them and as the TypeScript port
+    # (laya-ts/src/structured.ts) labels the same options. str(True) = "True" asked a different
+    # question here than the port asks there, and an answer written by one side missed the other
+    # side's options on the way back through _project.
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def _enum_field(path: str, name: str, values: Sequence[Any], description: Optional[str]) -> _Field:
+    # A JSON 'enum' is an array. Reject a bare scalar before len(): a str is iterable, so without
+    # this check it silently splits into per-character options instead of erroring (the module
+    # promises malformed schemas raise a SchemaError that names the path).
+    if not isinstance(values, (list, tuple)):
+        raise SchemaError("%s: 'enum' must be an array of values, got %s" % (path, type(values).__name__))
     if len(values) > MAX_OPTIONS:
         raise SchemaError("%s: %d options exceeds MAX_OPTIONS=%d" % (path, len(values), MAX_OPTIONS))
     if not values:
         raise SchemaError("%s: 'enum' must not be empty" % path)
-    if all(isinstance(v, bool) for v in values):
-        return _noul_field(path, name, description)
-    options = [(("null" if v is None else str(v)), v) for v in values]
+    # Check duplicate labels before collapsing a two-valued boolean enum to a noul.
+    options = [(_choice_label(v), v) for v in values]
     if len({label for label, _ in options}) != len(options):
         raise SchemaError("%s: enum values produce duplicate choice labels" % path)
+    if all(isinstance(v, bool) for v in values) and len(set(values)) == 2:
+        return _noul_field(path, name, description)
     criteria = {label: None for label, _ in options}
     question = {
         "type": "choice",
@@ -128,7 +148,14 @@ def _noul_field(path: str, name: str, description: Optional[str]) -> _Field:
 def _score_field(path: str, name: str, prop: Dict[str, Any],
                  description: Optional[str]) -> _Field:
     lo, hi = prop.get("minimum"), prop.get("maximum")
-    if not isinstance(lo, int) or not isinstance(hi, int):
+    # `bool` is a subclass of `int`, so `isinstance(True, int)` is true: a JSON `"minimum": true`
+    # would otherwise slip through and silently become a bound of 1 (`"maximum": false` a bound of
+    # 0), even though the same message rejects `"0"` and `1.5`. `_enum_field` below refuses a
+    # `[true, false]` enum on the same principle -- a boolean is a yes/no, not a number -- so the
+    # exclusion belongs here too, routed into the existing "needs integer" error the string and
+    # float bounds already raise.
+    if (isinstance(lo, bool) or isinstance(hi, bool)
+            or not isinstance(lo, int) or not isinstance(hi, int)):
         raise SchemaError(
             "%s: a numeric field needs integer 'minimum' and 'maximum' to become a score" % path)
     if hi < lo:
@@ -147,6 +174,11 @@ def _score_field(path: str, name: str, prop: Dict[str, Any],
 
 
 _LOCAL_REFS = (("#/$defs/", "$defs"), ("#/definitions/", "definitions"))
+
+
+def _unescape_pointer_token(token: str) -> str:
+    # RFC 6901 requires this order: decoding `~0` first would turn `~01` into `/`.
+    return token.replace("~1", "/").replace("~0", "~")
 
 
 def _inline_ref(path: str, prop: Dict[str, Any], root: Dict[str, Any],
@@ -168,7 +200,7 @@ def _inline_ref(path: str, prop: Dict[str, Any], root: Dict[str, Any],
     for prefix, key in _LOCAL_REFS:
         defs = root.get(key)
         if isinstance(ref, str) and ref.startswith(prefix) and isinstance(defs, dict):
-            target = defs.get(ref[len(prefix):])
+            target = defs.get(_unescape_pointer_token(ref[len(prefix):]))
     if not isinstance(target, dict):
         raise SchemaError("%s: $ref %r does not resolve to an entry of this schema's '$defs' or "
                           "'definitions'" % (path, ref))
@@ -199,8 +231,14 @@ def _field(path: str, name: str, prop: Dict[str, Any], root: Optional[Dict[str, 
             branch.update((k, v) for k, v in prop.items() if k != "allOf")
             return _field(path, name, branch, root, seen)
         union = prop.get("anyOf") or prop.get("oneOf")
-        if union is not None:
-            branches = [b for b in union if isinstance(b, dict) and b.get("type") != "null"]
+        # The `allOf` branch above guards its wrapper's shape before iterating it; an `anyOf`/`oneOf`
+        # that is not an array (a JSON number, a boolean -- `bool` subclasses `int` and so is neither
+        # `None` nor iterable the way a list is) used to fall straight into the comprehension below
+        # and leak `TypeError: 'int' object is not iterable`. A non-array union is not a recognised
+        # optional wrapper and reaches the path-qualified "unsupported schema" rejection below.
+        # Only arrays of object schemas can use this Optional[...] shortcut.
+        if isinstance(union, list) and all(isinstance(b, dict) for b in union):
+            branches = [b for b in union if b.get("type") != "null"]
             if len(branches) != 1:
                 raise SchemaError(
                     "%s: only 'Optional[...]' unions (one non-null branch) are supported, got %d"
@@ -258,21 +296,84 @@ def questions_from_pydantic(model: Any) -> Dict[str, Dict[str, Any]]:
     return questions_from_json_schema(_schema_of(model))
 
 
+def _answer_number(value: Any) -> Optional[float]:
+    """The finite float `value` reads as, or None when it is not a usable number.
+
+    A well-formed answer carries numbers here. A partial decode, a replayed or cached row and
+    a remote runner can leave `null`, a list or a non-numeric string under `noul`, `score` or
+    one `probabilities` value. `float()` raises on those, which used to crash the whole
+    projection, and a `NaN` compared to 0.5 silently decided the boolean as `False`.
+    `_project` treats an unreadable payload as no usable answer (omits the field, like a
+    missing key); `_details` gives it the same default a missing payload gets.
+
+    `bool` is read the way `float()` reads it (`True` is 1.0), and a string holding a number is
+    read the same way. `null`, containers, non-numeric strings, overflowing integers and
+    non-finite values give None.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any]:
     values: Dict[str, Any] = {}
     for f in fields:
         answer = answers.get(f.name)
-        if answer is None:
+        # A field whose answer is not an answer object carries nothing to project -- exactly the
+        # absent field the `None` branch already omits. `apply_confidence_gate` makes the same call
+        # and skips a non-dict answer (confidence.py:298); reading `.get` off one instead raised a
+        # raw AttributeError here and crashed the whole projection.
+        if not isinstance(answer, dict):
             continue
         if answer.get("low_confidence"):
             values[f.name] = None
             continue
         if f.kind == "noul":
-            values[f.name] = bool(float(answer.get("noul", 0.0)) >= 0.5)
+            # No `noul` field is no usable answer. The default read it as 0.0 and projected
+            # `False`, so an answer object carrying none of the keys this branch needs -- `{}`
+            # from a partial decode, a replayed row that lost its payload -- came back as a
+            # decided boolean rather than an omission, and a caller cannot tell the two apart.
+            # The `choice` branch below already omits exactly this case (`"choice" in answer`).
+            if "noul" not in answer:
+                continue
+            p = _answer_number(answer["noul"])
+            if p is None:
+                continue
+            values[f.name] = p >= 0.5
         elif f.kind == "score":
             probs = answer.get("probabilities") or {}
             if probs:
-                idx = max(range(len(probs)), key=lambda i: float(probs.get(str(i), probs.get(i, 0.0))))
+                # A truthy non-mapping ("0", [0.5], 2) cannot be read as level -> weight;
+                # reading .get off it raised AttributeError from inside the projection.
+                if not isinstance(probs, dict):
+                    continue
+                indices = set()
+                for key in probs:
+                    try:
+                        i = int(key)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if key == str(i) or key == i:
+                        indices.add(i)
+                if not indices:
+                    continue
+                weights: Dict[int, float] = {}
+                for i in indices:
+                    weight = _answer_number(probs.get(str(i), probs.get(i)))
+                    if weight is None:
+                        weights = {}
+                        break
+                    weights[i] = weight
+                if not weights:
+                    continue
+                idx = max(sorted(indices), key=weights.__getitem__)
+            elif "score" not in answer:
+                # Neither `probabilities` nor `score`: the same omission as above. The default
+                # read the missing level index as 0.0, so the field came back as its `minimum`
+                # -- a real level, indistinguishable from a decode that chose the lowest one.
+                continue
             else:
                 # `score` is always the probability-weighted 0-based level index (see
                 # `DecisionModel._decode_answers`), the same space `idx` is in above -- not an
@@ -280,11 +381,33 @@ def _project(answers: Dict[str, Any], fields: Sequence[_Field]) -> Dict[str, Any
                 # subtracted first. Subtracting it here and adding it back below used to cancel
                 # out, silently dropping `minimum` from every field whose schema does not start
                 # at 0.
-                idx = int(round(float(answer.get("score", 0.0))))
+                score = _answer_number(answer["score"])
+                if score is None:
+                    continue
+                idx = int(round(score))
+            # An index past the field's own levels is no usable answer, exactly as a choice
+            # naming none of the field's options is no usable answer (see the branch below):
+            # omit the field rather than let the value through. `minimum + idx` was returned
+            # unchecked, so `{"score": 99}` on a `{"minimum": 1, "maximum": 3}` field came back
+            # as 100 -- a value the schema this function projects onto forbids, handed to a
+            # caller whose next step is usually to validate against that same schema.
+            levels = len(f.question.get("criteria") or ())
+            if not 0 <= idx < levels:
+                continue
             values[f.name] = int(f.minimum or 0) + idx
         else:  # choice
-            label = str(answer.get("choice"))
-            values[f.name] = next((value for lbl, value in f.options if lbl == label), label)
+            # An answer naming none of the field's options is no usable answer: the field is
+            # omitted, exactly as a non-dict answer is, rather than the raw label passing
+            # through as the value. That fallback let a {"const": false} field come back as the
+            # string "true" -- a value its schema forbids. `answers_to_json` is public and the
+            # server validates the request, not the answer, so the answers reaching this map
+            # are not guaranteed to have come from a constrained decode.
+            if "choice" in answer:
+                label = _choice_label(answer["choice"])
+                for option_label, option_value in f.options:
+                    if option_label == label:
+                        values[f.name] = option_value
+                        break
     return values
 
 
@@ -304,15 +427,22 @@ def _details(values: Dict[str, Any], answers: Dict[str, Any], result: Dict[str, 
     answer_confidence: Dict[str, Optional[float]] = {}
     probabilities: Dict[str, Dict[str, Any]] = {}
     for name, answer in answers.items():
-        confidence[name] = float(answer.get("confidence", 0.0))
+        if not isinstance(answer, dict):
+            # Same rule as `_project` and `apply_confidence_gate`: a non-dict answer is no answer,
+            # so it reports no confidence rather than raising AttributeError on `.get`.
+            continue
+        reported = _answer_number(answer.get("confidence", 0.0))
+        confidence[name] = 0.0 if reported is None else reported
         # Read through the module that owns the definition, so this and the `min_confidence` gate
         # cannot disagree about which quantity is being reported.
         answer_confidence[name] = answer_confidence_value(answer)
         if answer.get("type") == "noul":
-            p = float(answer.get("noul", 0.0))
+            p = _answer_number(answer.get("noul", 0.0))
+            p = 0.0 if p is None else p
             probabilities[name] = {"false": round(1.0 - p, 4), "true": round(p, 4)}
         else:
-            probabilities[name] = dict(answer.get("probabilities") or {})
+            reported_probs = answer.get("probabilities")
+            probabilities[name] = dict(reported_probs) if isinstance(reported_probs, dict) else {}
     return DecisionResult(
         values=values,
         confidence=confidence,
@@ -379,9 +509,14 @@ def decide_batch(runner, states: Sequence[Any], schema: Any = None, *,
     are evaluated over every state through ``runner.predict_batch`` (the same
     shared-forward-pass path as :meth:`Agent.predict_batch` /
     :meth:`Router.predict_batch`), then each state's answers are projected exactly as
-    ``decide`` does. Pass exactly one of ``schema`` or ``questions``; extra keyword
-    arguments (``batch_size=``, ``model=``, ``hooks=``, ...) are forwarded to
-    ``runner.predict_batch``. With ``return_details=True`` each item is a
+    ``decide`` does. Pass exactly one of ``schema`` or ``questions``. The extra keywords you leave
+    here (``batch_size=``, ``hooks=``, ``sort_by_length=``, ...) go to ``runner.predict_batch``,
+    but the routing pins and the token budget (``model=``, ``task=``, ``lang=``, ``lang_guess=``,
+    ``max_len=``, ``head_max_len=``) are read off every *request* by a ``Router``, whose
+    ``predict_batch`` declares none of them: ``decide_batch`` copies them onto each request
+    instead, so ``model=`` pins a registered checkpoint there and raises ``TypeError`` on an
+    ``Agent``-like runner, whose ``predict_batch`` declares ``lang=`` but no ``model=``.
+    With ``return_details=True`` each item is a
     ``DecisionResult``. ``min_confidence`` works as in ``decide``: a field whose answer falls
     below it comes back as ``None``, with the answer kept in the details.
 

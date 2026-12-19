@@ -68,8 +68,9 @@ RuntimeError: User specified an unsupported autocast device_type 'mps'
 ```
 
 Laya selects MPS automatically when it is available, so on this machine every `predict()` raised.
-The forward pass now goes through `_amp_context(device, dtype)`, which returns
-`torch.autocast(..., "cuda")` on CUDA and a `nullcontext()` otherwise.
+The forward pass now goes through `_amp_context(device, dtype, enabled)`, which returns
+`torch.autocast(device_type=device.type, dtype=dtype)` on the caller's own device when
+`enabled` is set, and a `nullcontext()` otherwise.
 
 ### 3. Smaller fixes found while verifying
 
@@ -79,7 +80,7 @@ The forward pass now goes through `_amp_context(device, dtype)`, which returns
   `ValueError` naming the item and both counts, and `tests/test_training.py` asserts that.
 * **`Router.load()` does not evict on a cache hit.** Asking for a checkpoint that is already
   resident returns early, so `max_loaded` is enforced when a checkpoint is *loaded* rather than
-  when one is touched. The behaviour is unchanged — it is now stated in the docstring, because
+  when one is touched. The behaviour is unchanged — it is stated here, not in the docstring, because
   lowering `max_loaded` after a `preload` does not free anything until the next miss.
 
 ## Verify it
@@ -149,7 +150,9 @@ questions drops from 489 ms to **331 ms (1.48×)** in fp32, bit-identical to eag
 cannot convert tensors against NumPy 2.
 
 Notes: the first MPS call pays ~13 s of Metal kernel compilation, so warm up before timing;
-everything runs fp32 (bf16 autocast is CUDA-only in Laya).
+everything measured here runs fp32. Laya does offer reduced precision off CUDA: MPS autocasts
+fp16 once a call reaches `mps_amp_min_rows` rows (default 5, `LAYA_MPS_AMP_MIN_ROWS`), and CPU
+bf16 is available with `LAYA_CPU_AMP=bf16`.
 
 ## Independent accuracy check against public data
 
@@ -211,7 +214,7 @@ the check now asserts.
 The same exercise threw up an API subtlety worth knowing: `Router.load()` returns early for a
 checkpoint that is already resident, so it does not run eviction. `max_loaded` is enforced when a
 checkpoint is *loaded*, not when one is touched — lower it and then load something new, or call
-`unload()`, if residency has to drop immediately. That is now stated in `Router.load`'s docstring.
+`unload()`, if residency has to drop immediately. That is stated here, not in `Router.load`'s docstring.
 
 ## Using it from your own code
 
@@ -253,7 +256,10 @@ alternative, not what is installed and verified here.
 
 ## Caveats
 
-* No CUDA: fp16/bf16 mixed precision is unavailable, CPU and MPS both run fp32.
+* No CUDA: the CUDA mixed-precision path is unavailable. CPU and MPS run fp32 by default, but
+  MPS autocasts fp16 from `mps_amp_min_rows` rows up (default 5) and CPU bf16 can be turned on
+  with `LAYA_CPU_AMP=bf16`; a `predict` call is one row per question, so a single question stays
+  fp32 on MPS.
 * MPS is a torch 2.2-era backend on Intel AMD hardware — it works and matches CPU numerics here,
   but it is not an NVIDIA-class path. `--device cpu` is the conservative choice.
 * `models/` is ~2.3 GB and `.venv/` ~1 GB; both live in the repository and are gitignored, so

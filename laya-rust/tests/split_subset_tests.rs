@@ -1,0 +1,63 @@
+//! Model-free guard for `common::split_subset`: a misspelt name would otherwise silently shrink the
+//! split replay. Needs only the committed goldens, never an ONNX artifact.
+
+mod common;
+
+use common::engines::CHECKPOINTS;
+use common::golden_data::CheckpointGoldenData;
+use common::split_subset::NAMES;
+
+/// The list both SDKs must carry. `laya-dotnet/tests/Laya.Tests/SplitLayoutSubsetTests.cs` asserts
+/// the same literal set, so the two lists cannot drift apart without a test failing. Each name is
+/// paired with the golden family it is recorded in (`--family` of tools/dump_golden.py).
+const EXPECTED: [(&str, &str); 10] = [
+    ("standard", "quickstart"),
+    ("standard", "dict_state"),
+    ("standard", "list_state"),
+    ("standard", "single_option"),
+    ("standard", "many_options"),
+    ("batch", "batch_one_state"),
+    ("batch", "batch_sort_partial_window"),
+    ("batch", "batch_sorted"),
+    ("long", "long_punctuation"),
+    ("long", "long_list"),
+];
+
+#[test]
+fn subset_is_the_shared_list() {
+    let mut want: Vec<&str> = EXPECTED.iter().map(|(_, name)| *name).collect();
+    let mut got = NAMES.to_vec();
+    want.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(want, got);
+}
+
+#[test]
+fn every_subset_name_is_a_success_case_in_the_committed_goldens() {
+    for checkpoint in CHECKPOINTS {
+        let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
+        assert!(
+            golden.available(),
+            "no committed golden index for '{}'",
+            checkpoint.subdir()
+        );
+        let cases: Vec<String> = golden
+            .index()
+            .into_iter()
+            .filter(|c| !c.expects_error)
+            .map(|c| c.name)
+            .collect();
+        // A CI shard records only some families; a name of a family it left out is not expected.
+        let missing: Vec<&str> = EXPECTED
+            .iter()
+            .filter(|(family, _)| golden.has_family(family))
+            .map(|(_, name)| *name)
+            .filter(|name| !cases.iter().any(|c| c == name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{}: not a success case in index.json: {missing:?}",
+            checkpoint.subdir()
+        );
+    }
+}

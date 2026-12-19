@@ -68,11 +68,12 @@ work with `docker run -e`; Compose-only settings are identified below.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `LAYA_DEVICE` | `cpu` / `cuda` | Device selected by the base / GPU configuration |
-| `LAYA_CUDA_AMP` | unset (checkpoint's `amp_dtype`) | `fp16`/`float16` or `bf16`/`bfloat16` for the CUDA forward; anything else is ignored. Not cosmetic: the README's threshold section measures bf16 flipping 3 of 864 argmaxes on the parity set where fp16 flips none |
+| `LAYA_CUDA_AMP` | unset (checkpoint's `amp_dtype`) | `fp16`/`float16` or `bf16`/`bfloat16` for the CUDA forward, or `fp32`/`float32` to turn autocast off; anything else fails the load with a `ValueError`. GPUs below compute capability 8 run fp16 for either half-precision spelling. Not cosmetic: the README's threshold section measures bf16 flipping 3 of 864 argmaxes on the parity set where fp16 flips none |
 | `LAYA_CPU_AMP` | unset | `bf16` or `bfloat16` opts the CPU forward into bf16; anything else leaves it fp32. No fp16 spelling turns it on either: CPU autocast has no fp16 fast path that beats fp32, so bf16 is the only reduced precision core offers on this device |
 | `LAYA_MODEL` | `auto` | Router alias: `auto`, `english`, `multilingual`, `typed-decisions` |
 | `LAYA_MODEL_PATH` | unset | Compatible checkpoint path inside the container |
 | `LAYA_REVISION` | unset | Hub commit, branch or tag used for every checkpoint download, or `reviewed` for the reviewed SHAs in `laya/revisions.py`; a `revision=` argument still wins |
+| `LAYA_SHA256_DIGESTS` | unset | JSON digests verified before weights are parsed and loaded: `{artifact: digest}` for every checkpoint, or `{model: {artifact: digest}}` per checkpoint. See [Security](security.md) |
 | `LAYA_REQUEST_FILE` | bundled request | JSON request path inside the container |
 | `OMP_NUM_THREADS` | `4` | CPU threads; keep within available cores |
 | `HF_TOKEN` / `HF_TOKEN_FILE` | unset | Optional Hugging Face credential |
@@ -314,9 +315,9 @@ The port is published on `127.0.0.1` only. The API has no authentication until
 working; with a key set it answers an unauthenticated caller `{"status": "ok"}` and withholds the
 checkpoint, revision and device fields, which need the bearer.
 
-The service has a healthcheck on `/health`. The server preloads before it starts
-listening, so with `LAYA_PRELOAD=1` a healthy container has its checkpoints loaded.
-`docker compose ... up -d --wait laya-serve` returns once it is healthy.
+The service has a healthcheck on `/health`. `docker compose ... up -d --wait laya-serve` waits for HTTP liveness. With the Compose default `LAYA_PRELOAD=0`, it can return with no checkpoint loaded; the first valid inference request loads the checkpoint it needs. With `LAYA_PRELOAD=1`, the server builds the selected checkpoints before listening, but preloading does not run a model forward.
+
+These are three separate checks: `/health` confirms the HTTP process responds, an authenticated `/health` response lists resident checkpoints, and a successful authenticated `POST /v1/systemone` confirms that the requested inference ran. A healthy container or a nonempty `loaded` list alone does not establish successful inference. The Docker workflow's HTTP job checks startup, loopback publication and authentication with preload disabled and invalid request bodies; it does not run a model forward.
 
 `/health` reports `device` as the device a resident checkpoint actually computes
 on, which is not always what `LAYA_DEVICE` asked for: a checkpoint that wants a
@@ -335,9 +336,10 @@ These apply to the `laya-serve` service only.
 | `LAYA_PORT` | `8000` | container port, and the host port published for it |
 | `LAYA_BIND_ADDRESS` | `127.0.0.1` | host address the port is published on |
 | `LAYA_PRELOAD` | `0` | `1` builds every checkpoint at startup instead of on first request |
-| `LAYA_MODELS` | (all) | comma list to preload: `english,multilingual,typed-decisions` |
+| `LAYA_MODELS` | (all) | comma list to preload: `english,multilingual,typed-decisions,vega`; empty builds every encoder checkpoint, or the vega lane with `LAYA_VEGA_DEFAULT=1` |
 | `LAYA_THREADS` | `OMP_NUM_THREADS` | caps torch intra-op threads; keep at or below physical cores |
 | `LAYA_AUTO_TASK` | `0` | `1` lets the router reach `typed-decisions` automatically |
+| `LAYA_VEGA_DEFAULT` | (empty) | where text goes. Empty: the encoders, with vega for media, long states and the three workflows whose shipped fitted heads beat the encoders. `1` sends all text to vega; `0` keeps all text the encoders can read on them, as `compose.modelscope.yaml` does offline |
 | `LAYA_DEFAULT_MODEL` | `multilingual` | Checkpoint a state with no language evidence falls back to (no letters, or Latin text too short to identify). Set `english` for mostly English traffic; an unresolvable name stops the container at startup instead of serving a configuration nobody asked for |
 | `LAYA_EXTRA_MODELS` | (none) | JSON object `{name: source}` registering extra checkpoints beside the bundled ones: a Hub repo id or local checkpoint directory as a string, or a `["repo", "subfolder"]` pair |
 | `LAYA_IDLE_UNLOAD_SECONDS` | `0` | unload resident checkpoints after this many idle seconds; the next request loads its checkpoint again. Zero disables unloading |
@@ -349,6 +351,7 @@ These apply to the `laya-serve` service only.
 | `LAYA_MAX_TOKEN_BUDGET` | `8192` | cap on per-request `max_len` and `head_max_len` overrides |
 | `LAYA_MAX_BATCH_TOKENS` | `131072` | tokens one `/v1/systemone/batch` forward pass may collate (`states` × questions × row width); a larger batch is split into several passes, not refused |
 | `LAYA_JEV_STRICT` | `0` | `1` serves the strict Jev wire contract (no root `routing`, no per-answer `action` / `answer_confidence`, reduced `usage`) for strict Jev clients |
+| `LAYA_TOURNAMENT_GROUP` | `0` | answer a `choice` with more options than this by elimination in groups of this size (2 to 100), on `/v1/systemone`, and raise its option cap from 100 to 255. See [Large choices](http-api.md#large-choices-laya_tournament_group). Unset, or outside 2 to 100, is off |
 | `LAYA_SHA256_DIGESTS` | (none) | JSON digests checked before a checkpoint is parsed: `{artifact: digest}` for every checkpoint, or `{model: {artifact: digest}}` per checkpoint. See [Security](security.md) |
 
 For example, set `LAYA_ROOT_PATH=/laya` when publishing the API under `/laya`. The proxy must

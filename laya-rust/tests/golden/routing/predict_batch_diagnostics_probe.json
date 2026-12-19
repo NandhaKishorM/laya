@@ -1,0 +1,2020 @@
+[
+  {
+    "label": "two_groups_batch_wider_than_both",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 5,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 4
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 5,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 5,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "two_groups_batch_between_sizes",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 1,
+        "smallest": 2,
+        "largest": 4
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "batch_equals_the_smaller_group",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 2,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 1,
+        "smallest": 2,
+        "largest": 4
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 2,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 2,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "batch_size_one_never_reorders",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 1,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 4
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 1,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 1,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "no_batch_size_never_reorders",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 4
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": null,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": null,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "batch_size_equal_to_group",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 4,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 4
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 4,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 4,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "knob_off_leaves_sink_untouched",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {},
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 3,
+          "sort_by_length": false
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 3,
+          "sort_by_length": false
+        }
+      ]
+    }
+  },
+  {
+    "label": "knob_off_explicit_false",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": false
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {},
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 3,
+          "sort_by_length": false
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 3,
+          "sort_by_length": false
+        }
+      ]
+    }
+  },
+  {
+    "label": "empty_requests_leave_sink_untouched",
+    "requests": [],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [],
+    "error": null,
+    "diagnostics": {},
+    "calls": {}
+  },
+  {
+    "label": "single_request",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 1,
+        "reordered": 0,
+        "smallest": 1,
+        "largest": 1
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 1,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "single_group",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 4"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 2,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "english"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 1,
+        "reordered": 1,
+        "smallest": 5,
+        "largest": 5
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 5,
+          "batch_size": 2,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "interleaved_schemas_sorted",
+    "requests": [
+      {
+        "state": "s0",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s1",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s2",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s3",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s4",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s5",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 2,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "english",
+      "english"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 2,
+        "smallest": 3,
+        "largest": 3
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 3,
+          "batch_size": 2,
+          "sort_by_length": true
+        },
+        {
+          "states": 3,
+          "batch_size": 2,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "interleaved_schemas_unsorted",
+    "requests": [
+      {
+        "state": "s0",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s1",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s2",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s3",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s4",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "s5",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 2,
+      "sort_by_length": false
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "english",
+      "english"
+    ],
+    "error": null,
+    "diagnostics": {},
+    "calls": {
+      "english": [
+        {
+          "states": 3,
+          "batch_size": 2,
+          "sort_by_length": false
+        },
+        {
+          "states": 3,
+          "batch_size": 2,
+          "sort_by_length": false
+        }
+      ]
+    }
+  },
+  {
+    "label": "three_groups_mixed_sizes",
+    "requests": [
+      {
+        "state": "a0",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "a1",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "a2",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "a3",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "a4",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "b0",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "b1",
+        "questions": {
+          "urgent": {
+            "type": "noul",
+            "instructions": "Is it urgent?"
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": "c0",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": "c1",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": "c2",
+        "questions": {
+          "intent": {
+            "type": "choice",
+            "instructions": "Which intent?",
+            "criteria": {
+              "refund": null,
+              "other": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "english",
+      "english",
+      "english",
+      "english",
+      "english",
+      "english",
+      "multilingual",
+      "multilingual",
+      "multilingual"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 3,
+        "reordered": 1,
+        "smallest": 2,
+        "largest": 5
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 5,
+          "batch_size": 3,
+          "sort_by_length": true
+        },
+        {
+          "states": 2,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 3,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "auto_routed_by_detection",
+    "requests": [
+      {
+        "state": "I was charged twice, please refund.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": {
+          "body": "मुझसे दो बार शुल्क लिया गया और मैं वापसी चाहता हूँ"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "Please refund the duplicate charge on invoice 4411 today.",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      },
+      {
+        "state": "Where is my parcel?",
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        }
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 2,
+      "sort_by_length": true
+    },
+    "failing_model": null,
+    "models": [
+      "english",
+      "multilingual",
+      "english",
+      "english"
+    ],
+    "error": null,
+    "diagnostics": {
+      "sort_by_length": {
+        "groups": 2,
+        "reordered": 1,
+        "smallest": 1,
+        "largest": 3
+      }
+    },
+    "calls": {
+      "english": [
+        {
+          "states": 3,
+          "batch_size": 2,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 1,
+          "batch_size": 2,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "second_group_raises",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": true
+    },
+    "failing_model": "multilingual",
+    "models": null,
+    "error": {
+      "type": "RuntimeError",
+      "message": "stub agent multilingual failed"
+    },
+    "diagnostics": {},
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ],
+      "multilingual": [
+        {
+          "states": 2,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ]
+    }
+  },
+  {
+    "label": "first_group_raises",
+    "requests": [
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 2"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 3"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "english"
+      },
+      {
+        "state": {
+          "body": "line 0"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      },
+      {
+        "state": {
+          "body": "line 1"
+        },
+        "questions": {
+          "dept": {
+            "type": "choice",
+            "instructions": "Which team?",
+            "criteria": {
+              "billing": null,
+              "tech": null
+            }
+          }
+        },
+        "model": "multilingual"
+      }
+    ],
+    "call_kwargs": {
+      "batch_size": 3,
+      "sort_by_length": true
+    },
+    "failing_model": "english",
+    "models": null,
+    "error": {
+      "type": "RuntimeError",
+      "message": "stub agent english failed"
+    },
+    "diagnostics": {},
+    "calls": {
+      "english": [
+        {
+          "states": 4,
+          "batch_size": 3,
+          "sort_by_length": true
+        }
+      ]
+    }
+  }
+]

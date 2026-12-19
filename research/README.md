@@ -29,6 +29,7 @@ the numbers quoted in the main README — nothing here is imported by the `laya`
 | `scripts/make_plots.py` | renders `assets/laya_benchmark.png` from the result JSONs |
 | `scripts/bench_long_context.py` | `laya-multilingual` on long documents: 20 support requests in 8 languages, each placed after 0 to 7,000 tokens of unrelated text, scored at the default limit and at `max_len=8192` |
 | `scripts/bench_position_sensitivity.py` | the same 20 requests, filler and question, with the request swept *through* a fixed-length document instead of only appended to it, so the effect of evidence **position** is separable from document **length** |
+| `scripts/bench_vega_route_calibration.py` | the same 20 requests, filler and question, scored with the default Vega engine at 7k / 32k / 48k and start / middle / end: `route == "auto"` coverage and accuracy separate from forced-choice accuracy, calibration of `answer_confidence` with `laya.evals` ECE/Brier and a per-bin reliability table, conformal `prediction_set` coverage and size, `abstain` / `unbound` rates, and a zero-shot vs `agent.fit` arm on disjoint train / calibration / test items |
 | `scripts/bench_vega_position.py` | the same 20 requests, filler and question, scored with the default Vega engine at 7k / 32k / 48k and start / middle / end, with the classic multilingual encoder at 7k as a paired construction control; every case reports `usage["input_tokens"]`, `usage["truncated"]`, and the engine's `abstain` / `route` |
 | `scripts/plot_long_context.py` | renders `assets/long_context_8192.png` from `results/long_context_multilingual.json` |
 
@@ -113,6 +114,7 @@ python research/scripts/bench_length_batching.py MODEL_DIR --count 64 --batch-si
 | `results/app_benchmark_results.json` | Applications run (400 cases per task, seed 13, 2026-09-19); source for the BENCHMARKS Themes / Jev-dataset tables and the README routed AG News / DAIR Emotion cells (a rerun of `research/scripts/bench_apps.py` writes the gitignored `research/app_benchmark_results.json` instead) |
 | `research/latency_benchmark_results.json` | **not committed** (gitignored) — generate with `research/scripts/bench_latency.py`; CPU routing-cost regimes behind the README preload table |
 | `results/position_sensitivity_multilingual.json` | accuracy against evidence position at fixed document length, n=20 per cell, every prediction kept |
+| `results/vega_route_calibration.json` | the same sweep on the default Vega engine, reporting `route == "auto"` coverage and accuracy separately from forced-choice accuracy, `answer_confidence` ECE/Brier and a reliability table, conformal `prediction_set` coverage and size, `abstain` / `unbound` rates, and a zero-shot vs `agent.fit` arm on disjoint train / calibration / test requests |
 | `results/vega_position_sensitivity.json` | the same sweep on the default Vega engine at 7k / 32k / 48k, with the classic 7k control; n=20 per cell, every prediction kept, with `input_tokens`, `truncated`, `abstain`, and `route` per case |
 
 ## Headline findings
@@ -177,6 +179,44 @@ reading.
 `flash-linear-attention` (6.78 GiB used, 276 MiB short); the committed top cell is 48k nominal
 (~47k prompt tokens). The JSON records that attempt in `run_note`. A null is underpowered, not
 equivalence.*
+
+**The default Vega engine almost never auto-routes on this construction, and its confidence is
+overconfident there.** #1538 reported forced-choice accuracy and said, in its own finding, that the
+number was not auto-route. Measured on the same 20 requests
+(`bench_vega_route_calibration.py`), at 7k / 32k / 48k and start / middle / end, every item comes
+back `unbound`, 85-100 % abstain, and only 0-3 of 20 get `route == "auto"`, so route coverage is
+0.00-0.15 and any auto-accuracy estimate rests on at most three items.
+
+| filler tokens | pos | forced choice | auto (n) | ECE | conformal cov | set size | abstain | unbound |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 7,000 | 0.00 | 0.750 | 1 | 0.309 | 0.800 | 1.60 | 0.95 | 1.00 |
+| 7,000 | 0.50 | 0.450 | 0 | 0.292 | 0.800 | 1.75 | 1.00 | 1.00 |
+| 7,000 | 1.00 | 0.750 | 1 | 0.437 | 0.800 | 1.60 | 0.95 | 1.00 |
+| 32,000 | 0.00 | 0.550 | 0 | 0.386 | 0.800 | 1.50 | 1.00 | 1.00 |
+| 32,000 | 0.50 | 0.400 | 0 | 0.281 | 0.750 | 1.50 | 1.00 | 1.00 |
+| 32,000 | 1.00 | 0.750 | 3 | 0.392 | 0.800 | 1.55 | 0.85 | 1.00 |
+| 48,000 | 0.00 | 0.450 | 0 | 0.345 | 0.800 | 1.50 | 1.00 | 1.00 |
+| 48,000 | 0.50 | 0.350 | 0 | 0.397 | 0.600 | 1.30 | 1.00 | 1.00 |
+| 48,000 | 1.00 | 0.750 | 3 | 0.290 | 0.800 | 1.55 | 0.85 | 1.00 |
+
+n=20 per cell, no cell truncated. ECE and Brier are `laya.evals`' own, on `answer_confidence`
+(never on `confidence`, which is normalised entropy). The conformal set covers the gold answer
+0.60-0.80 of the time against `alpha=0.1` (target 0.90), and `unbound` is reported but does not
+route, so it is not the reason for the review.
+
+**Zero-shot vs `agent.fit`, on disjoint requests** (10 for the head, 5 held out to calibrate, 5
+never seen): the head is kept *and served* (`used_by_auto` true). On the 45 held-out rows,
+forced-choice accuracy goes **0.489 -> 0.644** (+15.6 pp; 7 items won, 0 lost; exact McNemar
+p=0.0156; Wilson [0.350, 0.630] -> [0.498, 0.768]). Route coverage goes 0.0 -> 0.978, but the
+precision band is **unreachable**, so that auto route comes from singleton conformal sets rather
+than a band that certifies 95 % precision, and auto accuracy is 0.636 (28/44). Held-out **ECE gets
+worse** (0.219 -> 0.273) and Brier too (0.213 -> 0.231), while `fit_report`'s in-sample
+`ece_after` improves (0.160 -> 0.111) -- which is exactly why that number is not an evaluation.
+Conformal coverage rises 0.578 -> 0.644, still below 0.90; mean set size 1.47 -> 1.02.
+
+*Caveat: n=20 per cell; the 45 test rows are 5 requests x 9 cells and so are not independent, which
+makes the paired p-value optimistic. One filler, one question, one machine; 72k OOMs on 8 GB. A
+null is underpowered, not equivalence.*
 
 **Routing takes Laya from 23 to 48 of 51 languages.** On MASSIVE intent (20 options, random =
 0.050) the English checkpoint macro-averages 0.227 and clears 3x random on 23 of 51 languages;

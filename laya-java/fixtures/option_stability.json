@@ -6986,6 +6986,460 @@
           }
         }
       ]
+    },
+    {
+      "name": "compensated-sum-accept-down",
+      "states": [
+        "fixture state"
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "yes": "allow",
+            "no": "deny"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6,
+        "variants": "fast"
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "yes: allow",
+            "no: deny"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "no: deny",
+            "yes: allow"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "A: deny",
+            "B: allow"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.9,
+                "no": 0.09999999999999998
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.8,
+                "no": 0.19999999999999996
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "B",
+              "probabilities": {
+                "B": 0.7,
+                "A": 0.30000000000000004
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 3,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2"
+            ],
+            "options": {
+              "q": {
+                "total": 2,
+                "distinct": 2
+              },
+              "q::rel1": {
+                "total": 2,
+                "distinct": 2
+              },
+              "q::rel2": {
+                "total": 2,
+                "distinct": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.9,
+                "no": 0.09999999999999998
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "VERIFY",
+                "soft_stability": 0.7999999999999999,
+                "stability": 1.0,
+                "rename_stability": 1.0,
+                "reorder_stability": 1.0,
+                "n_variants": 3,
+                "distinct_choices": [
+                  "yes"
+                ],
+                "variant_choices": {
+                  "original": "yes",
+                  "reversed": "yes",
+                  "letters_reversed": "yes"
+                },
+                "variant_support": {
+                  "original": 0.9,
+                  "reversed": 0.8,
+                  "letters_reversed": 0.7
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 3,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 2,
+                "distinct": 2
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compensated-sum-accept-up",
+      "states": [
+        "fixture state"
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "yes": "allow",
+            "no": "deny"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.7,
+        "escalate": 0.5,
+        "variants": "fast"
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "yes: allow",
+            "no: deny"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "no: deny",
+            "yes: allow"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "A: deny",
+            "B: allow"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.5,
+                "no": 0.5
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.9,
+                "no": 0.09999999999999998
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "B",
+              "probabilities": {
+                "B": 0.7,
+                "A": 0.30000000000000004
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 3,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2"
+            ],
+            "options": {
+              "q": {
+                "total": 2,
+                "distinct": 2
+              },
+              "q::rel1": {
+                "total": 2,
+                "distinct": 2
+              },
+              "q::rel2": {
+                "total": 2,
+                "distinct": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.5,
+                "no": 0.5
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "ACCEPT",
+                "soft_stability": 0.7000000000000001,
+                "stability": 1.0,
+                "rename_stability": 1.0,
+                "reorder_stability": 1.0,
+                "n_variants": 3,
+                "distinct_choices": [
+                  "yes"
+                ],
+                "variant_choices": {
+                  "original": "yes",
+                  "reversed": "yes",
+                  "letters_reversed": "yes"
+                },
+                "variant_support": {
+                  "original": 0.5,
+                  "reversed": 0.9,
+                  "letters_reversed": 0.7
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 3,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 2,
+                "distinct": 2
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compensated-sum-escalate-down",
+      "states": [
+        "fixture state"
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "yes": "allow",
+            "no": "deny"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.4,
+        "variants": "fast"
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "yes: allow",
+            "no: deny"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "no: deny",
+            "yes: allow"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "A: deny",
+            "B: allow"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.6,
+                "no": 0.4
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "no",
+              "probabilities": {
+                "yes": 0.2,
+                "no": 0.8
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "A",
+              "probabilities": {
+                "B": 0.4,
+                "A": 0.6
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 3,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2"
+            ],
+            "options": {
+              "q": {
+                "total": 2,
+                "distinct": 2
+              },
+              "q::rel1": {
+                "total": 2,
+                "distinct": 2
+              },
+              "q::rel2": {
+                "total": 2,
+                "distinct": 2
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "yes",
+              "probabilities": {
+                "yes": 0.6,
+                "no": 0.4
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "ESCALATE",
+                "soft_stability": 0.39999999999999997,
+                "stability": 0.0,
+                "rename_stability": 0.0,
+                "reorder_stability": 0.0,
+                "n_variants": 3,
+                "distinct_choices": [
+                  "no",
+                  "yes"
+                ],
+                "variant_choices": {
+                  "original": "yes",
+                  "reversed": "no",
+                  "letters_reversed": "no"
+                },
+                "variant_support": {
+                  "original": 0.6,
+                  "reversed": 0.2,
+                  "letters_reversed": 0.4
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 3,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 2,
+                "distinct": 2
+              }
+            }
+          }
+        }
+      ]
     }
   ],
   "calibration_cases": [

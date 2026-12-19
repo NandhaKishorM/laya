@@ -5569,6 +5569,26 @@ def option_stability():
         layout="parallel",
         options={"variants": ["letters"]},
     ))
+    # #1736: CPython 3.12's Neumaier-compensated sum() diverges from naive left-to-right addition
+    # and flips the triage decision at both the accept and escalate boundaries.
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "compensated-sum-accept-down",
+        {"yes": "allow", "no": "deny"},
+        options={"variants": "fast", "accept": 0.8, "escalate": 0.6},
+        supports=[0.9, 0.8, 0.7],
+    ))
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "compensated-sum-accept-up",
+        {"yes": "allow", "no": "deny"},
+        options={"variants": "fast", "accept": 0.7, "escalate": 0.5},
+        supports=[0.5, 0.9, 0.7],
+    ))
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "compensated-sum-escalate-down",
+        {"yes": "allow", "no": "deny"},
+        options={"variants": "fast", "accept": 0.8, "escalate": 0.4},
+        supports=[0.6, 0.2, 0.4],
+    ))
 
     decisions = [
         {"score": score, "accept": accept, "escalate": escalate,

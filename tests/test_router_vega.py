@@ -103,8 +103,7 @@ def test_an_attached_vega_agent_turns_the_lane_on_and_routes_what_the_encoders_c
 def test_eviction_keeps_the_attached_agents_fitted_route(monkeypatch):
     stub = _StubVega(heads=("urgent",))
     r = Router(vega=stub, max_loaded=1, vega_default=False)
-    build = r._build
-    monkeypatch.setattr(r, "_build", lambda key: object() if key == "english" else build(key))
+    monkeypatch.setattr("laya.agent.Agent", lambda *args, **kwargs: object())
     assert r.route(ENGLISH, Q).model == VEGA_MODEL
     r.load("english")
     assert r.loaded == ["english"]

@@ -1,0 +1,120 @@
+{
+  "name": "decide_scales_details",
+  "kind": "decide",
+  "options": {
+    "return_details": true
+  },
+  "details": true,
+  "state": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "sentiment": {
+        "type": "integer",
+        "minimum": -1,
+        "maximum": 1,
+        "description": "How does the customer feel?"
+      },
+      "priority": {
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 12,
+        "description": "How high is the priority?"
+      },
+      "angry": {
+        "type": "boolean",
+        "description": "The customer sounds angry."
+      }
+    }
+  },
+  "result": {
+    "values": {
+      "sentiment": -1,
+      "priority": 10,
+      "angry": true
+    },
+    "confidence": {
+      "sentiment": 0.5233,
+      "priority": 0.1202,
+      "angry": 0.8648
+    },
+    "probabilities": {
+      "sentiment": {
+        "0": 0.8499,
+        "1": 0.0907,
+        "2": 0.0595
+      },
+      "priority": {
+        "0": 0.5692,
+        "1": 0.2731,
+        "2": 0.1577
+      },
+      "angry": {
+        "false": 0.1352,
+        "true": 0.8648
+      }
+    },
+    "answer_confidence": {
+      "sentiment": 0.8499,
+      "priority": 0.5692,
+      "angry": 0.8648
+    },
+    "answers": {
+      "sentiment": {
+        "type": "score",
+        "score": 0.2096,
+        "legend": {
+          "0": "-1",
+          "1": "0",
+          "2": "1"
+        },
+        "probabilities": {
+          "0": 0.8499,
+          "1": 0.0907,
+          "2": 0.0595
+        },
+        "confidence": 0.5233,
+        "answer_confidence": 0.8499,
+        "action": {
+          "act_probability": 1.0
+        }
+      },
+      "priority": {
+        "type": "score",
+        "score": 0.5885,
+        "legend": {
+          "0": "10",
+          "1": "11",
+          "2": "12"
+        },
+        "probabilities": {
+          "0": 0.5692,
+          "1": 0.2731,
+          "2": 0.1577
+        },
+        "confidence": 0.1202,
+        "answer_confidence": 0.5692,
+        "action": {
+          "act_probability": 1.0
+        }
+      },
+      "angry": {
+        "type": "noul",
+        "noul": 0.8648,
+        "confidence": 0.8648,
+        "answer_confidence": 0.8648,
+        "action": {
+          "act_probability": 1.0
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 259,
+      "output_tokens": 0,
+      "state_tokens": 57,
+      "state_tokens_dropped": 0,
+      "truncated": false,
+      "truncated_questions": []
+    }
+  }
+}

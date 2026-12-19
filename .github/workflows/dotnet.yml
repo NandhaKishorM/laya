@@ -125,7 +125,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: >
           python laya-dotnet/tools/check_test_skips.py "$RUNNER_TEMP/trx/build.trx"
-          --have english multilingual typed-decisions --min-passed 600
+          --have english multilingual typed-decisions --min-passed 3745
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:
@@ -180,9 +180,9 @@ jobs:
       #  * Tests per cell, counted from the theory data with LAYA_TEST_CHECKPOINTS and
       #    LAYA_TEST_LAYOUTS set (all layouts together the english count is 484, the same as the
       #    a478221b log):
-      #      english          fused 266 pass (216 rows + 6 layout independent + 44 engine hook tests), split 34
-      #      multilingual     fused 323 pass, split 34
-      #      typed-decisions  fused 228 pass, split 34
+      #      english          fused 446 pass (incl. 40 decide cases), split 34
+      #      multilingual     fused 538 pass (incl. 40 decide cases), split 34
+      #      typed-decisions  fused 408 pass (incl. 40 decide cases), split 34
       #    The split cells replay the named subset in SplitLayoutSubset.cs (34 measured on each
       #    checkpoint, fork run 46255302554). `min-passed` is about 80% of that, rounded down: a
       #    floor against a wrong filter or a dropped group, with room for the case count to shrink. A layout whose artifacts are
@@ -205,7 +205,7 @@ jobs:
             checkpoints: typed-decisions
             layouts: fused
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 180
+            min-passed: 325
             timeout: 90
           - name: typed-decisions-split
             cache: typed-decisions
@@ -219,7 +219,7 @@ jobs:
             checkpoints: english
             layouts: fused
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-trait Layout=split-only
-            min-passed: 212
+            min-passed: 355
             timeout: 75
           - name: english-split
             cache: english
@@ -242,7 +242,7 @@ jobs:
             checkpoints: multilingual
             layouts: fused
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 255
+            min-passed: 430
             timeout: 40
           - name: multilingual-split
             cache: multilingual

@@ -557,13 +557,12 @@ class _DynamicMultiheadAttention(nn.MultiheadAttention):
             return super().forward(query, key, value, key_padding_mask=key_padding_mask,
                                    need_weights=need_weights, attn_mask=attn_mask,
                                    average_attn_weights=average_attn_weights, is_causal=is_causal)
-        # Checked before the transposes: they return three new tensors, so the check never holds after.
         self_attention = query is key is value
-        if self.batch_first:
-            query, key, value = query.transpose(0, 1), key.transpose(0, 1), value.transpose(0, 1)
-        # (T, B, E) from here, matching the stock module's internals; attention runs on (B, H, T, D).
+        # Project in the caller's layout: on a transposed 16-bit input F.linear runs one small GEMM
+        # per position instead of one GEMM. Attention runs on (B, H, T, D).
+        to_heads = (0, 2, 1, 3) if self.batch_first else (1, 2, 0, 3)
         if self_attention:
-            q, k, v = (part.unflatten(-1, (self.num_heads, self.head_dim)).permute(1, 2, 0, 3)
+            q, k, v = (part.unflatten(-1, (self.num_heads, self.head_dim)).permute(to_heads)
                        for part in F.linear(query, self.in_proj_weight, self.in_proj_bias).chunk(3, dim=-1))
         else:
             embed_dim = query.shape[-1]
@@ -571,7 +570,7 @@ class _DynamicMultiheadAttention(nn.MultiheadAttention):
             bq, bk, bv = ((None, None, None) if self.in_proj_bias is None
                           else self.in_proj_bias.split(embed_dim, dim=0))
             q, k, v = (
-                F.linear(t, w, b).unflatten(-1, (self.num_heads, self.head_dim)).permute(1, 2, 0, 3)
+                F.linear(t, w, b).unflatten(-1, (self.num_heads, self.head_dim)).permute(to_heads)
                 for t, w, b in ((query, wq, bq), (key, wk, bk), (value, wv, bv))
             )
         mask = None
@@ -584,9 +583,7 @@ class _DynamicMultiheadAttention(nn.MultiheadAttention):
             mask = keep if mask is None else mask & keep
         attn = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, is_causal=is_causal and mask is None,
                                               dropout_p=self.dropout if self.training else 0.0)
-        attn = attn.permute(2, 0, 1, 3).flatten(-2)
-        if self.batch_first:
-            attn = attn.transpose(0, 1)
+        attn = attn.permute((0, 2, 1, 3) if self.batch_first else (2, 0, 1, 3)).flatten(-2)
         return self.out_proj(attn), None
 
 

@@ -33,6 +33,9 @@
     "lang_explain_probe": 320,
     "route_explain_probe": 26,
     "route_batch_explain_probe": 5,
-    "predict_batch_diagnostics_probe": 17
+    "predict_batch_diagnostics_probe": 17,
+    "option_stability_probe_variants": 31,
+    "option_stability_probe_constructor": 94,
+    "option_stability_probe_runs": 89
   }
 }

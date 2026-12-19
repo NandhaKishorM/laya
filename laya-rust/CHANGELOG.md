@@ -8,6 +8,14 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
 
 ### Added
 
+- `OptionStabilityHook`, ported from Python's `laya/hooks.py`: a reliability signal from reordered
+  and renamed copies of each choice question that ride in the same batch. New
+  `OptionStabilityHook`, `OptionStabilityOptions`, `OptionLayout`, `ProbesSpec`, `VariantsSpec`,
+  `Reliability`, `Variant`, `ChoiceAnswer::reliability` / `Answer::reliability`, `make_variants`,
+  `decide_reliability`, `calibrate_reliability`, `PythonRandom` (CPython's `random.Random`) and
+  `crc32`. Checked against `option_stability_probe.json`, recorded from Python's own hook, with no
+  model. API note: `LayaError` gains `InvalidHookArgument`, so an exhaustive `match` on it outside
+  the crate needs an arm for it.
 - Prediction hooks, ported from Python's `laya/hooks.py` for `LayaEngine::predict`,
   `predict_batch` and `predict_long` and for `LayaRouter`. New `Hook` trait (`on_predict_start`,
   `on_predict_end`, `on_error`, and the router's `on_route`, `on_load` and `on_evict`),

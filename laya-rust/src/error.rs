@@ -136,6 +136,11 @@ pub enum LayaError {
     /// `%r` and `type(x).__name__` rendered as Python renders them.
     #[error("{0}")]
     SchemaError(String),
+    /// A hook constructor argument Python refuses with `ValueError` (for
+    /// [`crate::OptionStabilityHook`]: probes, shuffles, variants or thresholds out of range). The
+    /// text is Python's.
+    #[error("{0}")]
+    InvalidHookArgument(String),
 
     /// A hook returned `Err` and `hooks_raise` is on (Python: the hook's own exception reaches the
     /// caller). Displays as the hook's message; [`std::error::Error::source`] is the hook's error.

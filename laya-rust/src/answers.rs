@@ -4,6 +4,7 @@
 use crate::confidence::{self, Gate};
 use crate::laya_router::RouteDecision;
 use crate::laya_shortlist::ShortlistInfo;
+use crate::option_stability::Reliability;
 use crate::questions::QuestionType;
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -52,6 +53,8 @@ pub struct ChoiceAnswer {
     action: ActionInfo,
     window: Option<WindowInfo>,
     gate: Gate,
+    /// Boxed: the dict is large and most answers have none.
+    reliability: Option<Box<Reliability>>,
 }
 
 impl ChoiceAnswer {
@@ -71,12 +74,23 @@ impl ChoiceAnswer {
             action,
             window: None,
             gate: Gate::default(),
+            reliability: None,
         }
     }
 
     /// The probability assigned to one label, if any option carries that label.
     pub fn probability(&self, label: &str) -> Option<f64> {
         self.probabilities.get(label).copied()
+    }
+
+    /// The reliability signal [`crate::OptionStabilityHook`] attached at `on_predict_end`, or
+    /// `None` when no such hook ran for this answer. Python's `ans["reliability"]`.
+    pub fn reliability(&self) -> Option<&Reliability> {
+        self.reliability.as_deref()
+    }
+
+    pub(crate) fn set_reliability(&mut self, reliability: Reliability) {
+        self.reliability = Some(Box::new(reliability));
     }
 }
 
@@ -315,6 +329,12 @@ impl Answer {
         confidence::option_bucket(self)
     }
 
+    /// The reliability signal an [`crate::OptionStabilityHook`] attached; only a choice answer
+    /// carries one. See [`ChoiceAnswer::reliability`].
+    pub fn reliability(&self) -> Option<&Reliability> {
+        self.as_choice().and_then(ChoiceAnswer::reliability)
+    }
+
     /// The action head's output.
     pub fn action(&self) -> ActionInfo {
         match self {
@@ -522,6 +542,28 @@ impl LayaResult {
     /// Applies `f` to every answer, in no particular order (the gate writes each independently).
     pub(crate) fn for_each_answer_mut(&mut self, mut f: impl FnMut(&mut Answer)) {
         self.by_id.values_mut().for_each(&mut f);
+    }
+
+    /// The answer to one question, mutably.
+    pub(crate) fn answer_mut(&mut self, id: &str) -> Option<&mut Answer> {
+        self.by_id.get_mut(id)
+    }
+
+    /// Drops the answer to `id` (Python's `answers.pop(id, None)`).
+    pub(crate) fn remove_answer(&mut self, id: &str) {
+        if self.by_id.remove(id).is_some() {
+            self.order.retain(|k| k != id);
+            self.scan_origin.0.remove(id);
+        }
+    }
+
+    /// Keeps only the entries of the state-budget diagnostics whose question id satisfies `keep`
+    /// (Python filters `usage["truncated_questions"]` and `usage["options"]`).
+    pub(crate) fn retain_usage_questions(&mut self, keep: impl Fn(&str) -> bool) {
+        if let Some(usage) = self.state_usage.as_mut() {
+            usage.truncated_questions.retain(|q| keep(q));
+            usage.options.retain(|k, _| keep(k));
+        }
     }
 
     /// The question ids, in the order they were asked.

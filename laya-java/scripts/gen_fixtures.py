@@ -2034,10 +2034,67 @@ def python_json():
     rounding["halfway"] = [i / 20000.0 for i in range(0, 20000, 53)]
     rounding["uniform"] = [rng.random() for _ in range(300)]
 
+    def encode_repr_value(v):
+        if isinstance(v, float):
+            if v != v:
+                return {"$float": "nan"}
+            if v == float("inf"):
+                return {"$float": "inf"}
+            if v == float("-inf"):
+                return {"$float": "-inf"}
+            return v
+        if isinstance(v, list):
+            return [encode_repr_value(item) for item in v]
+        if isinstance(v, dict):
+            return {k: encode_repr_value(val) for k, val in v.items()}
+        return v
+
+    repr_corpus = [
+        None,
+        True,
+        False,
+        0,
+        -7,
+        42,
+        9223372036854775807,
+        -9223372036854775808,
+        123456789012345678901234567890,
+        0.0,
+        -0.0,
+        0.1,
+        0.2,
+        0.3,
+        1e16,
+        1e-5,
+        0.0001,
+        1e23,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        "",
+        "plain",
+        "single'quote",
+        'double"quote',
+        "both'and\"quotes",
+        "back\\slash",
+        "line1\nline2\r\t",
+        "\x00\x07\x1f\x7f\u00a0",
+        "caf\u00e9 \u4e2d\u6587 \U0001f600",
+        [],
+        {},
+        [1, "two", 3.0, True, False, None],
+        {"a": "b"},
+        {"b": 1, "a": 2, "z": [1, "x'y", 'p"q', None, True, 2.5, 1e16, 1e-5]},
+        {"nested": {"k": {"deep": [[], {}, 0.1, -0.0, float("nan"), float("inf"), float("-inf"),
+                                   123456789012345678901234567890]}}},
+        {"caf\u00e9": "\u4e2d\u6587", "ctrl\n\x00": ["a\\b", "c'd"]},
+    ]
+
     return {
         "doubles": [{"bits": bits(v), "repr": json.dumps(v)} for v in doubles],
         "structured": [{"value": v, "dumps": json.dumps(v, ensure_ascii=False)}
                        for v in structured],
+        "repr_values": [{"value": encode_repr_value(v), "repr": repr(v)} for v in repr_corpus],
         "round4": {name: [{"bits": bits(v), "r4": round(v, 4)} for v in values]
                    for name, values in rounding.items()},
         # `repr` and `%.0f` are the two formats the ROUTER's reason strings are built from, and
@@ -5569,6 +5626,24 @@ def option_stability():
         layout="parallel",
         options={"variants": ["letters"]},
     ))
+    # Non-string states seeded via Python's repr(state) (#1738), mirroring the non-str state
+    # cases in `laya-dotnet/tools/option_stability_cases.py`.
+    four_opts = {"north": "North", "south": "South", "east": "East", "west": "West"}
+    for name, state in [
+        ("state-dict", {"a": "b"}),
+        ("state-list", [1, "two", 3.0]),
+        ("state-true", True),
+        ("state-none", None),
+        ("state-int", 7),
+        ("state-nested", {
+            "a": 1,
+            "b": [1, 2.5, None, True, "x'y"],
+            "k": {"j": [[], {}, 'q"s', "caf\u00e9", "\u6211", 1e16]},
+        }),
+    ]:
+        cases.append(ts_mod.hook_case(
+            hooks, render_options, name, four_opts, states=[state],
+        ))
 
     decisions = [
         {"score": score, "accept": accept, "escalate": escalate,

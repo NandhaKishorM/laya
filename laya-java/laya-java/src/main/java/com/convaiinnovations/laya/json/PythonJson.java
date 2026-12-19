@@ -271,6 +271,98 @@ public final class PythonJson {
     }
 
     /**
+     * CPython's {@code repr(value)} for JSON-shaped Java values.
+     *
+     * <p>Covers {@code null} ({@code "None"}), {@link Boolean} ({@code "True"}/{@code "False"}),
+     * {@link String} (via {@link #repr(String)}), integral types ({@link Integer}, {@link Long},
+     * {@link Short}, {@link Byte}, {@link BigInteger} in decimal), floating-point types
+     * ({@link Double}, {@link Float} using Python's float {@code repr}, including lowercase
+     * {@code "nan"}, {@code "inf"}, {@code "-inf"}, {@code "-0.0"}, and scientific notation such
+     * as {@code "1e+16"}), {@link List} and Java arrays ({@code "[a, b]"}), and {@link Map}
+     * ({@code "{'k': v, ...}"} in insertion order). Cyclic containers render as {@code "[...]"}
+     * or {@code "{...}"}, matching CPython.
+     *
+     * <p>Any other (non-JSON) object falls back to {@link String#valueOf(Object)}.
+     */
+    public static String repr(Object value) {
+        StringBuilder out = new StringBuilder();
+        writeRepr(out, value, java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+        return out.toString();
+    }
+
+    private static void writeRepr(StringBuilder out, Object value, Set<Object> open) {
+        if (value == null) {
+            out.append("None");
+        } else if (value instanceof String s) {
+            out.append(repr(s));
+        } else if (value instanceof Boolean b) {
+            out.append(b ? "True" : "False");
+        } else if (value instanceof Double || value instanceof Float) {
+            double d = ((Number) value).doubleValue();
+            if (Double.isNaN(d)) {
+                out.append("nan");
+            } else if (Double.isInfinite(d)) {
+                out.append(d > 0 ? "inf" : "-inf");
+            } else {
+                out.append(repr(d));
+            }
+        } else if (value instanceof Integer || value instanceof Long
+                || value instanceof Short || value instanceof Byte
+                || value instanceof BigInteger) {
+            out.append(value.toString());
+        } else if (value instanceof List<?> list) {
+            if (!open.add(value)) {
+                out.append("[...]");
+                return;
+            }
+            out.append('[');
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) {
+                    out.append(", ");
+                }
+                writeRepr(out, list.get(i), open);
+            }
+            out.append(']');
+            open.remove(value);
+        } else if (value.getClass().isArray()) {
+            if (!open.add(value)) {
+                out.append("[...]");
+                return;
+            }
+            int len = java.lang.reflect.Array.getLength(value);
+            out.append('[');
+            for (int i = 0; i < len; i++) {
+                if (i > 0) {
+                    out.append(", ");
+                }
+                writeRepr(out, java.lang.reflect.Array.get(value, i), open);
+            }
+            out.append(']');
+            open.remove(value);
+        } else if (value instanceof Map<?, ?> map) {
+            if (!open.add(value)) {
+                out.append("{...}");
+                return;
+            }
+            out.append('{');
+            boolean first = true;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (!first) {
+                    out.append(", ");
+                }
+                first = false;
+                writeRepr(out, entry.getKey(), open);
+                out.append(": ");
+                writeRepr(out, entry.getValue(), open);
+            }
+            out.append('}');
+            open.remove(value);
+        } else {
+            out.append(String.valueOf(value));
+        }
+    }
+
+    /**
      * CPython's {@code %.0f}: the nearest integer, halves to EVEN.
      *
      * <p>{@code String.format("%.0f", v)} rounds halves UP, so the two disagree on every halfway

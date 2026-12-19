@@ -220,4 +220,97 @@ final class PythonJsonTest {
         List<Object> shared = List.of(1L, 2L);
         assertEquals("[[1, 2], [1, 2]]", PythonJson.dumps(List.of(shared, shared)));
     }
+
+    @Test
+    @DisplayName("repr(Object) matches CPython repr() on every recorded JSON-shaped value")
+    @SuppressWarnings("unchecked")
+    void reprObjectMatchesCpython() {
+        List<Object> cases = (List<Object>) Fixtures.load("python_json.json").get("repr_values");
+        assertTrue(cases.size() >= 30, "expected substantial repr_values corpus, found " + cases.size());
+        for (Object entry : cases) {
+            Map<String, Object> row = (Map<String, Object>) entry;
+            Object value = decodeReprValue(row.get("value"));
+            String expected = (String) row.get("repr");
+            assertEquals(expected, PythonJson.repr(value), "repr of " + expected);
+        }
+    }
+
+    @Test
+    @DisplayName("repr(Object) handles Java-only types: arrays, primitives, cycles, non-string keys, fallback")
+    void reprObjectJavaTypes() {
+        assertEquals("None", PythonJson.repr((Object) null));
+        assertEquals("42", PythonJson.repr(Integer.valueOf(42)));
+        assertEquals("-3", PythonJson.repr(Short.valueOf((short) -3)));
+        assertEquals("7", PythonJson.repr(Byte.valueOf((byte) 7)));
+        assertEquals("2.5", PythonJson.repr(Float.valueOf(2.5f)));
+        assertEquals("nan", PythonJson.repr(Float.valueOf(Float.NaN)));
+        assertEquals("inf", PythonJson.repr(Float.valueOf(Float.POSITIVE_INFINITY)));
+        assertEquals("-inf", PythonJson.repr(Float.valueOf(Float.NEGATIVE_INFINITY)));
+        assertEquals("[1, 2, 3]", PythonJson.repr(new int[] {1, 2, 3}));
+        assertEquals("[True, False]", PythonJson.repr(new boolean[] {true, false}));
+        assertEquals("['a', \"b'c\", None, 1e+16]",
+                PythonJson.repr(new Object[] {"a", "b'c", null, 1e16}));
+
+        java.util.Map<Object, Object> nonStringKeys = new java.util.LinkedHashMap<>();
+        nonStringKeys.put(1, "x");
+        nonStringKeys.put(true, 2L);
+        nonStringKeys.put(null, false);
+        assertEquals("{1: 'x', True: 2, None: False}", PythonJson.repr(nonStringKeys));
+
+        // Cyclic containers render as [...] / {...}, matching CPython, without StackOverflowError.
+        List<Object> cyclicList = new java.util.ArrayList<>();
+        cyclicList.add("a");
+        cyclicList.add(cyclicList);
+        assertEquals("['a', [...]]", PythonJson.repr(cyclicList));
+
+        java.util.Map<String, Object> cyclicMap = new java.util.LinkedHashMap<>();
+        cyclicMap.put("self", cyclicMap);
+        assertEquals("{'self': {...}}", PythonJson.repr(cyclicMap));
+
+        Object[] cyclicArray = new Object[2];
+        cyclicArray[0] = 1;
+        cyclicArray[1] = cyclicArray;
+        assertEquals("[1, [...]]", PythonJson.repr(cyclicArray));
+
+        // Shared non-cyclic container is rendered twice.
+        List<Object> shared = List.of(1, "x");
+        assertEquals("[[1, 'x'], [1, 'x']]", PythonJson.repr(List.of(shared, shared)));
+
+        // Non-JSON object falls back to String.valueOf.
+        Object custom = new Object() {
+            @Override
+            public String toString() {
+                return "Custom(42)";
+            }
+        };
+        assertEquals("Custom(42)", PythonJson.repr(custom));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object decodeReprValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            if (map.size() == 1 && map.containsKey("$float")) {
+                String tag = (String) map.get("$float");
+                return switch (tag) {
+                    case "nan" -> Double.NaN;
+                    case "inf" -> Double.POSITIVE_INFINITY;
+                    case "-inf" -> Double.NEGATIVE_INFINITY;
+                    default -> throw new IllegalArgumentException("unknown $float tag: " + tag);
+                };
+            }
+            java.util.Map<Object, Object> out = new java.util.LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                out.put(entry.getKey(), decodeReprValue(entry.getValue()));
+            }
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            java.util.List<Object> out = new java.util.ArrayList<>(list.size());
+            for (Object item : list) {
+                out.add(decodeReprValue(item));
+            }
+            return out;
+        }
+        return value;
+    }
 }

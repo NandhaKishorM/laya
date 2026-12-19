@@ -44,7 +44,8 @@ import {
   type PredictHookArg,
 } from "./hooks.js";
 
-export const QTYPES: Record<string, number> = { choice: 0, score: 1, noul: 2 };
+export const QTYPES = Object.freeze({ choice: 0, score: 1, noul: 2 } as const);
+export const QTYPE_NAMES = Object.freeze({ 0: "choice", 1: "score", 2: "noul" } as const);
 
 export interface QuestionDef {
   type: string;

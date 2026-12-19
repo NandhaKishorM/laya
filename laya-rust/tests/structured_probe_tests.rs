@@ -352,14 +352,10 @@ fn decide_checks_its_arguments_in_pythons_order() {
         };
         let error = error.expect_err(&format!("{label}: expected an error"));
         assert_eq!(0, *built.lock().unwrap(), "{label}: a checkpoint was built");
-        // Python's router names the media keywords it also accepts; this SDK has none, and says
-        // what it takes (the text `LayaRouter::predict` has always had here).
-        let mut recorded = want.clone();
-        let message = want["error_message"].as_str().unwrap();
-        recorded["error_message"] =
-            Value::from(message.replace(" (or image=, audio=, video=)", ""));
+        // The router's null-state text names image=, audio=, video= as Python's does, so the
+        // recorded text is compared as it is.
         assert!(kind.is_string());
-        assert_error(&recorded, &error, label);
+        assert_error(want, &error, label);
         refused += 1;
     }
     assert!(refused >= 18, "only {refused} refusals replayed");

@@ -189,7 +189,6 @@ impl LayaEngine {
             Some(path) => {
                 let file = CalibrationFile::load(path)?;
                 file.install_temperatures(&mut config);
-                deferred.short_temperature = None;
                 file.binning_map
             }
             None => None,

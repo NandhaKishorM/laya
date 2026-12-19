@@ -318,9 +318,9 @@ public sealed class StructuredProbeTests
                 router.DecideDetailed(GoldenData.ToClr(args.GetProperty("state")), schema, questions, options: options);
         });
 
-        // Python's router names the media keywords it also accepts; this SDK has none, and says what it takes (the text
-        // is the one Router.Predict has always had here, see TheRouterChecksStateAndQuestionsBeforeTheThreshold).
-        Assert.Equal(want.GetProperty("error_message").GetString()!.Replace(" (or image=, audio=, video=)", "", StringComparison.Ordinal), thrown.Message);
+        // The router's null-state text names image=, audio=, video= as Python's does (RouterNullStateText), so the
+        // recorded text is compared as it is.
+        Assert.Equal(want.GetProperty("error_message").GetString(), thrown.Message);
         var type = want.GetProperty("error_type").GetString();
         if (type == "TypeError" && thrown is ArgumentNullException) return;
         Assert.Equal(StructuredJson.ErrorType(type!), thrown.GetType());

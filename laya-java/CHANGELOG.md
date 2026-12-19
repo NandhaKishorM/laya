@@ -164,6 +164,10 @@ see [Installing](README.md#installing).
 
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
+- `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value
+  (`null`, `false`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) as an empty map to match Python's
+  `cfg.get("temperature_by_options") or {}`, while continuing to refuse truthy non-mappings
+  (#1711).
 
 ### Testing
 

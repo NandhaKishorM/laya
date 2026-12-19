@@ -1867,6 +1867,47 @@ def decode_answers():
     return out
 
 
+def lang_temperatures():
+    """`resolve_lang_temperatures` accept/refuse expectations, model-free.
+
+    Python computes `tbo_raw = cfg.get("temperature_by_options") or {}`, so every Python-falsy value
+    (`None`, `False`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) resolves to an empty map while any
+    truthy non-mapping (`[1]`, `"x"`, `1`, `1.5`, `True`) is refused with `ValueError`.
+    """
+    from laya.common import resolve_lang_temperatures
+
+    base_temperature = [1.5, 2.0, 2.5]
+    inputs = [
+        ("tbo-null", {"de": {"temperature_by_options": None}}),
+        ("tbo-empty-dict", {"de": {"temperature_by_options": {}}}),
+        ("tbo-empty-list", {"de": {"temperature_by_options": []}}),
+        ("tbo-zero-int", {"de": {"temperature_by_options": 0}}),
+        ("tbo-zero-float", {"de": {"temperature_by_options": 0.0}}),
+        ("tbo-neg-zero-float", {"de": {"temperature_by_options": -0.0}}),
+        ("tbo-empty-string", {"de": {"temperature_by_options": ""}}),
+        ("tbo-false", {"de": {"temperature_by_options": False}}),
+        ("tbo-mapping", {"zh-Hans": {"temperature": [2.0, 1.5, 3.0],
+                                     "temperature_by_options": {"choice:2": 2.5}}}),
+        ("tbo-nonempty-list", {"de": {"temperature_by_options": [1]}}),
+        ("tbo-nonempty-string", {"de": {"temperature_by_options": "x"}}),
+        ("tbo-nonzero-int", {"de": {"temperature_by_options": 1}}),
+        ("tbo-nonzero-float", {"de": {"temperature_by_options": 1.5}}),
+        ("tbo-true", {"de": {"temperature_by_options": True}}),
+    ]
+
+    cases = []
+    for cid, raw in inputs:
+        entry = {"id": cid, "base_temperature": base_temperature, "raw": raw}
+        try:
+            entry["resolved"] = resolve_lang_temperatures(raw, base_temperature)
+            entry["accepted"] = True
+        except ValueError as exc:
+            entry["accepted"] = False
+            entry["error"] = str(exc)
+        cases.append(entry)
+    return {"cases": cases}
+
+
 # Strings `repr` is asked for, chosen for the rule each one exercises rather than for realism:
 # quote selection in all four combinations, the letter escapes, the three widths of numeric escape,
 # and the printable non-ASCII that CPython deliberately does NOT escape.
@@ -5499,6 +5540,7 @@ FAMILIES = {
     "decode_text.json": decode_text,
     "sequences.json": sequences,
     "decode.json": decode_answers,
+    "lang_temperatures.json": lang_temperatures,
     "python_json.json": python_json,
     "email.json": email_clean,
     "predict.json": predict_golden,

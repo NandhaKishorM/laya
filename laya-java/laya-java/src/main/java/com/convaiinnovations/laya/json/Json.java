@@ -35,16 +35,30 @@ import java.util.Map;
 public final class Json {
 
     private final Reader reader;
+    private final boolean allowNonFinite;
     private int pending = -2;          // -2 = nothing buffered, -1 = end of input
     private long index;
 
-    private Json(Reader reader) {
+    private Json(Reader reader, boolean allowNonFinite) {
         this.reader = reader;
+        this.allowNonFinite = allowNonFinite;
     }
 
     /** Reads one JSON document from {@code reader} and fails if anything but whitespace follows. */
     public static Object parse(Reader reader) throws IOException {
-        Json json = new Json(reader);
+        return parse(reader, false);
+    }
+
+    /**
+     * Reads one JSON document the way Python's {@code json.load} does, additionally accepting the
+     * non-finite tokens {@code NaN}, {@code Infinity} and {@code -Infinity}.
+     */
+    public static Object parsePython(Reader reader) throws IOException {
+        return parse(reader, true);
+    }
+
+    private static Object parse(Reader reader, boolean allowNonFinite) throws IOException {
+        Json json = new Json(reader, allowNonFinite);
         json.skipWhitespace();
         Object value = json.readValue();
         json.skipWhitespace();
@@ -57,7 +71,16 @@ public final class Json {
     /** Reads one JSON document from a string. Convenience for configs and tests. */
     public static Object parse(String text) {
         try {
-            return parse(new java.io.StringReader(text));
+            return parse(new java.io.StringReader(text), false);
+        } catch (IOException impossible) {
+            throw new IllegalStateException("StringReader cannot fail", impossible);
+        }
+    }
+
+    /** Reads one Python-style JSON document from a string (accepts {@code NaN}/{@code Infinity}). */
+    public static Object parsePython(String text) {
+        try {
+            return parse(new java.io.StringReader(text), true);
         } catch (IOException impossible) {
             throw new IllegalStateException("StringReader cannot fail", impossible);
         }
@@ -208,6 +231,18 @@ public final class Json {
             case 'n':
                 expect("null");
                 return null;
+            case 'N':
+                if (allowNonFinite) {
+                    expect("NaN");
+                    return Double.NaN;
+                }
+                throw fail("expected a value");
+            case 'I':
+                if (allowNonFinite) {
+                    expect("Infinity");
+                    return Double.POSITIVE_INFINITY;
+                }
+                throw fail("expected a value");
             case -1:
                 throw fail("unexpected end of input");
             default:
@@ -349,6 +384,13 @@ public final class Json {
     private Object readNumber() throws IOException {
         StringBuilder text = new StringBuilder();
         boolean integral = true;
+        if (allowNonFinite && peek() == '-') {
+            text.append((char) read());
+            if (peek() == 'I') {
+                expect("Infinity");
+                return Double.NEGATIVE_INFINITY;
+            }
+        }
         while (true) {
             int c = peek();
             if (c == '-' || c == '+' || (c >= '0' && c <= '9')) {

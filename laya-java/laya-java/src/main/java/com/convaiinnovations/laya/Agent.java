@@ -1,6 +1,7 @@
 package com.convaiinnovations.laya;
 
 import com.convaiinnovations.laya.config.AgentConfig;
+import com.convaiinnovations.laya.config.CalibrationFile;
 import com.convaiinnovations.laya.decode.Decoder;
 import com.convaiinnovations.laya.hooks.HookCall;
 import com.convaiinnovations.laya.hooks.HookRegistry;
@@ -48,7 +49,7 @@ import java.util.Map;
 public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
 
     private final Tokenizer tokenizer;
-    private final AgentConfig config;
+    private volatile AgentConfig config;
     private final InferenceSession session;
     private final int padId;
     private final String modelName;
@@ -163,6 +164,38 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     /** The checkpoint's budgets and temperatures. */
     public AgentConfig config() {
         return config;
+    }
+
+    /**
+     * Reads a calibration JSON file written by Python's {@code Agent.save_calibration} and
+     * installs its {@code temperature}, {@code temperature_by_options} and {@code binning_map}
+     * onto this agent.
+     *
+     * <p>Replaces the entire calibration state: a file without {@code binning_map} clears any
+     * previously installed binning map. Language overrides are preserved.
+     *
+     * @return the validated payload, including any warnings emitted while loading
+     */
+    public CalibrationFile.Payload loadCalibration(Path path) throws IOException {
+        if (closed) {
+            throw new IllegalStateException(
+                    "this agent is closed; open a new one rather than reusing it");
+        }
+        CalibrationFile.Payload payload = CalibrationFile.load(path);
+        this.config = this.config.withCalibration(payload);
+        return payload;
+    }
+
+    /**
+     * Installs an already-parsed calibration payload onto this agent, replacing
+     * {@code temperature}, {@code temperature_by_options} and {@code binning_map}.
+     */
+    public void loadCalibration(CalibrationFile.Payload payload) {
+        if (closed) {
+            throw new IllegalStateException(
+                    "this agent is closed; open a new one rather than reusing it");
+        }
+        this.config = this.config.withCalibration(payload);
     }
 
     /** Asks every question about one state, with no language override. */
@@ -306,8 +339,9 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
                 throw new IllegalArgumentException("question " + entry.getKey() + " is null");
             }
         }
-        int tokenBudget = maxLen == null ? config.maxLen() : maxLen;
-        int headBudget = headMaxLen == null ? config.headMaxLen() : headMaxLen;
+        AgentConfig activeConfig = this.config;
+        int tokenBudget = maxLen == null ? activeConfig.maxLen() : maxLen;
+        int headBudget = headMaxLen == null ? activeConfig.headMaxLen() : headMaxLen;
         List<String> questionIds = new ArrayList<>(asked.keySet());
         int chunk = batchSize > 0 ? batchSize : states.size();
         // Sorting only pays off when it can actually reorder across more than one call, which
@@ -349,7 +383,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
                 for (int index : indices) {
                     List<SequenceBuilder.Sequence> built = encoded.get(index);
                     out[start + index] = assemble(built, questionIds, asked, output, row,
-                            language);
+                            language, activeConfig);
                     row += questionIds.size();
                 }
             }
@@ -431,8 +465,9 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             throw new IllegalArgumentException("questions must not be null");
         }
 
-        int maxLen = config.maxLen();
-        int headMaxLen = config.headMaxLen();
+        AgentConfig activeConfig = this.config;
+        int maxLen = activeConfig.maxLen();
+        int headMaxLen = activeConfig.headMaxLen();
         WindowPlan.Budget plan = WindowPlan.budget(tokenizer, List.copyOf(questions.values()),
                 maxLen, headMaxLen, window, stride);
 
@@ -623,7 +658,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
 
     private Prediction assemble(List<SequenceBuilder.Sequence> built, List<String> questionIds,
                                 Map<String, Question> questions, InferenceSession.Output output,
-                                int firstRow, String language) {
+                                int firstRow, String language, AgentConfig activeConfig) {
         Map<String, Answer> answers = new LinkedHashMap<>();
         int inputTokens = 0;
         int dropped = 0;
@@ -638,7 +673,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             int optionCount = sequence.markers().length;
             float[] actionProbabilities = Decoder.actionProbabilities(output.actLogits()[row]);
             answers.put(id, Decoder.decode(questions.get(id), output.logits()[row], optionCount,
-                    actionProbabilities, null, language, config));
+                    actionProbabilities, null, language, activeConfig));
 
             // Every row carries the state, so the state's tokens are counted once per question --
             // which is what the forward pass actually costs.

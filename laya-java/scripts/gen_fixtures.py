@@ -5344,7 +5344,84 @@ def _hook_predict_cases():
     return cases
 
 
+def calibration_file():
+    """`laya.calibrate.apply_calibration_payload` and `apply_binning_map` over the shared
+    synthetic corpus in `laya-dotnet/tools/calibration_cases.py`.
+    """
+    import importlib.util
+    import math
+    import types
+    import warnings
+    from laya.calibrate import CALIBRATION_VERSION, apply_binning_map, apply_calibration_payload
+    from laya.common import TEMP_MAX, TEMP_MIN
+
+    cases_path = os.path.join(REPO, "laya-dotnet", "tools", "calibration_cases.py")
+    spec = importlib.util.spec_from_file_location("_laya_calibration_cases", cases_path)
+    calc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(calc)
+
+    def encode_floats(value):
+        if isinstance(value, float):
+            if math.isnan(value):
+                return "nan"
+            if math.isinf(value):
+                return "inf" if value > 0 else "-inf"
+            return value
+        if isinstance(value, list):
+            return [encode_floats(v) for v in value]
+        if isinstance(value, dict):
+            return {k: encode_floats(v) for k, v in value.items()}
+        return value
+
+    payloads = []
+    for label, text, identity_name in calc.PAYLOAD_CASES:
+        identity = calc.IDENTITIES[identity_name]
+        agent = types.SimpleNamespace(**identity)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                apply_calibration_payload(agent, json.loads(text))
+                outcome = {
+                    "result": {
+                        "temperature": agent.temperature,
+                        "temperature_by_options": agent.temperature_by_options,
+                        "binning_map": agent.binning_map,
+                    }
+                }
+            except Exception as exc:
+                outcome = {"error_type": type(exc).__name__, "error_message": str(exc)}
+        outcome["warnings"] = [
+            {"category": w.category.__name__, "message": str(w.message)} for w in caught
+        ]
+        payloads.append(dict(label=label, json=text, identity=identity, **outcome))
+
+    lookups = []
+    for label, map_name, bucket, confidence_value in calc.LOOKUP_CASES:
+        try:
+            outcome = {"result": encode_floats(
+                apply_binning_map(confidence_value, bucket, calc.MAPS[map_name]))}
+        except Exception as exc:
+            outcome = {"error_type": type(exc).__name__, "error_message": str(exc)}
+        lookups.append(dict(
+            label=label,
+            map=map_name,
+            bucket=bucket,
+            confidence=encode_floats(confidence_value),
+            **outcome,
+        ))
+
+    return {
+        "temp_min": TEMP_MIN,
+        "temp_max": TEMP_MAX,
+        "version": CALIBRATION_VERSION,
+        "maps": calc.MAPS,
+        "payloads": payloads,
+        "lookups": lookups,
+    }
+
+
 FAMILIES = {
+    "calibration_file.json": calibration_file,
     "structured.json": structured,
     "confidence_gate.json": confidence_gate,
     "jev_confidence.json": jev_confidence,

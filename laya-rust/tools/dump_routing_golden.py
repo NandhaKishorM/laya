@@ -61,6 +61,11 @@ corpus from `laya-rust/tools/routing_cases.py` and writes one JSON file per prob
                                   _digests_from_env / _merge_expected_digests over the fixture files in
                                   tools/revision_fixtures/, with the inputs, env values and Python's
                                   result or exception type and text (corpus: tools/revision_cases.py).
+    register_probe.json          Router.register / unregister / registered / attach / load / preload / unload over a stub in
+                                  place of laya.Agent, for every scenario of tools/router_register_cases.py: the result
+                                  or exception of each step, the router's state after it (registered, loaded, default,
+                                  pins, digests), the on_load / on_evict events it fired and the near-typo warnings it
+                                  raised. No model. Not counted in meta.json, so the earlier files stay byte-identical.
     sample_inputs.json           The combined routing sample's fixed inputs (detection states,
                                   routing-decision examples, support questions/emails, a raw
                                   email, and the banking shortlist demo), plus the
@@ -115,6 +120,7 @@ from routing_cases import (  # noqa: E402
     TOURNAMENT_PROBE_CASES,
 )
 from revision_cases import build_revision_probe  # noqa: E402
+from router_register_cases import build_register_probe  # noqa: E402
 
 import calibration_cases as calc  # noqa: E402
 import confidence_cases as cc  # noqa: E402
@@ -928,6 +934,7 @@ def main() -> int:
     tournament_probe = build_tournament_probe()
     cached_embed_probe = build_cached_embed_probe()
     revision_probe = build_revision_probe()
+    register_probe = build_register_probe()
 
     meta = {
         "generator": "tools/dump_routing_golden.py",
@@ -1006,6 +1013,9 @@ def main() -> int:
         results[name] = dump(probe, os.path.join(out_dir, name), args.force)
     results["revision_probe.json"] = dump(
         revision_probe, os.path.join(out_dir, "revision_probe.json"), args.force
+    )
+    results["register_probe.json"] = dump(
+        register_probe, os.path.join(out_dir, "register_probe.json"), args.force
     )
     results["sample_inputs.json"] = dump(sample_inputs, os.path.join(out_dir, "sample_inputs.json"), args.force)
     results["tournament_probe.json"] = dump(

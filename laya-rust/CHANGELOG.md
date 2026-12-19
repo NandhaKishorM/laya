@@ -8,6 +8,21 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
 
 ### Added
 
+- Registered checkpoints, ported from Python's `Router.register`, `unregister` and `registered`:
+  `LayaRouter::{register, register_without_source, unregister, registered, resolve,
+  canonical_name, models, revisions, sha256_digests, default_name, loaded_names,
+  loaded_revisions_by_name}`, `CheckpointSource` (`repo`, `subfolder`, `directory`),
+  `RegisteredCheckpoint`, and `LayaRouterOptions::{models, default_name, standalone_repos}`
+  (`standalone_repos` selects Python's `STANDALONE_MODELS`). A registered name works in `model=`,
+  `task=`, the default, `load`, `preload` and `unload`, never in automatic routing; `attach` of an
+  unknown name registers it with no source. The router no longer holds its lock while an engine
+  builds: an in-flight registry makes `unregister`, a replaced source and `unload` wait for the
+  build, as Python's does. API notes (semver, pre-1.0): `RouteDecision` gains `name`, `LayaOptions`
+  gains `cache_subdirectory`, and `LayaRouterOptions` gains the three fields above, so a struct
+  literal of any of them without `..Default::default()` needs them; `RouteDecision::name` is what
+  the router loads, so a hook that replaces a decision sets it. `LayaRouter::loaded()` and
+  `loaded_revisions()` list built-ins only, because a registered name is not a `LayaCheckpoint`.
+  `LayaRouter::attach` of an unknown name used to be an error and now registers it.
 - Prediction hooks, ported from Python's `laya/hooks.py` for `LayaEngine::predict`,
   `predict_batch` and `predict_long` and for `LayaRouter`. New `Hook` trait (`on_predict_start`,
   `on_predict_end`, `on_error`, and the router's `on_route`, `on_load` and `on_evict`),

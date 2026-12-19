@@ -768,9 +768,8 @@ fn valid_checkpoint_name(key: &str) -> bool {
     chars
         .next()
         .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && chars.all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
-        })
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
 /// Python's `_edit_distance`: insert, delete, substitute, and an adjacent swap as one edit.
@@ -810,9 +809,9 @@ fn edit_distance(left: &str, right: &str) -> usize {
 /// only, not their aliases.
 fn near_builtin(key: &str) -> Option<&'static str> {
     let length = key.chars().count();
-    BUILT_INS.into_iter().find(|name| {
-        length.abs_diff(name.chars().count()) <= 1 && edit_distance(key, name) == 1
-    })
+    BUILT_INS
+        .into_iter()
+        .find(|name| length.abs_diff(name.chars().count()) <= 1 && edit_distance(key, name) == 1)
 }
 
 /// Where a checkpoint registered with [`LayaRouter::register`] (or named in
@@ -872,9 +871,7 @@ impl CheckpointSource {
     fn hub_parts(&self) -> Option<(&str, &str)> {
         match self {
             Self::Repo(repo) => Some((repo, "")),
-            Self::Subfolder { repo, subfolder } => {
-                Some((repo, subfolder.as_deref().unwrap_or("")))
-            }
+            Self::Subfolder { repo, subfolder } => Some((repo, subfolder.as_deref().unwrap_or(""))),
             Self::Directory(_) => None,
         }
     }
@@ -1322,18 +1319,19 @@ impl LayaRouter {
         source: CheckpointSource,
         description: Option<&str>,
     ) -> Result<String> {
-        self.register_with(name, Some(source), description, std::panic::Location::caller())
+        self.register_with(
+            name,
+            Some(source),
+            description,
+            std::panic::Location::caller(),
+        )
     }
 
     /// [`Self::register`] with no source, which Python accepts as `register(name, None)`: the name
     /// is known, and loading it fails until a call to [`Self::register`] gives it one. Replacing a
     /// source by none counts as a changed source, so a resident predictor is unloaded.
     #[track_caller]
-    pub fn register_without_source(
-        &self,
-        name: &str,
-        description: Option<&str>,
-    ) -> Result<String> {
+    pub fn register_without_source(&self, name: &str, description: Option<&str>) -> Result<String> {
         self.register_with(name, None, description, std::panic::Location::caller())
     }
 
@@ -1355,10 +1353,8 @@ impl LayaRouter {
             let from_env = if state.sha256_digests.contains_key(&key) {
                 None
             } else {
-                digests_from_env_named(std::slice::from_ref(&key), |n| {
-                    Ok(Self::canonical_name(n))
-                })?
-                .remove(&key)
+                digests_from_env_named(std::slice::from_ref(&key), |n| Ok(Self::canonical_name(n)))?
+                    .remove(&key)
             };
             let replaced = state.models.get(&key).is_some_and(|old| *old != source);
             state.models.insert(key.clone(), source);

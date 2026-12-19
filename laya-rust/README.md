@@ -677,7 +677,8 @@ Hooks observe or change a call. They port Python's `laya/hooks.py` for `LayaEngi
 - **Router differences.** A hook's `states` are JSON values, so a `route_bytes` state reaches
   `on_route` as its text. `PredictContext` has no `agent` or `router`. An `on_route` hook cannot
   leave `ctx.decision` unset: the call fails with a `HookFailed` error where Python would fail on
-  the next line. `register` and `unregister` are not ported, so they fire nothing.
+  the next line. `register` (a changed source), `unregister`, `load` and `unload` fire `on_evict`
+  and `on_load` for the name they act on, a registered one included.
 - **Failures.** A hook that returns `Err` raises `LayaError::HookFailed` when `hooks_raise` is on
   (the default). With it off, the failure is logged once through the `log` facade with Python's text
   and the call goes on. A hook that fails while a call is already failing leaves the original error
@@ -688,6 +689,34 @@ Hooks observe or change a call. They port Python's `laya/hooks.py` for `LayaEngi
   changes to the context are lost. `LayaError::InvalidHooksTimeout` is Python's `ValueError`.
 - **No `AsyncHook`.** Python's `AsyncHook` adapts coroutine hooks to a sync call. A Rust `Hook` is
   already a plain call, so the adapter is Python-only.
+
+---
+
+## Registered checkpoints
+
+`LayaRouter::register(name, source, description)` serves a checkpoint of your own beside the
+built-in three; it ports Python's `Router.register`, `unregister` and `registered`.
+
+- **Sources.** A `CheckpointSource`: `repo("org/name")`, `subfolder("org/name", "folder")` or
+  `directory(path)`. Nothing loads at registration; the checkpoint loads on first use, counts toward
+  `max_loaded` and is evicted like a built-in. The revision stays per router (`revisions`).
+- **Names.** Letters, digits, `.`, `_` and `-`, starting with a letter or digit, trimmed and
+  lowercased (`" Papers "` is `papers`); `auto` and `vega` are refused, and a name one edit from a
+  built-in registers with a warning (`log` target `laya`). A built-in name or alias re-points that
+  checkpoint for this router.
+- **Use.** A registered name works in `model=`, `task=`, `LayaRouterOptions::default_name`,
+  `load`, `preload` and `unload`; automatic routing never picks one. `RouteDecision::name` carries
+  it (`model` is only meaningful for a built-in). `loaded_names()` and `loaded_revisions_by_name()`
+  list registered names too; `loaded()` and `loaded_revisions()` list the built-ins.
+- **Changes.** Registering a name again with another source unloads the resident engine and fires
+  `on_evict`; the same source keeps it. `unregister` refuses a built-in and the default, drops the
+  name's source, description, revision, digests and engine, and waits for a build in flight. A
+  refused call leaves the router unchanged.
+- **At construction.** `LayaRouterOptions::models` (Python's `Router(models=)`) and
+  `standalone_repos` (the built-ins from `laya`, `laya-multilingual` and `laya-typed-decisions`).
+- **Not ported.** Python's `TypeError`s for a source of the wrong type or a malformed pair: no such
+  `CheckpointSource` exists. A waiter whose build failed builds for itself; Python re-raises the
+  builder's error.
 
 ---
 

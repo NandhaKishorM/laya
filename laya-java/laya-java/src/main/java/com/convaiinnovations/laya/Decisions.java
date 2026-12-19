@@ -744,16 +744,16 @@ public final class Decisions {
      */
     public static Decision decide(Predictor runner, Object state, Map<String, Object> schema,
                                   Map<String, Question> questions, Double minConfidence) {
-        return decide(runner, state, schema, questions,
-                answers -> ConfidenceGate.apply(answers, minConfidence));
+        requireSchemaOrQuestions(schema, questions);
+        return decide(runner, state, schema, questions, gatingFor(minConfidence));
     }
 
     /** Decides one state, gating each answer at its own option-count bucket's threshold. */
     public static Decision decide(Predictor runner, Object state, Map<String, Object> schema,
                                   Map<String, Question> questions,
                                   Map<String, ? extends Number> minConfidence) {
-        return decide(runner, state, schema, questions,
-                answers -> ConfidenceGate.apply(answers, minConfidence));
+        requireSchemaOrQuestions(schema, questions);
+        return decide(runner, state, schema, questions, gatingFor(minConfidence));
     }
 
     /** Decides many states against one schema in one batched call, ungated. */
@@ -794,8 +794,8 @@ public final class Decisions {
                                              Map<String, Object> schema,
                                              Map<String, Question> questions,
                                              Double minConfidence) {
-        return decideBatch(runner, states, schema, questions,
-                answers -> ConfidenceGate.apply(answers, minConfidence));
+        requireSchemaOrQuestions(schema, questions);
+        return decideBatch(runner, states, schema, questions, gatingFor(minConfidence));
     }
 
     /** Decides many states, gating each answer at its own option-count bucket's threshold. */
@@ -803,8 +803,8 @@ public final class Decisions {
                                              Map<String, Object> schema,
                                              Map<String, Question> questions,
                                              Map<String, ? extends Number> minConfidence) {
-        return decideBatch(runner, states, schema, questions,
-                answers -> ConfidenceGate.apply(answers, minConfidence));
+        requireSchemaOrQuestions(schema, questions);
+        return decideBatch(runner, states, schema, questions, gatingFor(minConfidence));
     }
 
     /** How a decision's answers are gated: one of {@link ConfidenceGate}'s two {@code apply}s. */
@@ -812,9 +812,25 @@ public final class Decisions {
         Optional<Map<String, ConfidenceGate.Gated>> of(Map<String, Answer> answers);
     }
 
+    private static Gating gatingFor(Double minConfidence) {
+        if (minConfidence == null) {
+            return answers -> Optional.empty();
+        }
+        double threshold = ConfidenceGate.checkMinConfidence(minConfidence);
+        return answers -> ConfidenceGate.applyValidated(answers, threshold);
+    }
+
+    private static Gating gatingFor(Map<String, ? extends Number> minConfidence) {
+        if (minConfidence == null) {
+            return answers -> Optional.empty();
+        }
+        Map<String, Double> thresholds = ConfidenceGate.checkMinConfidenceMap(minConfidence);
+        return answers -> ConfidenceGate.applyValidated(answers, thresholds);
+    }
+
     private static Decision decide(Predictor runner, Object state, Map<String, Object> schema,
                                    Map<String, Question> questions, Gating gating) {
-        Plan plan = planFor(schema, questions);
+        Plan plan = schema == null ? null : plan(schema);
         Map<String, Question> asked = plan == null ? questions : plan.questions();
         return decided(plan, runner.predict(state, asked), gating);
     }
@@ -822,7 +838,7 @@ public final class Decisions {
     private static List<Decision> decideBatch(BatchPredictor runner, List<?> states,
                                               Map<String, Object> schema,
                                               Map<String, Question> questions, Gating gating) {
-        Plan plan = planFor(schema, questions);
+        Plan plan = schema == null ? null : plan(schema);
         Map<String, Question> asked = plan == null ? questions : plan.questions();
         List<Prediction> predictions = runner.predictBatch(states, asked);
         List<Decision> out = new ArrayList<>(predictions.size());
@@ -832,11 +848,11 @@ public final class Decisions {
         return List.copyOf(out);
     }
 
-    private static Plan planFor(Map<String, Object> schema, Map<String, Question> questions) {
+    private static void requireSchemaOrQuestions(Map<String, Object> schema,
+                                                 Map<String, Question> questions) {
         if ((schema == null) == (questions == null)) {
             throw new IllegalArgumentException("pass exactly one of schema= or questions=");
         }
-        return schema == null ? null : plan(schema);
     }
 
     private static Decision decided(Plan plan, Prediction prediction, Gating gating) {

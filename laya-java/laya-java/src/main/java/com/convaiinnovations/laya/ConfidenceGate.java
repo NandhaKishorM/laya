@@ -361,8 +361,7 @@ public final class ConfidenceGate {
         if (minConfidence == null) {
             return Optional.empty();
         }
-        double threshold = checkMinConfidence(minConfidence);
-        return Optional.of(gate(answers, answer -> threshold, threshold == 0.0));
+        return applyValidated(answers, checkMinConfidence(minConfidence));
     }
 
     /**
@@ -375,7 +374,16 @@ public final class ConfidenceGate {
         if (minConfidence == null) {
             return Optional.empty();
         }
-        Map<String, Double> thresholds = checkMinConfidenceMap(minConfidence);
+        return applyValidated(answers, checkMinConfidenceMap(minConfidence));
+    }
+
+    static Optional<Map<String, Gated>> applyValidated(Map<String, Answer> answers,
+                                                       double threshold) {
+        return Optional.of(gate(answers, answer -> threshold, threshold == 0.0));
+    }
+
+    static Optional<Map<String, Gated>> applyValidated(Map<String, Answer> answers,
+                                                       Map<String, Double> thresholds) {
         // A map is never the "0.0 clears the flag" case: the reference applies that only to a
         // scalar 0.0, because under a map each answer has its own threshold and one of them
         // being zero says nothing about the others.

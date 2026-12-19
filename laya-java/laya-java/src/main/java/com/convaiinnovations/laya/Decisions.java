@@ -206,40 +206,41 @@ public final class Decisions {
         private static Object value(Field field, Answer answer) {
             switch (field.kind()) {
                 case NOUL: {
+                    double p = expect(field, answer, Answer.Noul.class).noul();
+                    if (!Double.isFinite(p)) {
+                        return OMITTED;
+                    }
                     // `>=`, so exactly 0.5 is true. Spelled `>` this flips on that one value and
                     // on no other, which is why the fixture carries 0.5 and the double just
                     // below it.
-                    return expect(field, answer, Answer.Noul.class).noul() >= 0.5;
+                    return p >= 0.5;
                 }
                 case SCORE: {
                     Answer.Score score = expect(field, answer, Answer.Score.class);
+                    int levels = field.question().labels().size();
                     long level;
-                    if (!score.probabilities().isEmpty()) {
-                        level = argmax(score.probabilities());
+                    Map<String, Double> probabilities = score.probabilities();
+                    if (probabilities != null && !probabilities.isEmpty()) {
+                        BigInteger best = argmax(probabilities);
+                        if (best == null || best.signum() < 0
+                                || best.compareTo(BigInteger.valueOf(levels)) >= 0) {
+                            return OMITTED;
+                        }
+                        level = best.longValue();
                     } else {
-                        // Refused rather than narrowed. `(long)` on a non-finite double is silent
-                        // -- NaN becomes 0 and +Infinity becomes Long.MAX_VALUE -- so
-                        // `minimum + level` would project 1 for a NaN and
-                        // -9223372036854775808 for an infinity onto a field the schema declared
-                        // as 1..3, with nothing in the Decision saying so. CPython's `int()`
-                        // refuses both (ValueError for a NaN, OverflowError for an infinity),
-                        // and this is the one arithmetic path `expect` does not cover.
                         if (!Double.isFinite(score.score())) {
-                            throw new IllegalArgumentException(String.format(
-                                    "%s is a score field, so its score must be finite and is %s",
-                                    field.name(), pythonStr(score.score())));
+                            return OMITTED;
                         }
                         // `score` is already the 0-based LEVEL INDEX, so it is rounded on its own
                         // with no `minimum` subtracted first. Math.rint is Python's round: half to
                         // even. Math.round is half up and gives 3 for 2.5.
                         level = (long) Math.rint(score.score());
-                    }
-                    // A level outside the field's own levels is omitted, just as an unknown choice
-                    // label is: returning `minimum + level` unchecked would hand back a value the
-                    // schema forbids.
-                    int levels = field.question().labels().size();
-                    if (level < 0 || level >= levels) {
-                        return OMITTED;
+                        // A level outside the field's own levels is omitted, just as an unknown
+                        // choice label is: returning `minimum + level` unchecked would hand back a
+                        // value the schema forbids.
+                        if (level < 0 || level >= levels) {
+                            return OMITTED;
+                        }
                     }
                     return (field.minimum() == null ? 0L : field.minimum()) + level;
                 }
@@ -266,24 +267,58 @@ public final class Decisions {
         }
 
         /**
-         * The index of the largest probability, keyed {@code "0"}, {@code "1"}, ...
+         * The canonical integer index with the largest finite probability, or {@code null} when
+         * no canonical integer key is present or any canonical key carries a {@code null} or
+         * non-finite probability.
          *
-         * <p>Strictly greater, so a tie takes the <b>earliest</b> level, which is what Python's
-         * {@code max} over a range does. A missing index counts as 0.0 rather than being skipped,
-         * so the index space stays the level space.
+         * <p>Mirrors Python's {@code _project}: only keys equal to {@code str(int(key))} are
+         * considered (ignoring {@code "01"}, {@code " 1"}, {@code "+1"}, non-integers), and ties
+         * go to the <b>earliest</b> (numerically smallest) index.
          */
-        private static long argmax(Map<String, Double> probabilities) {
-            long best = 0;
+        private static BigInteger argmax(Map<String, Double> probabilities) {
+            BigInteger best = null;
             double highest = Double.NEGATIVE_INFINITY;
-            for (int i = 0; i < probabilities.size(); i++) {
-                Double probability = probabilities.get(Integer.toString(i));
-                double value = probability == null ? 0.0 : probability;
-                if (value > highest) {
-                    highest = value;
-                    best = i;
+            for (Map.Entry<String, Double> entry : probabilities.entrySet()) {
+                String key = entry.getKey();
+                if (!isCanonicalInteger(key)) {
+                    continue;
+                }
+                Double probability = entry.getValue();
+                if (probability == null || !Double.isFinite(probability)) {
+                    return null;
+                }
+                BigInteger index = new BigInteger(key);
+                double weight = probability;
+                if (best == null || weight > highest
+                        || (weight == highest && index.compareTo(best) < 0)) {
+                    best = index;
+                    highest = weight;
                 }
             }
             return best;
+        }
+
+        private static boolean isCanonicalInteger(String key) {
+            if (key == null || key.isEmpty()) {
+                return false;
+            }
+            int len = key.length();
+            if (len == 1) {
+                char c = key.charAt(0);
+                return c >= '0' && c <= '9';
+            }
+            int start = key.charAt(0) == '-' ? 1 : 0;
+            char first = key.charAt(start);
+            if (first < '1' || first > '9') {
+                return false;
+            }
+            for (int i = start + 1; i < len; i++) {
+                char c = key.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static <T extends Answer> T expect(Field field, Answer answer, Class<T> wanted) {

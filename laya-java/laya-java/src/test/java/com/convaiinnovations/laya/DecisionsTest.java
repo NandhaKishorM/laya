@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -132,10 +134,13 @@ final class DecisionsTest {
     @DisplayName("every recorded answer projects onto the schema's own values")
     List<DynamicTest> projectionsMatch() {
         List<DynamicTest> tests = new ArrayList<>();
+        Set<String> cases = new LinkedHashSet<>();
         int nulled = 0;
         int omitted = 0;
         for (Object raw : section("projections")) {
             Map<String, Object> one = map(raw);
+            String caseId = (String) one.get("case");
+            cases.add(caseId);
             Map<String, Object> recorded = map(one.get("answers"));
             Map<String, Object> expected = map(one.get("values"));
             for (Map.Entry<String, Object> entry : expected.entrySet()) {
@@ -146,7 +151,7 @@ final class DecisionsTest {
                 }
             }
             omitted += map(map(one.get("schema")).get("properties")).size() - expected.size();
-            tests.add(dynamicTest((String) one.get("case"), () -> {
+            tests.add(dynamicTest(caseId, () -> {
                 Map<String, Answer> answers = answers(recorded);
                 Decisions.Plan plan = Decisions.plan(map(one.get("schema")));
                 // The reference reads `low_confidence` off the answer dict. On this side the
@@ -174,6 +179,23 @@ final class DecisionsTest {
         assertTrue(flagged >= 3, () -> "a low-confidence answer projects to null and only "
                 + flagged + " case(s) reach that");
         assertTrue(missing >= 1, () -> "an unanswered field is omitted and no case reaches that");
+        List<String> requiredUnusable = List.of(
+                "noul-nan-is-omitted",
+                "noul-posinf-is-omitted",
+                "noul-neginf-is-omitted",
+                "score-nan-without-probabilities-is-omitted",
+                "score-posinf-without-probabilities-is-omitted",
+                "score-neginf-without-probabilities-is-omitted",
+                "score-nan-probability-is-omitted",
+                "score-inf-probability-is-omitted",
+                "score-null-probability-is-omitted",
+                "score-sparse-probability-keys",
+                "score-non-canonical-probability-keys-only-is-omitted",
+                "score-negative-canonical-probability-key-is-omitted",
+                "score-sparse-tie-takes-earliest-index");
+        assertTrue(cases.containsAll(requiredUnusable),
+                () -> "missing unusable/sparse projection cases in structured.json: "
+                        + requiredUnusable.stream().filter(c -> !cases.contains(c)).toList());
         return tests;
     }
 
@@ -457,30 +479,16 @@ final class DecisionsTest {
     }
 
     @Test
-    @DisplayName("a score answer that is not finite is refused, not narrowed into the range")
-    void nonFiniteScoreIsRefused() {
+    @DisplayName("a non-finite score is omitted when probabilities are empty, and ignored when probabilities decide")
+    void nonFiniteScoreIsOmittedOrIgnored() {
         Map<String, Object> schema = Map.of("type", "object", "properties",
                 new LinkedHashMap<>(Map.of("n",
                         Map.of("type", "integer", "minimum", 1L, "maximum", 3L))));
-        // `(long)` on a non-finite double is a silent narrowing that -Werror -Xlint:all cannot
-        // see: NaN becomes 0 and +Infinity becomes Long.MAX_VALUE, so `minimum + level`
-        // projected 1 for a NaN and -9223372036854775808 for an infinity onto a field declared
-        // 1..3 -- measured, and with no exception and nothing in the Decision saying so.
-        // CPython refuses both: `ValueError: cannot convert float NaN to integer` and
-        // `OverflowError: cannot convert float infinity to integer`. Reached only when
-        // `probabilities` is empty; otherwise the argmax path runs and the score is unused.
-        for (Map.Entry<String, Double> bad : new LinkedHashMap<>(Map.of(
-                "nan", Double.NaN,
-                "inf", Double.POSITIVE_INFINITY,
-                "-inf", Double.NEGATIVE_INFINITY)).entrySet()) {
+        for (double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY,
+                Double.NEGATIVE_INFINITY}) {
             Map<String, Answer> answers = Map.of("n",
-                    new Answer.Score(bad.getValue(), Map.of(), Map.of(), 0.9, 0.9, 0.2));
-            IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
-                    () -> Decisions.answersToJson(answers, schema), bad.getKey());
-            assertEquals("n is a score field, so its score must be finite and is " + bad.getKey(),
-                    refused.getMessage());
-            assertFalse(refused instanceof SchemaException,
-                    "the schema is fine; the answer is not");
+                    new Answer.Score(bad, Map.of(), Map.of(), 0.9, 0.9, 0.2));
+            assertEquals(Map.of(), Decisions.answersToJson(answers, schema));
         }
         // The finite path is untouched, including Python's half-to-even at 2.5 -> level 2.
         assertEquals(Map.of("n", 3L), Decisions.answersToJson(
@@ -548,7 +556,7 @@ final class DecisionsTest {
         Map<String, Double> probabilities = new LinkedHashMap<>();
         if (recorded.get("probabilities") != null) {
             map(recorded.get("probabilities"))
-                    .forEach((k, v) -> probabilities.put(k, number(v)));
+                    .forEach((k, v) -> probabilities.put(k, v == null ? null : number(v)));
         }
         switch ((String) recorded.get("type")) {
             case "noul":
@@ -568,7 +576,18 @@ final class DecisionsTest {
 
     /** An absent number is NaN, never zero: "no usable confidence" is not "a confidence of 0". */
     private static double number(Object value) {
-        return value == null ? Double.NaN : ((Number) value).doubleValue();
+        if (value == null) {
+            return Double.NaN;
+        }
+        if (value instanceof String s) {
+            return switch (s) {
+                case "nan" -> Double.NaN;
+                case "inf" -> Double.POSITIVE_INFINITY;
+                case "-inf" -> Double.NEGATIVE_INFINITY;
+                default -> throw new IllegalArgumentException("unexpected numeric token: " + s);
+            };
+        }
+        return ((Number) value).doubleValue();
     }
 
     /**

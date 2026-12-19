@@ -162,6 +162,12 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `Decisions.Plan.project`: omit fields with unusable `noul` or `score` answers to match Python's
+  `_project` + `_answer_number` — non-finite `noul` (`NaN`, `±Infinity`), non-finite `score`
+  without probabilities (previously threw `IllegalArgumentException`), any `null` or non-finite
+  probability on a canonical integer key, and probability maps with no canonical integer keys
+  (`key == str(int(key))`) — and run score `argmax` over the canonical integer keys (earliest
+  index wins ties) instead of walking `0..size-1` (#1742).
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value

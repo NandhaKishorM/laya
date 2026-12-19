@@ -277,6 +277,27 @@ impl CheckpointGoldenData {
             .collect()
     }
 
+    /// Cases recorded with `"kind": "decide"` or `"decide_batch"` (`ONNXAgent.decide` /
+    /// `decide_batch`): the ones that return a result, then the ones that raise.
+    pub fn decide_cases(&self) -> Vec<GoldenCaseInfo> {
+        self.decide_of(false)
+    }
+
+    /// The decide cases that raise a Python `ValueError`, `TypeError` or `SchemaError`.
+    pub fn decide_error_cases(&self) -> Vec<GoldenCaseInfo> {
+        self.decide_of(true)
+    }
+
+    fn decide_of(&self, expects_error: bool) -> Vec<GoldenCaseInfo> {
+        self.index()
+            .into_iter()
+            .filter(|c| {
+                matches!(c.kind.as_deref(), Some("decide" | "decide_batch"))
+                    && c.expects_error == expects_error
+            })
+            .collect()
+    }
+
     /// Cases recorded with `"kind": "shortlist"` (`shortlist_many_options`): a hashing-embedder
     /// reduced choice question run through the ordinary predict pipeline, not a plain
     /// `Agent.predict` recording, so it is kept out of [`Self::success_cases`].

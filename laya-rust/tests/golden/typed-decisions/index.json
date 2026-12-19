@@ -653,5 +653,245 @@
     "file": "case_long_lang_miss.json",
     "expects_error": false,
     "kind": "long"
+  },
+  {
+    "name": "decide_schema",
+    "file": "case_decide_schema.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_schema_details",
+    "file": "case_decide_schema_details.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_scales_details",
+    "file": "case_decide_scales_details.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_labels_details",
+    "file": "case_decide_labels_details.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_dict_state",
+    "file": "case_decide_dict_state.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_questions",
+    "file": "case_decide_questions.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_questions_details",
+    "file": "case_decide_questions_details.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence",
+    "file": "case_decide_min_confidence.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence_values",
+    "file": "case_decide_min_confidence_values.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence_zero",
+    "file": "case_decide_min_confidence_zero.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence_map",
+    "file": "case_decide_min_confidence_map.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence_questions",
+    "file": "case_decide_min_confidence_questions.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_budget",
+    "file": "case_decide_budget.json",
+    "expects_error": false,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_both",
+    "file": "case_decide_both.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_neither",
+    "file": "case_decide_neither.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_schema_error",
+    "file": "case_decide_schema_error.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence_invalid",
+    "file": "case_decide_min_confidence_invalid.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_min_confidence_before_schema",
+    "file": "case_decide_min_confidence_before_schema.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_schema_before_state",
+    "file": "case_decide_schema_before_state.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_none_state",
+    "file": "case_decide_none_state.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_options_exceed_head",
+    "file": "case_decide_options_exceed_head.json",
+    "expects_error": true,
+    "kind": "decide"
+  },
+  {
+    "name": "decide_batch_schema",
+    "file": "case_decide_batch_schema.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_details",
+    "file": "case_decide_batch_details.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_scales_details",
+    "file": "case_decide_batch_scales_details.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_labels_details",
+    "file": "case_decide_batch_labels_details.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_questions",
+    "file": "case_decide_batch_questions.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_questions_details",
+    "file": "case_decide_batch_questions_details.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_sorted",
+    "file": "case_decide_batch_sorted.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_min_confidence",
+    "file": "case_decide_batch_min_confidence.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_min_confidence_values",
+    "file": "case_decide_batch_min_confidence_values.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_min_confidence_map",
+    "file": "case_decide_batch_min_confidence_map.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_budget",
+    "file": "case_decide_batch_budget.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_empty",
+    "file": "case_decide_batch_empty.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_empty_details",
+    "file": "case_decide_batch_empty_details.json",
+    "expects_error": false,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_both",
+    "file": "case_decide_batch_both.json",
+    "expects_error": true,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_neither",
+    "file": "case_decide_batch_neither.json",
+    "expects_error": true,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_schema_error",
+    "file": "case_decide_batch_schema_error.json",
+    "expects_error": true,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_min_confidence_invalid",
+    "file": "case_decide_batch_min_confidence_invalid.json",
+    "expects_error": true,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_none_state",
+    "file": "case_decide_batch_none_state.json",
+    "expects_error": true,
+    "kind": "decide_batch"
+  },
+  {
+    "name": "decide_batch_options_exceed_head",
+    "file": "case_decide_batch_options_exceed_head.json",
+    "expects_error": true,
+    "kind": "decide_batch"
   }
 ]

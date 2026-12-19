@@ -244,6 +244,24 @@ impl Answer {
         self
     }
 
+    /// This answer with the verdict a `min_confidence` gate would have written: the three fields
+    /// of Python's `low_confidence`, `abstention` and `abstention_threshold`. For tests that replay
+    /// recorded answers; a real gate is `min_confidence` on a call.
+    #[doc(hidden)]
+    pub fn with_gate_verdict(
+        mut self,
+        low_confidence: bool,
+        abstention: Option<&'static str>,
+        threshold: Option<f64>,
+    ) -> Self {
+        self.set_gate(Gate {
+            low_confidence,
+            abstention,
+            threshold,
+        });
+        self
+    }
+
     pub(crate) fn set_gate(&mut self, gate: Gate) {
         match self {
             Answer::Choice(c) => c.gate = gate,

@@ -23,7 +23,8 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
   decision), the prediction events for `predict`, `predict_long` and `predict_batch` (routing and
   loading are inside the call, and a batch ends its requests in reverse order), and `on_evict` and
   `on_load` for `load`, `preload` and `unload`. Python's `AsyncHook` is not ported, and neither
-  are `decide`, `register` and `unregister`. API notes: `LayaError` gains `HookFailed`,
+  are `register` and `unregister`. `decide` and `decide_batch` fire the hooks of the `predict` and
+  `predict_batch` they make, as Python's do. API notes: `LayaError` gains `HookFailed`,
   `HookTimeout`, `InvalidHooksTimeout` and `HookErrorChained`, so an exhaustive `match` on it
   outside the crate needs arms for them (the enum is not `#[non_exhaustive]`), and
   `LayaOptions` and `LayaRouterOptions` gain `hooks`, so a struct literal of either without
@@ -54,6 +55,28 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
   answered, and leaves the sink alone when `sort_by_length` is off, when there are no requests and
   on any error. `predict_batch` is unchanged and delegates to it.
 - Cargo features `download-binaries` (on by default) and `load-dynamic`. `download-binaries` forwards `ort`'s `download-binaries`, `tls-native` and `copy-dylibs`, so a default build still fetches a prebuilt ONNX Runtime. `load-dynamic` forwards `ort`'s `load-dynamic`: `--no-default-features --features load-dynamic` skips that download and loads the shared library from `ORT_DYLIB_PATH` (offline builds, and Windows-GNU, which has no prebuilt binary). The existing `download` feature stays on by default.
+- Structured decisions, ported from `laya/structured.py` (laya 0.5.12): `LayaEngine` and
+  `LayaRouter` get `decide` (schema, returns the values), `decide_questions` (returns the raw
+  answers), `decide_detailed` (exactly one of schema or questions, returns a `DecisionResult`) and
+  the batch forms `decide_batch`, `decide_batch_questions`, `decide_batch_detailed`. A schema is a
+  JSON `serde_json::Value`, planned into questions (`questions_from_json_schema`), and the answers
+  are projected back (`answers_to_json`) into `DecisionResult` (`values` (the raw answers in
+  questions mode), `confidence`, `probabilities`, `answers`, `usage`, `routing`,
+  `answer_confidence`), with Python's checks in Python's order, the `min_confidence` gate, and
+  `MAX_PROPERTIES`, `MAX_OPTIONS` and `MAX_SCORE_LEVELS`. Choice labels use the value's JSON
+  spelling (`true`, `false`, `null`). The router's `decide_batch` copies `model`, `task`,
+  `lang_guess`, `lang`, `max_len` and `head_max_len` onto every request. The pydantic helpers are
+  Python-only. API note: `LayaError` has a new variant, `SchemaError` (Python's `SchemaError`, a
+  `ValueError`), so an exhaustive `match` on it must add an arm.
+  `questions_from_json_schema_text` and `answers_to_json_text` take the schema as JSON text and keep
+  integers wider than 64 bits exact, as Python does. A score field's level is the highest-weighted
+  of the reported level indices, as in laya 0.6.0 (`b01d0a13`): the keys that are canonical
+  integers, the lowest index first on a tie, none meaning the field is omitted, so a choice
+  answer's label-keyed probabilities on a score field project nothing. Non-finite payloads are
+  no usable answer, as in laya 0.6.0 (#1697): a NaN or infinite `noul`, `score` or probability
+  weight omits the field (one such weight among a score field's candidate level indices omits it
+  whole), and `DecisionResult` reports a NaN or infinite `confidence` or `noul` as 0.0. A score
+  answer with no probabilities and a NaN or infinite `score` no longer returns `InvalidQuestion`.
 - Per-language temperatures and per-call overrides, ported from `laya/common.py`
   `resolve_lang_temperatures` and `ONNXAgent`: `LayaOptions::lang_temperatures` (a table of
   `LangTemperature` entries, resolved with Python's key normalisation `lang.split('-')[0].lower()`,

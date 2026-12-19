@@ -13,7 +13,7 @@ pub const PROB_TOLERANCE: f64 = 2e-4;
 /// A score is a weighted sum over level indices, so it carries several of those errors.
 pub const SCORE_TOLERANCE: f64 = 2e-3;
 
-fn assert_close(expected: f64, actual: f64, tolerance: f64, what: &str) {
+pub(crate) fn assert_close(expected: f64, actual: f64, tolerance: f64, what: &str) {
     let diff = (expected - actual).abs();
     assert!(
         diff <= tolerance,

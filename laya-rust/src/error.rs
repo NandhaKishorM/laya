@@ -131,6 +131,12 @@ pub enum LayaError {
     #[error("{0}")]
     InvalidMinConfidence(String),
 
+    /// A JSON schema cannot be expressed as Laya questions: Python's `SchemaError` (a
+    /// `ValueError`) from `laya/structured.py`. The text is Python's and names the path, with
+    /// `%r` and `type(x).__name__` rendered as Python renders them.
+    #[error("{0}")]
+    SchemaError(String),
+
     /// A hook returned `Err` and `hooks_raise` is on (Python: the hook's own exception reaches the
     /// caller). Displays as the hook's message; [`std::error::Error::source`] is the hook's error.
     #[error(transparent)]

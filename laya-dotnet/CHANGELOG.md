@@ -11,6 +11,13 @@ goldens: 0.5.12).
 
 ### Added
 
+- `OptionStabilityHook` (Python `laya.hooks.OptionStabilityHook`, 0.6.0): an opt-in reliability signal that scores reordered and
+  relabelled copies of every choice question in the same batch and sets `ChoiceAnswer.Reliability` (`ReliabilityInfo`: probes,
+  layout, decision, soft stability, stability, rename and reorder stability, variant choices and support). The variants come from an
+  exact port of CPython's `random.Random(zlib.crc32(...))`, a non-text state is seeded with its Python `repr()`, and the
+  constructor refuses with Python's texts in Python's order. Also `OptionStabilityHook.MakeVariants`, `DecideReliability` and
+  `CalibrateReliability`. Recorded from Python in `golden/routing/option_stability_probe.json` (`tools/option_stability_cases.py`)
+  and replayed without a checkpoint, directly and through the engine's hook dispatch.
 - Hooks on the engine, ported from Python `laya.hooks` and the `predict_batch` / `predict_long` dispatch of `ONNXAgent`
   (0.5.12): `ILayaHook` (six events with empty defaults), `BaseHook`, `PredictContext` (with `Skip`), `AsyncHook` over
   `IAsyncLayaHook`, the process-wide defaults (`LayaHooks.SetDefaultHooks`, `AddDefaultHook`, `ClearDefaultHooks`),
@@ -21,7 +28,7 @@ goldens: 0.5.12).
   reaches the caller or warns under `HooksRaise = false` (the original error carries the hook's own in
   `Data["laya.hook_error"]`), `HooksTimeout` runs each hook on its own thread, and `PredictLong` fires the hooks once with every
   window as a state, answers a document from a start hook's `Skip` with `Usage.Windows == 0`, and refuses a start hook that shrinks
-  the room after the windows were sized. `OptionStabilityHook` is not ported yet; `Decide` and `DecideBatch` hand the per-call hooks to `Predict` / `PredictBatch`, as Python's `decide` does. The hook cases Python recorded in
+  the room after the windows were sized. `Decide` and `DecideBatch` hand the per-call hooks to `Predict` / `PredictBatch`, as Python's `decide` does. The hook cases Python recorded in
   `laya-java/fixtures/hooks.json` are replayed without a checkpoint.
 - Hooks on the router, ported from Python `Router.route`, `load`, `unload`, `predict`, `predict_long`, `route_batch` and
   `predict_batch` (0.5.12, including the router hooks closed on failure of #1558): `LayaRouterOptions.Hooks`, `OnPredictStart`,

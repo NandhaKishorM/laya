@@ -1,7 +1,7 @@
 import { analyse, validateExplain, type AnalyseOptions, type AnalyseResult } from "./lang.js";
 import { checkQuestion, type PredictOptions, type QuestionDef, type SystemOneResult } from "./agent.js";
 import { skippedLongResult, validateLongOptions, validateLongResult, type LongPredictOptions, type LongResult } from "./predict-long.js";
-import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence, pyRepr } from "./common.js";
+import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence, pyRepr, setOwn } from "./common.js";
 import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
 import {
   HookRegistry,
@@ -37,7 +37,8 @@ export const STANDALONE_MODELS: Record<string, string> = {
   "typed-decisions": "convaiinnovations/laya-typed-decisions",
 };
 
-export type ModelName = "english" | "multilingual" | "typed-decisions";
+// The three built-ins, or any name registered with `Router.register` / `new Router({ models })`.
+export type ModelName = "english" | "multilingual" | "typed-decisions" | (string & {});
 
 const ALIASES: Record<string, ModelName> = {
   en: "english",
@@ -63,6 +64,72 @@ export function normaliseName(name: string): ModelName {
     );
   }
   return key as ModelName;
+}
+
+const hasOwn = (obj: object, key: string): boolean => Object.prototype.hasOwnProperty.call(obj, key);
+
+// Python's `str.strip()` whitespace (not `String.prototype.trim`, which also strips U+FEFF and
+// misses U+001C-U+001F and U+0085).
+const PY_WHITESPACE = "\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const PY_STRIP = new RegExp(`^[${PY_WHITESPACE}]+|[${PY_WHITESPACE}]+$`, "g");
+
+/**
+ * Trim, lowercase and resolve an alias, without asking whether the result names a checkpoint
+ * (Python `canonical_name`). `Router.resolve` applies it and then checks the Router's own registry.
+ */
+export function canonicalName(name: unknown): string {
+  const key = (name === null || name === undefined ? "None" : String(name)).replace(PY_STRIP, "").toLowerCase();
+  return hasOwn(ALIASES, key) ? ALIASES[key] : key;
+}
+
+// What a caller may name a checkpoint of their own, once `canonicalName` has trimmed and lowercased
+// it: letters, digits, `.`, `_` and `-`, starting with a letter or digit. No `/`, because a Hub id
+// or a path is a source, not a name.
+const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/;
+
+// An adjacent transposition counts as one edit, so `enlgish` is one away from `english`.
+function editDistance(left: string, right: string): number {
+  if (left === right) return 0;
+  const a = Array.from(left);
+  const b = Array.from(right);
+  const n = a.length;
+  const m = b.length;
+  let prev2: number[] | null = null;
+  let prev: number[] = Array.from({ length: m + 1 }, (_, j) => j);
+  for (let i = 1; i <= n; i++) {
+    const cur = [i];
+    const lc = a[i - 1];
+    for (let j = 1; j <= m; j++) {
+      const rc = b[j - 1];
+      let best = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (lc === rc ? 0 : 1));
+      if (prev2 !== null && j > 1 && lc === b[j - 2] && a[i - 2] === rc) best = Math.min(best, prev2[j - 2] + 1);
+      cur.push(best);
+    }
+    prev2 = prev;
+    prev = cur;
+  }
+  return prev[m];
+}
+
+/** Built-in name within one edit of `key` (names only, not aliases), or null. */
+function nearBuiltin(key: string): string | null {
+  const length = Array.from(key).length;
+  for (const name of Object.keys(DEFAULT_MODELS)) {
+    if (Math.abs(length - name.length) > 1) continue;
+    if (editDistance(key, name) === 1) return name;
+  }
+  return null;
+}
+
+function pyTypeName(v: unknown): string {
+  if (v === null || v === undefined) return "NoneType";
+  if (typeof v === "boolean") return "bool";
+  if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
+  if (typeof v === "bigint") return "int";
+  if (typeof v === "string") return "str";
+  if (Array.isArray(v)) return "list";
+  if (typeof v === "object") return "dict";
+  return typeof v;
 }
 
 const TYPED_DECISION_WORKFLOWS: Record<string, Set<string>> = {
@@ -105,7 +172,8 @@ export const _englishFromCode = englishFromCode;
 
 export interface RouteDecision {
   model: ModelName;
-  repo: string;
+  /** The checkpoint's source, or null for a name attached without one. */
+  repo: string | null;
   reason: string;
   detection: AnalyseResult | null;
   workflow: string | null;
@@ -117,7 +185,7 @@ export type RoutedLongPredictOptions = RouteOptions & LongPredictOptions;
 
 function validLongRouting(routing: RouteDecision | undefined): boolean {
   if (!routing || typeof routing !== "object" || Array.isArray(routing) ||
-      !Object.hasOwn(DEFAULT_MODELS, routing.model) || typeof routing.repo !== "string" ||
+      typeof routing.model !== "string" || (routing.repo !== null && typeof routing.repo !== "string") ||
       typeof routing.reason !== "string" ||
       (routing.workflow !== null && typeof routing.workflow !== "string")) return false;
   const d = routing.detection;
@@ -243,6 +311,7 @@ function questionSchema(questions: Record<string, unknown>): string {
 /** Turn `LAYA_SHA256_DIGESTS` into per-checkpoint digest maps when it names models. */
 export function digestsFromEnv(
   models: Record<string, unknown>,
+  resolve: (name: string) => string = normaliseName,
 ): Record<string, Record<string, string> | null> {
   if (typeof process === "undefined" || !process.env) return {};
   const raw = (process.env["LAYA_SHA256_DIGESTS"] ?? "").trim();
@@ -262,17 +331,17 @@ export function digestsFromEnv(
   }
   if (!values.every((v) => typeof v === "object" && v !== null && !Array.isArray(v))) {
     throw new Error(
-      `LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ${JSON.stringify(Object.keys(data).sort())} mixes the two or holds a value that is neither`,
+      `LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ${pyRepr(Object.keys(data).sort())} mixes the two or holds a value that is neither`,
     );
   }
   const perModel: Record<string, Record<string, string> | null> = {};
   for (const [k, v] of entries) {
-    perModel[normaliseName(k)] = v as Record<string, string>;
+    setOwn(perModel, resolve(k), v as Record<string, string>);
   }
   for (const name of Object.keys(models)) {
-    const norm = normaliseName(name);
-    if (!(norm in perModel)) {
-      perModel[norm] = {};
+    const norm = resolve(name);
+    if (!hasOwn(perModel, norm)) {
+      setOwn(perModel, norm, {});
     }
   }
   return perModel;
@@ -296,30 +365,56 @@ function toSpec(spec: string | ModelSpec | [string, string | null]): ModelSpec {
   return { repo: spec.repo, subfolder: spec.subfolder ?? null };
 }
 
-function repoStr(spec: ModelSpec): string {
+function repoStr(spec: ModelSpec | null | undefined): string | null {
+  if (spec === null || spec === undefined) return null;
   return spec.subfolder ? `${spec.repo}/${spec.subfolder}` : spec.repo;
+}
+
+// What `Router.load` reads of a registration before it waits, so a later `register` of the same
+// name cannot change the source or pins of a build that is already queued.
+interface Build {
+  promise: Promise<unknown>;
+  retired: boolean;
+}
+
+// A tuple's repr, as Python prints a `(repo, subfolder)` pair in a refusal.
+function pyTupleRepr(parts: unknown[]): string {
+  return `(${parts.map((part) => pyRepr(part)).join(", ")}${parts.length === 1 ? "," : ""})`;
+}
+
+// `os.path.expanduser` for the home of the current user: `~` and `~/...` (`~user` is left alone).
+function expandUser(path: string): string {
+  if (typeof process === "undefined") return path;
+  if (path !== "~" && !path.startsWith("~/") && !path.startsWith("~\\")) return path;
+  const home = process.env?.["HOME"] ?? process.env?.["USERPROFILE"];
+  return home ? home + path.slice(1) : path;
 }
 
 export class Router extends HookRegistry {
   hooksRaise: boolean;
   hooksTimeout: number | null;
-  models: Record<string, ModelSpec>;
+  models: Record<string, ModelSpec | null>;
+  /** Free text per registered checkpoint, reported by `registered`. */
+  descriptions: Record<string, string> = {};
   device: string | null;
   token: string | null | undefined;
   revision: string | null;
-  revisions: Partial<Record<ModelName, string | null>>;
+  revisions: Record<string, string | null>;
   sha256Digests: Record<string, Record<string, string> | null>;
   get sha256_digests(): Record<string, Record<string, string> | null> {
     return this.sha256Digests;
   }
   maxLoaded: number;
-  default: ModelName;
+  default: string;
   autoTaskDetection: boolean;
   langGuess: LangGuess;
   loader: AgentLoader | null;
   _agents: Map<string, unknown> = new Map();
   _order: string[] = []; // least-recently-used first
-  private readonly _loading = new Map<string, Promise<unknown>>();
+  private readonly _loading = new Map<string, Build>();
+  // The shape each source was registered in (a string, a pair, none), which `register` compares to
+  // tell a changed registration from a repeated one: Python's `"x" != ("x", None)`.
+  private readonly _sigs: Record<string, string> = {};
 
   constructor(opts: RouterOptions = {}) {
     super();
@@ -330,13 +425,23 @@ export class Router extends HookRegistry {
     // `None if hooks_timeout is None else validate_timeout(hooks_timeout)` (laya/router.py): read
     // the limit on the constructor line, so a caller who sets a deadline knows now that it is one.
     this.hooksTimeout = validateHooksTimeout(opts.hooksTimeout ?? opts.hooks_timeout ?? null);
-    const base: Record<string, string | ModelSpec> = opts.standaloneRepos ?? opts.standalone_repos
-      ? { ...STANDALONE_MODELS }
-      : Object.fromEntries(Object.entries(DEFAULT_MODELS).map(([k, v]) => [k, { ...v }]));
-    this.models = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, toSpec(v)]));
+    // The registry: built-in names first, then whatever the caller adds. A key that is a built-in
+    // name re-points that checkpoint; any other key registers a checkpoint of the caller's own.
+    this.models = {};
+    if (opts.standaloneRepos ?? opts.standalone_repos) {
+      for (const [k, v] of Object.entries(STANDALONE_MODELS)) {
+        this.models[k] = toSpec(v);
+        this._sigs[k] = JSON.stringify(v);
+      }
+    } else {
+      for (const [k, v] of Object.entries(DEFAULT_MODELS)) {
+        this.models[k] = { ...v };
+        this._sigs[k] = JSON.stringify([v.repo, v.subfolder]);
+      }
+    }
     if (opts.models) {
       for (const [k, v] of Object.entries(opts.models)) {
-        this.models[normaliseName(k)] = toSpec(v);
+        this._add(k, v);
       }
     }
     this.device = opts.device ?? null;
@@ -344,24 +449,25 @@ export class Router extends HookRegistry {
     // Optional hub revision applied to every checkpoint load. Per-model overrides support
     // standalone repositories whose reviewed commits differ.
     this.revision = opts.revision ?? null;
-    this.revisions = Object.fromEntries(
-      Object.entries(opts.revisions ?? {}).map(([name, value]) => [normaliseName(name), value]),
-    ) as Partial<Record<ModelName, string | null>>;
+    this.revisions = {};
+    for (const [name, value] of Object.entries(opts.revisions ?? {})) {
+      setOwn(this.revisions, this.resolve(name), value);
+    }
     // Per checkpoint SHA-256 map: seeded from a model-named LAYA_SHA256_DIGESTS, then
     // overridden checkpoint by checkpoint by the argument. Keyed and normalised exactly like
     // revisions, so a misspelled model name fails here rather than leaving that checkpoint
     // unverified.
-    this.sha256Digests = digestsFromEnv(this.models);
+    this.sha256Digests = digestsFromEnv(this.models, (name) => this.resolve(name));
     const rawDigests = opts.sha256Digests ?? opts.sha256_digests;
     if (rawDigests) {
       for (const [name, val] of Object.entries(rawDigests)) {
-        this.sha256Digests[normaliseName(name)] = val;
+        setOwn(this.sha256Digests, this.resolve(name), val);
       }
     }
     // `max(1, int(max_loaded))`, read the way `int()` reads: a cap `Number()` turns into NaN would
     // leave `_evict`'s `length > maxLoaded` forever false, so check it instead of disabling it.
     this.maxLoaded = checkMaxLoaded(opts.maxLoaded ?? opts.max_loaded ?? 2);
-    this.default = normaliseName(opts.default ?? "multilingual");
+    this.default = this.resolve(opts.default ?? "multilingual");
     this.autoTaskDetection = Boolean(opts.autoTaskDetection ?? opts.auto_task_detection ?? false);
     this.langGuess = opts.langGuess ?? opts.lang_guess ?? null;
     this.loader = opts.loader ?? null;
@@ -377,38 +483,255 @@ export class Router extends HookRegistry {
     return this.hooksTimeout === null ? null : this.hooksTimeout * 1000;
   }
 
+  /**
+   * Canonical key of a checkpoint this Router knows: built-in, aliased, or registered. The
+   * instance counterpart of `normaliseName`; everything on the Router that takes a checkpoint name
+   * goes through here (Python `Router.resolve`).
+   */
+  resolve(name: unknown): string {
+    const key = canonicalName(name);
+    if (hasOwn(this.models, key)) return key;
+    throw new Error(
+      `unknown model ${pyRepr(name)}; choose one of ${pyRepr(Object.keys(this.models).sort())} ` +
+        `(or an alias: ${pyRepr(Object.keys(ALIASES).sort())})`,
+    );
+  }
+
+  /**
+   * Add a checkpoint under `name`, to be served beside the built-in ones; returns its canonical name.
+   *
+   * `source` is what `Agent.load` accepts: a Hub repo id, a local directory holding the exported
+   * checkpoint, or a `[repo, subfolder]` pair (or `{ repo, subfolder }`). Nothing is downloaded or
+   * built here; the checkpoint loads on first use like the built-ins, is evicted and unloaded like
+   * them, and counts toward `maxLoaded`. `description` is free text reported by `registered`.
+   *
+   * A name within one edit of a built-in is still registered, with a warning. A nested
+   * `LAYA_SHA256_DIGESTS` entry for this name is picked up here. Registering an existing name with a
+   * changed source replaces it and unloads the resident Agent, so the next load builds from the new
+   * source. A refused registration leaves the Router as it was. The registry changes before this
+   * returns its promise and a refusal throws synchronously; the promise settles once an unloaded
+   * Agent's `onEvict` hooks have run.
+   */
+  register(name: string, source: unknown, description?: string | null): Promise<string> {
+    let key = canonicalName(name);
+    const snap = (table: Record<string, unknown>) => (hasOwn(table, key) ? { v: table[key] } : null);
+    const before = {
+      model: snap(this.models),
+      digest: snap(this.sha256Digests),
+      description: snap(this.descriptions),
+      sig: snap(this._sigs),
+    };
+    try {
+      key = this._add(name, source);
+      if (!hasOwn(this.sha256Digests, key)) {
+        // A nested LAYA_SHA256_DIGESTS names no file of this checkpoint: the `{}` placeholder the
+        // constructor gives every model keeps `verifyDigests` off the nested map.
+        const fromEnv = digestsFromEnv({ [key]: true }, canonicalName);
+        if (hasOwn(fromEnv, key)) setOwn(this.sha256Digests, key, fromEnv[key]);
+      }
+      if (description !== null && description !== undefined) setOwn(this.descriptions, key, String(description));
+    } catch (err) { // a refused register() leaves the router as it was
+      const tables: Array<[Record<string, unknown>, { v: unknown } | null]> = [
+        [this.models, before.model],
+        [this.sha256Digests, before.digest],
+        [this.descriptions, before.description],
+        [this._sigs, before.sig],
+      ];
+      for (const [table, old] of tables) {
+        if (old === null) delete table[key];
+        else setOwn(table, key, old.v);
+      }
+      throw err;
+    }
+    if (before.sig === null || before.sig.v === this._sigs[key]) return Promise.resolve(key);
+    const { pending, freed } = this._retire(key);
+    return this._afterRetire(pending, freed).then(() => key);
+  }
+
+  /**
+   * Remove a registered checkpoint: its source, description, revision and digest entries, and its
+   * resident Agent (`onEvict` fires for it). A built-in name, the Router's default and a name the
+   * Router does not know are refused, synchronously. A build still in flight finishes for the
+   * request that holds it, but is not cached; a request that names the checkpoint afterwards gets
+   * the usual unknown-model error.
+   */
+  unregister(name: string): Promise<void> {
+    const key = this.resolve(name);
+    if (hasOwn(DEFAULT_MODELS, key)) {
+      throw new Error(`${pyRepr(key)} is a built-in checkpoint and cannot be unregistered`);
+    }
+    if (key === this.default) {
+      throw new Error(
+        `${pyRepr(key)} is this Router's default checkpoint; set another default before unregistering it`,
+      );
+    }
+    for (const table of [this.models, this.descriptions, this.sha256Digests, this.revisions, this._sigs]) {
+      delete (table as Record<string, unknown>)[key];
+    }
+    const { pending, freed } = this._retire(key);
+    return this._afterRetire(pending, freed);
+  }
+
+  // Detach the resident before the name can be reused. A pending build stays awaitable but can no
+  // longer publish into the replacement's cache.
+  private _retire(key: string): { pending: Promise<unknown> | null; freed: string[] } {
+    const old = this._loading.get(key);
+    let pending: Promise<unknown> | null = null;
+    if (old !== undefined && !old.retired) {
+      old.retired = true;
+      pending = old.promise;
+    }
+    let freed: string[] = [];
+    if (this._agents.has(key)) {
+      this._agents.delete(key);
+      const i = this._order.indexOf(key);
+      if (i !== -1) this._order.splice(i, 1);
+      freed = [key];
+    }
+    return { pending, freed };
+  }
+
+  private async _afterRetire(pending: Promise<unknown> | null, freed: string[]): Promise<void> {
+    if (pending !== null) await pending.then(() => undefined, () => undefined);
+    await this._fireEvict(freed);
+  }
+
+  /** The checkpoints registered beside the built-ins: name to source and description. JSON-serialisable. */
+  get registered(): Record<string, { source: string | null; description: string | null }> {
+    const out: Record<string, { source: string | null; description: string | null }> = {};
+    for (const [name, spec] of Object.entries(this.models)) {
+      if (hasOwn(DEFAULT_MODELS, name)) continue;
+      setOwn(out, name, {
+        source: repoStr(spec),
+        description: hasOwn(this.descriptions, name) ? this.descriptions[name] : null,
+      });
+    }
+    return out;
+  }
+
+  /** `register` without the bookkeeping, for the constructor. */
+  private _add(name: unknown, source: unknown): string {
+    const key = canonicalName(name);
+    if (!hasOwn(DEFAULT_MODELS, key)) {
+      if (typeof name !== "string" || !NAME_RE.test(key)) {
+        throw new Error(
+          `invalid checkpoint name ${pyRepr(name)}: use lowercase letters, digits, '.', '_' or '-', ` +
+            "starting with a letter or digit",
+        );
+      }
+      if (key === "auto") {
+        throw new Error(
+          `invalid checkpoint name ${pyRepr(name)}: 'auto' means automatic routing in every model= argument`,
+        );
+      }
+      if (key === "vega") {
+        throw new Error(
+          `invalid checkpoint name ${pyRepr(name)}: it names the vega lane; pass Router(vega=...) to configure it`,
+        );
+      }
+    }
+    let spec: ModelSpec | null = null;
+    let sig = "null";
+    const objectSource = source !== null && typeof source === "object" && !Array.isArray(source)
+      ? (source as { repo?: unknown; subfolder?: unknown })
+      : null;
+    if (source === null || source === undefined) {
+      // an attached Agent has no source
+    } else if (typeof source === "string") {
+      const path = source.startsWith("~") ? expandUser(source) : source;
+      spec = { repo: path, subfolder: null };
+      sig = JSON.stringify(source);
+    } else if (
+      objectSource !== null && typeof objectSource.repo === "string" &&
+      (objectSource.subfolder === undefined || objectSource.subfolder === null || typeof objectSource.subfolder === "string")
+    ) {
+      spec = { repo: objectSource.repo, subfolder: objectSource.subfolder ?? null };
+      sig = JSON.stringify([spec.repo, spec.subfolder]);
+    } else if (!Array.isArray(source)) {
+      throw new TypeError(
+        `checkpoint source for ${pyRepr(name)} must be a repo id, a local path or a (repo, subfolder) pair, ` +
+          `got ${pyTypeName(source)}`,
+      );
+    } else {
+      // The sequence half of that sentence was never opened: refuse the shape here, where the name
+      // is known, so nothing is stored and no later call has to guess what the pair meant. (Python
+      // also accepts a pair whose repo is None; a ModelSpec cannot hold one, so it is refused.)
+      const [repo, sub] = source as unknown[];
+      if (
+        source.length < 1 || source.length > 2 ||
+        typeof repo !== "string" || (sub !== undefined && sub !== null && typeof sub !== "string")
+      ) {
+        throw new TypeError(
+          `checkpoint source for ${pyRepr(name)} must be a repo id, a local path or a (repo, subfolder) ` +
+            `pair of strings, got ${pyTupleRepr(source)}`,
+        );
+      }
+      // Stored as given: Python expands `~` only for a plain string source, never inside a pair.
+      spec = { repo, subfolder: (sub as string | null | undefined) ?? null };
+      sig = JSON.stringify(source);
+    }
+    // After every check that can refuse the registration, and before the write. Built-in names and
+    // their aliases re-point that checkpoint, so they are not typos of themselves.
+    if (!hasOwn(DEFAULT_MODELS, key)) {
+      const near = nearBuiltin(key);
+      if (near !== null) {
+        console.warn(
+          `laya: checkpoint name ${pyRepr(key)} is one edit from the built-in ${pyRepr(near)}; it is ` +
+            `registered as a separate checkpoint and ${pyRepr(near)} is unchanged.`,
+        );
+      }
+    }
+    setOwn(this.models, key, spec);
+    setOwn(this._sigs, key, sig);
+    return key;
+  }
+
   async load(name: string): Promise<unknown> {
-    const key = normaliseName(name);
+    const key = this.resolve(name);
     if (this._agents.has(key)) {
       this._touch(key);
       return this._agents.get(key);
     }
     const loading = this._loading.get(key);
-    if (loading) return loading;
+    if (loading && !loading.retired) return loading.promise;
+    // Capture the registration before waiting. Even a second replacement must not change the
+    // source or pins of a request already queued for this one.
+    const spec = this.models[key];
+    if (spec === null) {
+      throw new Error(
+        `checkpoint ${pyRepr(key)} has no source to load from: it was attached as a built Agent and is ` +
+          "no longer resident; attach it again, or register a path or repo",
+      );
+    }
+    const pinned = hasOwn(this.revisions, key) ? this.revisions[key] : null;
+    const digests = hasOwn(this.sha256Digests, key) ? { v: this.sha256Digests[key] } : null;
+    const build: Build = { promise: Promise.resolve(), retired: false };
     // Start in a microtask so even a synchronous loader sees its in-flight entry.
     const pending = Promise.resolve().then(async () => {
       let agent: unknown;
       if (this.loader) {
-        agent = await this.loader(key, this.models[key]);
+        agent = await this.loader(key, spec);
       } else {
         const { Agent } = await import("./agent.js");
-        const spec = this.models[key];
         // A null or blank entry in `revisions` is no pin of its own, so the checkpoint inherits
         // `revision` instead of dropping it.
-        const revision = revisionPin(this.revisions[key]) ?? revisionPin(this.revision);
+        const revision = revisionPin(pinned) ?? revisionPin(this.revision);
         const opts: Record<string, unknown> = {
           subfolder: spec.subfolder,
           device: this.device ?? undefined,
           token: this.token ?? undefined,
         };
         if (revision) opts.revision = revision;
-        if (Object.prototype.hasOwnProperty.call(this.sha256Digests, key)) {
-          opts.expectedSha256 = this.sha256Digests[key] ?? {};
+        if (digests !== null) {
+          opts.expectedSha256 = digests.v ?? {};
         }
         agent = await (Agent as unknown as {
           load(repo: string, opts?: Record<string, unknown>): Promise<unknown>;
         }).load(spec.repo, opts);
       }
+      // A registration replaced or removed while this was building: the caller that asked still gets
+      // this Agent, but it is not cached under the replacement's name.
+      if (build.retired) return agent;
       this._agents.set(key, agent);
       this._order.push(key);
       const evicted = this._evict();
@@ -429,11 +752,12 @@ export class Router extends HookRegistry {
       );
       return agent;
     });
-    this._loading.set(key, pending);
+    build.promise = pending;
+    this._loading.set(key, build);
     try {
       return await pending;
     } finally {
-      this._loading.delete(key);
+      if (this._loading.get(key) === build) this._loading.delete(key);
     }
   }
 
@@ -462,8 +786,18 @@ export class Router extends HookRegistry {
     return evicted;
   }
 
+  /**
+   * Register an already-built Agent under `name` instead of loading a second copy. A name the
+   * Router does not know yet is registered on the spot, with no source: the agent serves under
+   * that name while resident, and loading it again after an unload needs `register(name, source)`.
+   */
   attach(name: string, agent: unknown): unknown {
-    const key = normaliseName(name);
+    let key: string;
+    try {
+      key = this.resolve(name);
+    } catch {
+      key = this._add(name, null);
+    }
     this._agents.set(key, agent);
     this._touch(key);
     this.maxLoaded = Math.max(this.maxLoaded, this._agents.size);
@@ -471,7 +805,11 @@ export class Router extends HookRegistry {
   }
 
   async preload(names?: string[]): Promise<this> {
-    const keys = (names ?? Object.keys(this.models)).map((n) => normaliseName(n));
+    // Without names, every checkpoint that has a source to build from; an `attach`ed agent registered
+    // without one is resident already and would fail here once evicted.
+    const keys = (names ?? Object.keys(this.models).filter((n) => this.models[n] !== null)).map((n) =>
+      this.resolve(n),
+    );
     this.maxLoaded = Math.max(this.maxLoaded, new Set([...keys, ...this._agents.keys()]).size);
     for (const n of keys) {
       if (!this._agents.has(n)) await this.load(n);
@@ -490,7 +828,7 @@ export class Router extends HookRegistry {
       this._agents.clear();
       this._order = [];
     } else {
-      const key = normaliseName(name);
+      const key = this.resolve(name);
       freed = this._agents.delete(key) ? [key] : [];
       const i = this._order.indexOf(key);
       if (i !== -1) this._order.splice(i, 1);
@@ -511,6 +849,16 @@ export class Router extends HookRegistry {
 
   get loaded(): string[] {
     return [...this._order];
+  }
+
+  /** Commit SHA each resident agent was loaded from (null for local paths). */
+  get loadedRevisions(): Record<string, string | null> {
+    const out: Record<string, string | null> = {};
+    for (const [name, agent] of this._agents) {
+      const revision = (agent as { revision?: unknown } | null)?.revision;
+      setOwn(out, name, typeof revision === "string" ? revision : null);
+    }
+    return out;
   }
 
   _resolveHint(hint: LangGuess, state: unknown): boolean | null {
@@ -562,7 +910,7 @@ export class Router extends HookRegistry {
     const langGuessOpt = opts.langGuess ?? opts.lang_guess ?? null;
 
     if (model !== null && model !== undefined) {
-      const key = normaliseName(model);
+      const key = this.resolve(model);
       return {
         model: key,
         repo: repoStr(this.models[key]),
@@ -573,7 +921,7 @@ export class Router extends HookRegistry {
     }
 
     if (task !== null && task !== undefined) {
-      const key = normaliseName(task);
+      const key = this.resolve(task);
       return {
         model: key,
         repo: repoStr(this.models[key]),
@@ -985,9 +1333,9 @@ export class Router extends HookRegistry {
       // with a plain object, which `predict` accepts too. Resolved, because such a hook may name
       // the checkpoint by an alias ("ml") and that request must share its checkpoint's forward
       // pass -- reading the raw spelling split it into a second `predictBatch` call on the same
-      // Agent. `normaliseName` is what `load` uses, so a pin naming a checkpoint this Router does
+      // Agent. `resolve` is what `load` uses, so a pin naming a checkpoint this Router does
       // not know is refused here, before any group loads or runs.
-      const model = normaliseName(decisions[i].model);
+      const model = this.resolve(decisions[i].model);
       const bucket = groups.get(model);
       if (bucket) bucket.push(i);
       else groups.set(model, [i]);

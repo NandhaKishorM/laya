@@ -74,12 +74,14 @@ fn route_name(r: &LayaRouter, model: Option<&str>, task: Option<&str>) -> String
 
 #[test]
 fn canonical_name_lowercases_and_aliases() {
+    let _serial = serial();
     assert_eq!(LayaRouter::canonical_name(" ML "), "multilingual");
     assert_eq!(LayaRouter::canonical_name("Papers"), "papers");
 }
 
 #[test]
 fn registered_names_resolve_and_are_routable() {
+    let _serial = serial();
     let (r, _) = router(with_models(&[
         ("papers", dir("/tmp/laya-papers")),
         ("tone", CheckpointSource::repo("acme/laya-tone")),
@@ -118,6 +120,7 @@ fn registered_names_resolve_and_are_routable() {
 
 #[test]
 fn register_returns_the_canonical_name_and_keeps_the_description() {
+    let _serial = serial();
     let r = plain();
     let name = r
         .register(
@@ -140,6 +143,7 @@ fn register_returns_the_canonical_name_and_keeps_the_description() {
 
 #[test]
 fn register_repoints_a_builtin_or_an_alias() {
+    let _serial = serial();
     let (r, _) = router(with_models(&[("en", dir("/tmp/mine"))]));
     assert_eq!(r.models()["english"], Some(dir("/tmp/mine")));
     assert!(r.registered().is_empty());
@@ -147,6 +151,7 @@ fn register_repoints_a_builtin_or_an_alias() {
 
 #[test]
 fn register_refuses_bad_names_auto_and_vega_with_pythons_text() {
+    let _serial = serial();
     let r = plain();
     for bad in ["Bad/Name", "", "-dash", "a b", ".dot", "na\u{ef}ve"] {
         let e = r.register(bad, dir("/x"), None).unwrap_err().to_string();
@@ -167,6 +172,7 @@ fn register_refuses_bad_names_auto_and_vega_with_pythons_text() {
 
 #[test]
 fn a_tilde_source_is_expanded() {
+    let _serial = serial();
     let (r, _) = router(with_models(&[("mine", dir("~/laya-mine"))]));
     let source = r.registered()["mine"].source.clone().unwrap();
     assert!(!source.starts_with('~'), "{source}");
@@ -175,6 +181,7 @@ fn a_tilde_source_is_expanded() {
 
 #[test]
 fn default_revisions_and_digests_may_name_a_registered_checkpoint() {
+    let _serial = serial();
     let digests: IndexMap<String, String> =
         [("model.safetensors".to_string(), "a".repeat(64))].into();
     let options = LayaRouterOptions {
@@ -203,6 +210,7 @@ fn default_revisions_and_digests_may_name_a_registered_checkpoint() {
 
 #[test]
 fn an_unknown_default_or_pin_is_refused_at_construction() {
+    let _serial = serial();
     let options = LayaRouterOptions {
         default_name: Some("papers".into()),
         ..LayaRouterOptions::default()
@@ -212,6 +220,7 @@ fn an_unknown_default_or_pin_is_refused_at_construction() {
 
 #[test]
 fn attach_of_a_new_name_registers_it_without_a_source() {
+    let _serial = serial();
     let (r, _) = router(LayaRouterOptions::default());
     r.attach("adhoc", Arc::new(Stub)).unwrap();
     assert!(r.loaded_names().contains(&"adhoc".to_string()));
@@ -230,6 +239,7 @@ fn attach_of_a_new_name_registers_it_without_a_source() {
 
 #[test]
 fn load_hands_the_source_to_the_factory_and_registered_names_behave_like_builtins() {
+    let _serial = serial();
     let options = LayaRouterOptions {
         max_loaded: 3,
         ..with_models(&[
@@ -263,6 +273,7 @@ fn load_hands_the_source_to_the_factory_and_registered_names_behave_like_builtin
 
 #[test]
 fn standalone_repos_select_the_standalone_sources() {
+    let _serial = serial();
     let options = LayaRouterOptions {
         standalone_repos: true,
         max_loaded: 3,
@@ -294,6 +305,7 @@ fn standalone_repos_select_the_standalone_sources() {
 
 #[test]
 fn a_refused_register_leaves_the_router_as_it_was() {
+    let _serial = serial();
     let options = LayaRouterOptions {
         sha256_digests: [("a".to_string(), None)].into(),
         ..with_models(&[("a", dir("/a"))])
@@ -322,6 +334,12 @@ fn a_mixed_digest_environment_refuses_register_and_rolls_it_back() {
 }
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// Router construction and `register` read `LAYA_SHA256_DIGESTS`, which three tests set, so every
+/// test takes the same lock.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 struct EnvGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
@@ -381,6 +399,7 @@ fn a_nested_digest_environment_may_name_a_registered_checkpoint() {
 
 #[test]
 fn unregister_removes_a_name_everywhere_and_refuses_the_rest() {
+    let _serial = serial();
     let options = LayaRouterOptions {
         revisions: [("a".to_string(), Some("main".to_string()))].into(),
         sha256_digests: [("a".to_string(), None)].into(),
@@ -406,6 +425,7 @@ fn unregister_removes_a_name_everywhere_and_refuses_the_rest() {
 
 #[test]
 fn the_default_cannot_be_unregistered() {
+    let _serial = serial();
     let options = LayaRouterOptions {
         default_name: Some("papers".into()),
         ..with_models(&[("papers", dir("/x"))])
@@ -441,6 +461,7 @@ impl Hook for EvictLog {
 
 #[test]
 fn a_new_source_unloads_and_fires_on_evict_the_same_source_does_not() {
+    let _serial = serial();
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
     let hook: HookRef = Arc::new(EvictLog(Arc::clone(&log)));
     let options = LayaRouterOptions {
@@ -464,6 +485,7 @@ fn a_new_source_unloads_and_fires_on_evict_the_same_source_does_not() {
 
 #[test]
 fn load_eviction_and_unload_fire_on_evict_with_the_name() {
+    let _serial = serial();
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
     let hook: HookRef = Arc::new(EvictLog(Arc::clone(&log)));
     let options = LayaRouterOptions {
@@ -483,6 +505,7 @@ fn load_eviction_and_unload_fire_on_evict_with_the_name() {
 
 #[test]
 fn routing_while_registering_and_unregistering_stays_consistent() {
+    let _serial = serial();
     let (r, _) = router(with_models(&[("a", dir("/a"))]));
     let r = Arc::new(r);
     let churn = {
@@ -516,6 +539,7 @@ fn routing_while_registering_and_unregistering_stays_consistent() {
 
 #[test]
 fn unregister_waits_for_a_build_in_flight_and_leaves_nothing_behind() {
+    let _serial = serial();
     let (started_tx, started_rx) = mpsc::channel::<()>();
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let started_tx = Mutex::new(started_tx);
@@ -551,6 +575,7 @@ fn unregister_waits_for_a_build_in_flight_and_leaves_nothing_behind() {
 
 #[test]
 fn concurrent_loads_of_one_checkpoint_build_it_once() {
+    let _serial = serial();
     let (r, built) = router(LayaRouterOptions::default());
     let r = Arc::new(r);
     let threads: Vec<_> = (0..8)
@@ -567,6 +592,7 @@ fn concurrent_loads_of_one_checkpoint_build_it_once() {
 
 #[test]
 fn near_typo_names_register_and_warn_once_with_pythons_text() {
+    let _serial = serial();
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     struct Capture;
     impl log::Log for Capture {

@@ -9,20 +9,82 @@ namespace Laya;
 /// <c>RouteDecision</c> (a <c>dict</c> subclass there; a plain record here, since the .NET SDK
 /// has no need to serialise it as a raw dictionary).
 /// </summary>
-/// <param name="Model">The checkpoint selected.</param>
-/// <param name="Reason">
-/// Human-readable explanation, byte-identical to Python's (including <c>%r</c>-style quoting and
-/// half-even <c>%.0f%%</c> percentage formatting).
-/// </param>
-/// <param name="Detection">
-/// The language/script detection behind the decision, or <see langword="null"/> when the model
-/// was picked by an explicit <c>model</c>/<c>task</c>/<c>lang</c> argument instead.
-/// </param>
-/// <param name="Workflow">
-/// The typed-decisions workflow the question ids matched, if any — reported even when
-/// <see cref="LayaRouterOptions.AutoTaskDetection"/> is off and so played no part in the decision.
-/// </param>
-public sealed record RouteDecision(LayaCheckpoint Model, string Reason, LanguageAnalysis? Detection, string? Workflow);
+/// <remarks>
+/// The checkpoint is named by <see cref="Name"/>, the canonical lowercase name, which also covers a checkpoint registered
+/// with <see cref="LayaRouter.Register(string, CheckpointSource?, string?)"/>. <see cref="Model"/> is the same checkpoint as a
+/// <see cref="LayaCheckpoint"/> and is only defined for the three built-in ones.
+/// </remarks>
+public sealed record RouteDecision
+{
+    /// <summary>A decision for the checkpoint called <paramref name="name"/> (a built-in or a registered one).</summary>
+    /// <param name="name">The canonical checkpoint name.</param>
+    /// <param name="reason">
+    /// Human-readable explanation, byte-identical to Python's (including <c>%r</c>-style quoting and
+    /// half-even <c>%.0f%%</c> percentage formatting).
+    /// </param>
+    /// <param name="detection">
+    /// The language/script detection behind the decision, or <see langword="null"/> when the model
+    /// was picked by an explicit <c>model</c>/<c>task</c>/<c>lang</c> argument instead.
+    /// </param>
+    /// <param name="workflow">
+    /// The typed-decisions workflow the question ids matched, if any — reported even when
+    /// <see cref="LayaRouterOptions.AutoTaskDetection"/> is off and so played no part in the decision.
+    /// </param>
+    public RouteDecision(string name, string reason, LanguageAnalysis? detection, string? workflow)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        Name = name;
+        Reason = reason;
+        Detection = detection;
+        Workflow = workflow;
+    }
+
+    /// <summary>A decision for a built-in checkpoint.</summary>
+    public RouteDecision(LayaCheckpoint model, string reason, LanguageAnalysis? detection, string? workflow)
+        : this(LayaOptions.CheckpointSubfolder(model), reason, detection, workflow)
+    {
+    }
+
+    /// <summary>The checkpoint selected: its canonical lowercase name (Python's <c>decision.model</c>).</summary>
+    public string Name { get; init; }
+
+    /// <summary>The checkpoint selected, when it is one of the built-in three.</summary>
+    /// <exception cref="InvalidOperationException">The decision names a registered checkpoint; read <see cref="Name"/>.</exception>
+    public LayaCheckpoint Model
+    {
+        get => LayaRouter.TryBuiltIn(Name, out var checkpoint)
+            ? checkpoint
+            : throw new InvalidOperationException(
+                $"the checkpoint {PythonStr.Repr(Name)} is a registered name, not a built-in LayaCheckpoint; read RouteDecision.Name");
+        init => Name = LayaOptions.CheckpointSubfolder(value);
+    }
+
+    /// <summary>Human-readable explanation, byte-identical to Python's.</summary>
+    public string Reason { get; init; }
+
+    /// <summary>The language/script detection behind the decision, or <see langword="null"/> when an explicit argument decided.</summary>
+    public LanguageAnalysis? Detection { get; init; }
+
+    /// <summary>The typed-decisions workflow the question ids matched, if any.</summary>
+    public string? Workflow { get; init; }
+
+    /// <summary>Deconstructs a decision for a built-in checkpoint (as the record this replaced did).</summary>
+    public void Deconstruct(out LayaCheckpoint model, out string reason, out LanguageAnalysis? detection, out string? workflow)
+    {
+        model = Model;
+        reason = Reason;
+        detection = Detection;
+        workflow = Workflow;
+    }
+
+    // `Model` throws for a registered name, so it stays out of the text.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Name = ").Append(Name).Append(", Reason = ").Append(Reason)
+            .Append(", Detection = ").Append(Detection).Append(", Workflow = ").Append(Workflow);
+        return true;
+    }
+}
 
 /// <summary>Options for a <see cref="LayaRouter"/>.</summary>
 public sealed class LayaRouterOptions
@@ -53,6 +115,28 @@ public sealed class LayaRouterOptions
     // Follows the reference, which moved this to multilingual: undecided Latin text is no
     // evidence of English, and multilingual leads on 50 of the 51 languages swept.
     public LayaCheckpoint Default { get; set; } = LayaCheckpoint.Multilingual;
+
+    /// <summary>
+    /// The default as a name: a built-in checkpoint, an alias, or a checkpoint of <see cref="Models"/>
+    /// (Python's <c>Router(default="papers")</c>). When set it is used instead of <see cref="Default"/>.
+    /// An unknown name makes the constructor throw.
+    /// </summary>
+    public string? DefaultName { get; set; }
+
+    /// <summary>
+    /// Checkpoints served beside the three built-in ones, in order (Python's <c>Router(models=...)</c>): a name
+    /// that is not a built-in registers a checkpoint of your own, a built-in name (or an alias) re-points that
+    /// checkpoint. Each entry is checked as <see cref="LayaRouter.Register(string, CheckpointSource?, string?)"/> checks it.
+    /// A name is canonicalised: trimmed, lowercased and alias-resolved, so <c>Papers</c> is <c>papers</c>.
+    /// </summary>
+    public IEnumerable<KeyValuePair<string, CheckpointSource?>>? Models { get; set; }
+
+    /// <summary>
+    /// Load the built-in checkpoints from their own repositories (<c>convaiinnovations/laya</c>,
+    /// <c>convaiinnovations/laya-multilingual</c>, <c>convaiinnovations/laya-typed-decisions</c>, no subfolder) instead of the
+    /// bundle repository's subfolders (Python's <c>Router(standalone_repos=True)</c>). Default <see langword="false"/>.
+    /// </summary>
+    public bool StandaloneRepos { get; set; }
 
     /// <summary>
     /// Whether <see cref="LayaRouter.Route(object?, QuestionSet?, string?, string?, string?)"/> may pick <see cref="LayaCheckpoint.TypedDecisions"/>
@@ -102,6 +186,32 @@ public sealed class LayaRouterOptions
     /// The router refuses a non-positive or non-finite value with Python's <c>ValueError</c> text.
     /// </summary>
     public double? HooksTimeout { get; set; }
+
+    /// <summary>
+    /// Hub revision applied to every checkpoint (Python's <c>Router(revision=)</c>). A
+    /// <see langword="null"/> or blank value pins nothing and leaves <c>LAYA_REVISION</c> in charge.
+    /// <see cref="LayaOptions.Revision"/> on <see cref="EngineOptions"/> is ignored, like
+    /// <see cref="LayaOptions.Checkpoint"/>.
+    /// </summary>
+    public string? Revision { get; set; }
+
+    /// <summary>
+    /// Per-checkpoint revisions keyed by checkpoint name or alias (Python's
+    /// <c>Router(revisions=)</c>). An entry overrides <see cref="Revision"/> for that checkpoint; a
+    /// <see langword="null"/> or blank entry means "no pin of its own", so it inherits
+    /// <see cref="Revision"/>. An unknown name throws at construction.
+    /// </summary>
+    public IReadOnlyDictionary<string, string?>? Revisions { get; set; }
+
+    /// <summary>
+    /// Per-checkpoint SHA-256 digests <c>{name: {artifact: digest}}</c> (Python's
+    /// <c>Router(sha256_digests=)</c>), merged file by file with <c>EngineOptions.ExpectedSha256</c>
+    /// (which reaches every checkpoint) and winning for a file both name. A flat
+    /// <c>LAYA_SHA256_DIGESTS</c> applies to every checkpoint; a nested one pins each checkpoint it
+    /// names, and an entry here replaces the environment's for that checkpoint. A
+    /// <see langword="null"/> entry names no files and masks the environment for that checkpoint.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>?>? Sha256Digests { get; set; }
 }
 
 /// <summary>
@@ -158,12 +268,26 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         ("security_incidents", ["credential_compromise", "disposition", "severity", "true_positive", "urgency"]),
     ];
 
-    private static readonly LayaCheckpoint[] AllCheckpoints =
-        [LayaCheckpoint.English, LayaCheckpoint.Multilingual, LayaCheckpoint.TypedDecisions];
+    private static readonly string[] BuiltInNames = ["english", "multilingual", "typed-decisions"];
+
+    // Python's DEFAULT_MODELS and STANDALONE_MODELS (router.py:48-70): the bundle repository and one of its subfolders, or one
+    // repository per checkpoint.
+    private const string BundleRepo = "convaiinnovations/laya";
+
+    private static readonly Dictionary<string, string> StandaloneRepoNames = new(StringComparer.Ordinal)
+    {
+        ["english"] = "convaiinnovations/laya",
+        ["multilingual"] = "convaiinnovations/laya-multilingual",
+        ["typed-decisions"] = "convaiinnovations/laya-typed-decisions",
+    };
+
+    // What a checkpoint name may be once it is canonical (router.py:119): no `/`, because a Hub id or a path is a source.
+    private static readonly System.Text.RegularExpressions.Regex NameRegex = new(
+        @"\A[a-z0-9][a-z0-9._-]*\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private sealed class Slot
     {
-        public required LayaCheckpoint Key { get; init; }
+        public required string Key { get; init; }
         public required ILayaPredictor Predictor { get; init; }
         public int Leases;
         public bool Retired;
@@ -172,15 +296,48 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         public required bool OwnsDisposal { get; init; }
     }
 
-    private readonly Func<LayaCheckpoint, ILayaPredictor> _engineFactory;
+    // Python's _InFlightBuild (router.py:580): `Done` is signalled when a build ends, and `Error` carries its failure to the
+    // callers that waited for it.
+    private sealed class InFlightBuild
+    {
+        public readonly ManualResetEventSlim Done = new(false);
+        public Exception? Error;
+    }
+
+    /// <summary>What one build reads under the router's lock (Python's <c>_build</c>, router.py:1171): the source, the revision and the digests.</summary>
+    internal sealed record BuildSpec(
+        CheckpointSource? Source, string? Revision, IReadOnlyDictionary<string, string>? ExpectedSha256, bool IsBuiltInSource);
+
+    private readonly Func<string, BuildSpec, ILayaPredictor> _build;
+    private readonly RouterPins _pins;
+    private readonly LayaOptions _template;
+    private readonly bool _standaloneRepos;
     private readonly Lock _lock = new();
-    private readonly Dictionary<LayaCheckpoint, Slot> _slots = new();
-    private readonly List<LayaCheckpoint> _order = []; // least-recently-used first
+    // Serialises the expensive part of a build, one at a time across checkpoints; taken outside _lock, never inside it, and
+    // never held while a lifecycle hook runs (router.py:845-851).
+    private readonly Lock _buildLock = new();
+    private readonly Dictionary<string, CheckpointSource?> _models = new(StringComparer.Ordinal);
+    private readonly List<string> _modelNames = []; // insertion order, as a Python dict keeps it
+    private readonly Dictionary<string, string> _descriptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+    private readonly List<string> _order = []; // least-recently-used first
+    private readonly Dictionary<string, InFlightBuild> _loading = new(StringComparer.Ordinal);
     private int _maxLoaded;
     private bool _disposed;
 
-    /// <summary>Checkpoint used when a state has no letters at all.</summary>
-    public LayaCheckpoint Default { get; }
+    /// <summary>
+    /// Checkpoint used when a state has no letters at all, when it is one of the built-in three. Read
+    /// <see cref="DefaultName"/> when the default may be a registered checkpoint.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The default is a registered checkpoint.</exception>
+    public LayaCheckpoint Default =>
+        TryBuiltIn(DefaultName, out var checkpoint)
+            ? checkpoint
+            : throw new InvalidOperationException(
+                $"the default checkpoint is the registered name {PythonStr.Repr(DefaultName)}, not a built-in LayaCheckpoint; read DefaultName");
+
+    /// <summary>The canonical name of the checkpoint used when a state has no letters at all (Python's <c>router.default</c>).</summary>
+    public string DefaultName { get; }
 
     /// <summary>
     /// Whether <see cref="Route(object?, QuestionSet?, string?, string?, string?)"/> may pick <see cref="LayaCheckpoint.TypedDecisions"/> on its
@@ -195,42 +352,180 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     public LangGuess? LangGuess { get; }
 
     /// <summary>Create a router that builds real <see cref="LayaEngine"/> instances on demand.</summary>
+    /// <exception cref="ArgumentException">
+    /// A <see cref="LayaRouterOptions.Models"/> name or source is refused as <see cref="Register(string, CheckpointSource?, string?)"/> refuses it,
+    /// or a name of <see cref="LayaRouterOptions.Revisions"/>, <see cref="LayaRouterOptions.Sha256Digests"/>, the <c>LAYA_SHA256_DIGESTS</c>
+    /// variable or <see cref="LayaRouterOptions.DefaultName"/> names no checkpoint.
+    /// </exception>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
     public LayaRouter(LayaRouterOptions? options = null)
-        : this(options, BuildDefaultFactory((options ?? new LayaRouterOptions()).EngineOptions))
+        : this(null, options ?? new LayaRouterOptions())
     {
     }
 
     /// <summary>
     /// Test-only seam: builds checkpoints via <paramref name="engineFactory"/> instead of
     /// <see cref="LayaEngine.Create"/>, so LRU/attach/preload/unload behaviour can be exercised
-    /// with fake predictors and no ONNX weights.
+    /// with fake predictors and no ONNX weights. The built-in checkpoints only.
     /// </summary>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
     internal LayaRouter(LayaRouterOptions? options, Func<LayaCheckpoint, ILayaPredictor> engineFactory)
+        : this(ForBuiltIns(engineFactory ?? throw new ArgumentNullException(nameof(engineFactory))),
+               options ?? new LayaRouterOptions())
     {
-        ArgumentNullException.ThrowIfNull(engineFactory);
-        options ??= new LayaRouterOptions();
-        RefuseTemplateHooks(options.EngineOptions);
+    }
+
+    /// <summary>
+    /// Test-only seam: builds every checkpoint, registered ones included, via <paramref name="build"/>, which is given the name
+    /// and what the router read for it (source, revision, digests).
+    /// </summary>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    internal static LayaRouter WithBuilder(LayaRouterOptions? options, Func<string, BuildSpec, ILayaPredictor> build) =>
+        new(build ?? throw new ArgumentNullException(nameof(build)), options ?? new LayaRouterOptions());
+
+    private static Func<string, BuildSpec, ILayaPredictor> ForBuiltIns(Func<LayaCheckpoint, ILayaPredictor> factory) =>
+        (name, _) => factory(NormaliseName(name));
+
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    private LayaRouter(Func<string, BuildSpec, ILayaPredictor>? build, LayaRouterOptions options)
+    {
+        // Python's Router.__init__ order (router.py:795-831), so the first error is the same when several
+        // arguments are wrong: hooks and their timeout, the registry, revisions, the agent_kwargs check, then digests.
         var (hooks, timeout) = HookSettings(options);
         _hooks = new HookRegistry(hooks);
         _hooksRaise = options.HooksRaise;
         _hooksLock = options.HooksConcurrent ? null : new object();
         _hooksTimeout = timeout;
-        _engineFactory = engineFactory;
+        _template = options.EngineOptions;
+        _standaloneRepos = options.StandaloneRepos;
+        _pins = new RouterPins(options.Revision);
+        _build = build ?? ((name, spec) => LayaEngine.Create(OptionsFrom(name, spec)));
+        foreach (var name in BuiltInNames)
+        {
+            _models[name] = BuiltInSource(name);
+            _modelNames.Add(name);
+        }
+        lock (_lock)
+        {
+            foreach (var (name, source) in options.Models ?? [])
+                AddModel(name, source);
+        }
+        _pins.AddRevisions(options.Revisions, Resolve);
+        RefuseTemplateHooks(options.EngineOptions);
+        _pins.AddDigests(_modelNames, options.Sha256Digests, Resolve);
         _maxLoaded = Math.Max(1, options.MaxLoaded);
-        Default = options.Default;
+        DefaultName = Resolve(options.DefaultName ?? LayaOptions.CheckpointSubfolder(options.Default));
         AutoTaskDetection = options.AutoTaskDetection;
         LangGuess = options.LangGuess;
         if (options.Preload) Preload();
     }
 
-    private static Func<LayaCheckpoint, ILayaPredictor> BuildDefaultFactory(LayaOptions template) => checkpoint =>
-        LayaEngine.Create(EngineOptions(template, checkpoint));
+    // The source a built-in checkpoint starts with (router.py:48-70).
+    private CheckpointSource BuiltInSource(string name) =>
+        _standaloneRepos
+            ? CheckpointSource.Of(StandaloneRepoNames[name])
+            : CheckpointSource.Of(BundleRepo, name == "english" ? null : name);
+
+    /// <summary>The checkpoint as a <see cref="LayaCheckpoint"/>, when <paramref name="name"/> is a built-in canonical name.</summary>
+    internal static bool TryBuiltIn(string name, out LayaCheckpoint checkpoint)
+    {
+        switch (name)
+        {
+            case "english": checkpoint = LayaCheckpoint.English; return true;
+            case "multilingual": checkpoint = LayaCheckpoint.Multilingual; return true;
+            case "typed-decisions": checkpoint = LayaCheckpoint.TypedDecisions; return true;
+            default: checkpoint = default; return false;
+        }
+    }
+
+    private static bool IsBuiltIn(string key) => TryBuiltIn(key, out _);
+
+    // The options one checkpoint is built with: the template, plus that checkpoint's own revision and
+    // its digests merged with the template's (router.py:988-998).
+    internal LayaOptions OptionsFor(LayaCheckpoint checkpoint) => OptionsFor(LayaOptions.CheckpointSubfolder(checkpoint));
+
+    internal LayaOptions OptionsFor(string name)
+    {
+        BuildSpec spec;
+        lock (_lock) spec = SpecFor(Resolve(name));
+        return OptionsFrom(Resolve(name), spec);
+    }
+
+    // Must be called with _lock held.
+    private BuildSpec SpecFor(string key)
+    {
+        _models.TryGetValue(key, out var source);
+        return new BuildSpec(
+            source, _pins.RevisionFor(key), MergeExpectedDigests(_template.ExpectedSha256, _pins.DigestEntry(key)),
+            IsBuiltIn(key) && Equals(source, BuiltInSource(key)));
+    }
+
+    // The engine options for what _build read: a built-in checkpoint still on its own source keeps the cache, LAYA_ONNX_* and
+    // encoder-check path it always had; any other source is a repository or directory of its own.
+    private LayaOptions OptionsFrom(string key, BuildSpec spec)
+    {
+        if (spec.Source is not { } source) throw NoSource(key);
+        LayaOptions options;
+        if (spec.IsBuiltInSource && TryBuiltIn(key, out var checkpoint))
+        {
+            options = EngineOptions(_template, checkpoint);
+            if (_standaloneRepos)
+            {
+                options.HuggingFaceRepo = source.Repo;
+                options.HuggingFaceSubfolder = "";   // a repository of its own holds the checkpoint at its root
+            }
+        }
+        else
+        {
+            // The family is not checked: nothing says which encoder a checkpoint of your own was fine-tuned from, and the
+            // artifact's own config names it.
+            options = EngineOptions(_template, LayaCheckpoint.Multilingual);
+            if (IsLocalPath(source.Repo))
+                options.ModelDirectory = string.IsNullOrEmpty(source.Subfolder) ? source.Repo : Path.Combine(source.Repo, source.Subfolder);
+            else
+            {
+                options.HuggingFaceRepo = source.Repo;
+                options.HuggingFaceSubfolder = source.Subfolder ?? "";
+                options.CustomSourceFolder = CacheFolder(source);
+            }
+        }
+        options.Revision = spec.Revision;
+        options.ExpectedSha256 = spec.ExpectedSha256;
+        return options;
+    }
+
+    private static ArgumentException NoSource(string key) =>
+        new($"checkpoint {PythonStr.Repr(key)} has no source to load from: it was attached as a built Agent and is no longer "
+            + "resident; attach it again, or register a path or repo");
+
+    // Python's Agent decides this itself: an existing path, or one that cannot be a Hub id.
+    private static bool IsLocalPath(string repo) =>
+        System.IO.Directory.Exists(repo) || File.Exists(repo)
+        || repo.StartsWith('/') || repo.StartsWith("./", StringComparison.Ordinal) || repo.StartsWith("../", StringComparison.Ordinal)
+        || repo.StartsWith(".\\", StringComparison.Ordinal) || repo.StartsWith("..\\", StringComparison.Ordinal)
+        || Path.IsPathRooted(repo);
+
+    // The cache folder of a checkpoint registered from a Hub repository: one per (repo, subfolder), apart from the built-in ones.
+    private static string CacheFolder(CheckpointSource source)
+    {
+        var text = string.IsNullOrEmpty(source.Subfolder) ? source.Repo : source.Repo + "/" + source.Subfolder;
+        var sb = new System.Text.StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (c == '/') sb.Append("--");
+            else sb.Append(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_');
+        }
+        var name = sb.ToString();
+        if (name.Length == 0 || name.All(c => c == '.')) name = "_" + name;
+        return "sources/" + name;
+    }
 
     /// <summary>The options of the engine the router builds for <paramref name="checkpoint"/> from its <paramref name="template"/>.</summary>
     internal static LayaOptions EngineOptions(LayaOptions template, LayaCheckpoint checkpoint) =>
         new()
         {
             Checkpoint = checkpoint,
+            HubEndpoint = template.HubEndpoint,
             ExecutionProvider = template.ExecutionProvider,
             IntraOpThreads = template.IntraOpThreads,
             InterOpThreads = template.InterOpThreads,
@@ -243,6 +538,117 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
             LangTemperatures = template.LangTemperatures,
             Calibration = template.Calibration,
         };
+
+    /// <summary>
+    /// The per-file merge of the digests that reach every checkpoint and one checkpoint's own
+    /// (Python's <c>_merge_expected_digests</c>): <see langword="null"/> when both are silent, which
+    /// leaves <c>LAYA_SHA256_DIGESTS</c> its fallback; an empty map is not silent and masks it.
+    /// For a file both name, <paramref name="perModel"/> wins.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? MergeExpectedDigests(
+        IReadOnlyDictionary<string, string>? shared, IReadOnlyDictionary<string, string>? perModel)
+    {
+        if (shared is null && perModel is null) return null;
+        var merged = new Dictionary<string, string>(shared ?? new Dictionary<string, string>(), StringComparer.Ordinal);
+        foreach (var (file, digest) in perModel ?? new Dictionary<string, string>()) merged[file] = digest;
+        return merged;
+    }
+
+    /// <summary>
+    /// Python's <c>_digests_from_env</c>: <c>LAYA_SHA256_DIGESTS</c> as per-checkpoint maps when it is
+    /// nested (<c>{model: {artifact: digest}}</c>), every checkpoint a nested map does not name getting
+    /// an empty one; empty when it is flat, unset or unparseable (the loader reads those itself).
+    /// </summary>
+    /// <exception cref="ArgumentException">The value mixes the two shapes, or names an unknown model.</exception>
+    internal static Dictionary<LayaCheckpoint, Dictionary<string, string>> DigestsFromEnv() =>
+        DigestsFromEnvByName(BuiltInNames, name => LayaOptions.CheckpointSubfolder(NormaliseName(name)))
+            .ToDictionary(kv => NormaliseName(kv.Key), kv => kv.Value);
+
+    /// <summary>
+    /// <see cref="DigestsFromEnv()"/> keyed by the names <paramref name="resolve"/> gives, for every name of <paramref name="models"/>
+    /// (a router's own registry; a name <paramref name="resolve"/> refuses throws).
+    /// </summary>
+    internal static Dictionary<string, Dictionary<string, string>> DigestsFromEnvByName(
+        IEnumerable<string> models, Func<string, string> resolve)
+    {
+        var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        var raw = PythonStr.Strip(Environment.GetEnvironmentVariable("LAYA_SHA256_DIGESTS") ?? "");
+        if (raw.Length == 0) return result;
+        object? data;
+        try { data = PythonJsonReader.Parse(raw); }
+        catch (System.Text.Json.JsonException) { return result; }
+        if (data is not IReadOnlyCollection<KeyValuePair<string, object?>> map || map.Count == 0) return result;
+        if (map.All(kv => kv.Value is string)) return result;   // flat: the loader already applies it
+        if (!map.All(kv => kv.Value is IEnumerable<KeyValuePair<string, object?>>))
+            throw new ArgumentException(
+                "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or "
+                + "{model: {artifact: digest}} per checkpoint; " + PyList(map.Select(kv => kv.Key))
+                + " mixes the two or holds a value that is neither");
+        foreach (var (name, files) in map)
+        {
+            var inner = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (file, digest) in (IEnumerable<KeyValuePair<string, object?>>)files!)
+                inner[file] = LayaRevisions.PyStr(digest);
+            result[resolve(name)] = inner;
+        }
+        foreach (var name in models) result.TryAdd(resolve(name), new Dictionary<string, string>(StringComparer.Ordinal));
+        return result;
+    }
+
+    /// <summary>
+    /// Each checkpoint's revision and digests, read at construction as Python's <c>Router.__init__</c>
+    /// does (so a misspelled name fails here, not at first load), and kept by canonical name: a registered
+    /// checkpoint adds and drops its own. Read and written with the router's lock held.
+    /// </summary>
+    private sealed class RouterPins(string? revision)
+    {
+        private readonly Dictionary<string, string?> _revisions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, IReadOnlyDictionary<string, string>?> _digests = new(StringComparer.Ordinal);
+
+        internal void AddRevisions(IReadOnlyDictionary<string, string?>? revisions, Func<string, string> resolve)
+        {
+            foreach (var (name, pin) in revisions ?? new Dictionary<string, string?>())
+                _revisions[resolve(name)] = pin;
+        }
+
+        // Seeded from LAYA_SHA256_DIGESTS, then overridden checkpoint by checkpoint by the argument.
+        internal void AddDigests(
+            IReadOnlyList<string> models, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>?>? argument,
+            Func<string, string> resolve)
+        {
+            foreach (var (name, files) in DigestsFromEnvByName(models, resolve)) _digests[name] = files;
+            foreach (var (name, files) in argument ?? new Dictionary<string, IReadOnlyDictionary<string, string>?>())
+                _digests[resolve(name)] = files;
+        }
+
+        // A null or blank entry is "no pin of its own", so the checkpoint inherits the router's.
+        internal string? RevisionFor(string key) => Pin(_revisions.GetValueOrDefault(key)) ?? Pin(revision);
+
+        // Null when the checkpoint has no entry (the loader's own env fallback applies); an empty map
+        // for an entry that names no files.
+        internal IReadOnlyDictionary<string, string>? DigestEntry(string key) =>
+            _digests.TryGetValue(key, out var entry) ? entry ?? new Dictionary<string, string>() : null;
+
+        // Whether an entry exists at all, a `None` one included (it opts that checkpoint out of the environment's map).
+        internal bool TryGetDigest(string key, out IReadOnlyDictionary<string, string>? entry) => _digests.TryGetValue(key, out entry);
+
+        internal void SetDigest(string key, IReadOnlyDictionary<string, string>? entry) => _digests[key] = entry;
+
+        internal void RemoveDigest(string key) => _digests.Remove(key);
+
+        internal void Remove(string key)
+        {
+            _revisions.Remove(key);
+            _digests.Remove(key);
+        }
+
+        internal Dictionary<string, string?> Revisions() => new(_revisions, StringComparer.Ordinal);
+
+        internal Dictionary<string, IReadOnlyDictionary<string, string>?> Digests() => new(_digests, StringComparer.Ordinal);
+
+        private static string? Pin(string? value) =>
+            value is not null && PythonStr.Strip(value).Length != 0 ? value : null;
+    }
 
     // ── name resolution ──────────────────────────────────────────────────────
 
@@ -375,12 +781,12 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         string? model, string? task, string? lang, LangGuess? langGuess, bool explain)
     {
         if (model is not null)
-            return new RouteDecision(NormaliseName(model), $"explicit model={PythonStr.Repr(model)}", null, null);
+            return new RouteDecision(Resolve(model), $"explicit model={PythonStr.Repr(model)}", null, null);
 
         if (task is not null)
         {
             var normalisedTaskSpelling = task.ToLowerInvariant().Replace("-", "_");
-            var key = NormaliseName(normalisedTaskSpelling == "typed_decisions" ? "typed-decisions" : task);
+            var key = Resolve(normalisedTaskSpelling == "typed_decisions" ? "typed-decisions" : task);
             return new RouteDecision(key, $"explicit task={PythonStr.Repr(task)}", null, null);
         }
 
@@ -409,22 +815,22 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         }
 
         var det = LanguageDetection.Analyse(state, explain);
-        LayaCheckpoint model2;
+        string model2;
         string reason;
         if (det.Script == "unknown")
         {
-            model2 = Default;
-            reason = $"no letters detected in state; using default ({CheckpointName(model2)})";
+            model2 = DefaultName;
+            reason = $"no letters detected in state; using default ({model2})";
         }
         else if (det.Script != "latin")
         {
-            model2 = LayaCheckpoint.Multilingual;
+            model2 = "multilingual";
             reason = $"non-Latin script ({det.Script}, {FormatPercent0(det.NonLatinFraction)}% of letters); "
                     + "the English checkpoint cannot read it";
         }
         else if (!det.IsEnglish)
         {
-            model2 = LayaCheckpoint.Multilingual;
+            model2 = "multilingual";
             reason = det.MixedSegment is { Length: > 0 } mixed
                 ? $"Latin script, mostly English, but a line or field reads as {PythonStr.Repr(det.Language!)} "
                   + $"({PythonStr.Repr(LanguageDetection.SliceCodePoints(mixed, 60))}); the English checkpoint cannot read it"
@@ -437,18 +843,16 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         }
         else if (det.LanguageUndecided)
         {
-            model2 = Default;
-            reason = $"Latin script, language not identified and no non-English letters; using default ({CheckpointName(model2)})";
+            model2 = DefaultName;
+            reason = $"Latin script, language not identified and no non-English letters; using default ({model2})";
         }
         else
         {
-            model2 = LayaCheckpoint.English;
+            model2 = "english";
             reason = "English Latin text";
         }
         return new RouteDecision(model2, reason, det, workflow);
     }
-
-    private static string CheckpointName(LayaCheckpoint c) => LayaOptions.CheckpointSubfolder(c);
 
     /// <summary>Python's <c>%.0f%%</c>: half-even rounding to the nearest integer percent.</summary>
     private static string FormatPercent0(double fraction) =>
@@ -464,49 +868,123 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     /// See the lifetime note on <see cref="LayaRouter"/>: the returned reference is not leased.
     /// A build fires <see cref="ILayaHook.OnEvict"/> for each checkpoint it pushed out, then <see cref="ILayaHook.OnLoad"/>
     /// (router.py:1084), after the router's lock is released, so a hook may call the router. A checkpoint that was already
-    /// resident fires nothing.
+    /// resident fires nothing. The build itself runs outside the router's lock, one at a time, so routing, <see cref="Register(string, CheckpointSource?, string?)"/>
+    /// and <see cref="Unregister"/> are not held up behind a download.
     /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="name"/> names no checkpoint, or a registered one that has no source to load from (see <see cref="Attach"/>).
+    /// </exception>
     public ILayaPredictor Load(string name)
     {
-        var key = NormaliseName(name);
-        Slot slot;
-        bool built;
-        List<LayaCheckpoint> evicted;
-        lock (_lock)
-        {
-            ThrowIfDisposed();
-            built = !_slots.ContainsKey(key);
-            slot = FindOrBuild(key);
-            evicted = Evict();
-        }
+        var (slot, built, evicted) = Acquire(Resolve(name), lease: false);
         Announce(slot, built, evicted);
         return slot.Predictor;
     }
 
     // Lifecycle hooks fire after the lock is released, so a hook can safely call the router (router.py:1083).
-    private void Announce(Slot slot, bool built, List<LayaCheckpoint> evicted)
+    private void Announce(Slot slot, bool built, List<string> evicted)
     {
         DispatchLifecycle(HookEvent.Evict, evicted);
         if (built) DispatchLifecycle(HookEvent.Load, [slot.Key], slot.Predictor);
     }
 
-    // Must be called with _lock held.
-    private Slot FindOrBuild(LayaCheckpoint key)
+    // Python's load (router.py:1102-1161): finds the resident checkpoint, or joins the build already in flight, or starts one.
+    // The build runs outside _lock (a registry change or a request for another checkpoint is not held up), and `_loading` is what
+    // Unregister, a changed source and Unload wait on. With `lease` the slot comes back leased, so eviction cannot dispose it
+    // mid-call. Returns what was built and what that pushed out, for the caller to announce once every lock is released.
+    private (Slot Slot, bool Built, List<string> Evicted) Acquire(string key, bool lease)
     {
-        if (_slots.TryGetValue(key, out var existing))
+        InFlightBuild inflight;
+        while (true)
         {
-            Touch(key);
-            return existing;
+            InFlightBuild? waitFor;
+            lock (_lock)
+            {
+                ThrowIfDisposed();
+                if (_slots.TryGetValue(key, out var existing))
+                {
+                    Touch(key);
+                    if (lease) existing.Leases++;
+                    return (existing, false, []);
+                }
+                if (!_loading.TryGetValue(key, out waitFor))
+                {
+                    inflight = new InFlightBuild();
+                    _loading[key] = inflight;
+                    break;
+                }
+            }
+            waitFor.Done.Wait();
+            if (waitFor.Error is { } error) ExceptionDispatchInfo.Capture(error).Throw();
         }
-        var predictor = _engineFactory(key);
-        var slot = new Slot { Key = key, Predictor = predictor, OwnsDisposal = true };
-        _slots[key] = slot;
-        _order.Add(key);
-        return slot;
+
+        try
+        {
+            lock (_buildLock)
+            {
+                BuildSpec spec;
+                lock (_lock)
+                {
+                    // Built (or attached) while this caller waited for the build lock.
+                    if (_slots.TryGetValue(key, out var attached))
+                    {
+                        Touch(key);
+                        if (lease) attached.Leases++;
+                        EndBuild(key, inflight);
+                        return (attached, false, []);
+                    }
+                    // The source is read under the lock, as router.py:1171 reads it: a name unregistered since has none.
+                    if (!_models.TryGetValue(key, out var source) || source is null) throw NoSource(key);
+                    spec = SpecFor(key);
+                }
+                var predictor = _build(key, spec);
+                lock (_lock)
+                {
+                    if (_disposed)
+                    {
+                        (predictor as IDisposable)?.Dispose();
+                        throw new ObjectDisposedException(GetType().FullName);
+                    }
+                    if (_slots.TryGetValue(key, out var attached))
+                    {
+                        // Attached while it was building: keep that one.
+                        (predictor as IDisposable)?.Dispose();
+                        Touch(key);
+                        if (lease) attached.Leases++;
+                        EndBuild(key, inflight);
+                        return (attached, false, []);
+                    }
+                    var slot = new Slot { Key = key, Predictor = predictor, OwnsDisposal = true };
+                    _slots[key] = slot;
+                    _order.Add(key);
+                    if (lease) slot.Leases++;
+                    var evicted = Evict();
+                    EndBuild(key, inflight);
+                    return (slot, true, evicted);
+                }
+            }
+        }
+        catch (Exception exc)
+        {
+            lock (_lock)
+            {
+                if (_loading.TryGetValue(key, out var current) && ReferenceEquals(current, inflight)) _loading.Remove(key);
+                inflight.Error = exc;
+                inflight.Done.Set();
+            }
+            throw;
+        }
     }
 
     // Must be called with _lock held.
-    private void Touch(LayaCheckpoint key)
+    private void EndBuild(string key, InFlightBuild inflight)
+    {
+        if (_loading.TryGetValue(key, out var current) && ReferenceEquals(current, inflight)) _loading.Remove(key);
+        inflight.Done.Set();
+    }
+
+    // Must be called with _lock held.
+    private void Touch(string key)
     {
         _order.Remove(key);
         _order.Add(key);
@@ -514,9 +992,9 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
 
     // Must be called with _lock held. Returns what it evicted, for the caller to announce once the lock is released. Evicts down to _maxLoaded; a victim still leased (an
     // in-flight router-driven Predict) is marked retired instead of disposed immediately.
-    private List<LayaCheckpoint> Evict()
+    private List<string> Evict()
     {
-        var evicted = new List<LayaCheckpoint>();
+        var evicted = new List<string>();
         while (_order.Count > _maxLoaded)
         {
             var victim = _order[0];
@@ -544,15 +1022,23 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     /// <remarks>
     /// The router never disposes an attached predictor — the caller keeps ownership. Raises
     /// <see cref="LayaRouterOptions.MaxLoaded"/> to fit whatever is now resident, so it is not
-    /// immediately evicted.
+    /// immediately evicted. A name the router does not know yet is registered on the spot, with no source
+    /// (router.py:1238): the predictor serves under that name while it is resident, and loading it again after an
+    /// <see cref="Unload"/> needs <see cref="Register(string, CheckpointSource?, string?)"/> first. The name is checked as
+    /// <see cref="Register(string, CheckpointSource?, string?)"/> checks it.
     /// </remarks>
+    /// <exception cref="ArgumentException">The name is not a valid checkpoint name.</exception>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
     public ILayaPredictor Attach(string name, ILayaPredictor predictor)
     {
+        ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(predictor);
-        var key = NormaliseName(name);
         lock (_lock)
         {
             ThrowIfDisposed();
+            string key;
+            try { key = Resolve(name); }
+            catch (ArgumentException) { key = AddModel(name, null); }
             if (_slots.TryGetValue(key, out var old)) RetireOrDispose(old);
             _slots[key] = new Slot { Key = key, Predictor = predictor, OwnsDisposal = false };
             Touch(key);
@@ -564,68 +1050,155 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     /// <summary>
     /// Download and build checkpoints up front so no request ever pays a model load.
     /// <see cref="LayaRouterOptions.MaxLoaded"/> is raised to fit whatever is preloaded.
-    /// Omit <paramref name="names"/> to preload every checkpoint.
+    /// Omit <paramref name="names"/> to preload every checkpoint that has a source: the built-in ones and the registered ones
+    /// (a name that was attached with no source is skipped, as router.py:1275 skips it).
     /// </summary>
+    /// <exception cref="ArgumentException">A name names no checkpoint; nothing is built.</exception>
     public LayaRouter Preload(IEnumerable<string>? names = null)
     {
-        var keys = names is null
-            ? AllCheckpoints
-            : names.Select(NormaliseName).ToArray();
+        string[] keys;
+        if (names is null)
+        {
+            lock (_lock) keys = [.. _modelNames.Where(n => _models[n] is not null)];
+        }
+        else
+            keys = [.. names.Select(Resolve)];
         lock (_lock)
         {
             ThrowIfDisposed();
-            _maxLoaded = Math.Max(_maxLoaded, Math.Max(keys.Length, _slots.Count));
+            _maxLoaded = Math.Max(_maxLoaded, keys.Union(_slots.Keys).Count());
         }
         // One load per checkpoint, as Python's preload calls load(): each announces itself (OnLoad) outside the lock.
         foreach (var key in keys)
         {
-            Slot slot;
-            List<LayaCheckpoint> evicted;
             lock (_lock)
             {
                 ThrowIfDisposed();
                 if (_slots.ContainsKey(key)) continue; // an attached predictor is already built
-                slot = FindOrBuild(key);
-                evicted = Evict();
             }
-            Announce(slot, true, evicted);
+            var (slot, built, evicted) = Acquire(key, lease: false);
+            Announce(slot, built, evicted);
         }
         return this;
     }
 
+    // `Unload` for a canonical key that may already be gone from the registry; returns what it freed. Waits for a build of
+    // that key that is in flight (router.py:1290), so the checkpoint it finishes is freed too.
+    private List<string> UnloadKey(string key)
+    {
+        while (true)
+        {
+            InFlightBuild? inflight;
+            lock (_lock)
+            {
+                if (!_loading.TryGetValue(key, out inflight))
+                {
+                    var freed = new List<string>();
+                    if (_slots.Remove(key, out var slot))
+                    {
+                        RetireOrDispose(slot);
+                        freed.Add(key);
+                    }
+                    _order.Remove(key);
+                    return freed;
+                }
+            }
+            inflight.Done.Wait();
+        }
+    }
+
     /// <summary>Free one checkpoint, or all of them when <paramref name="name"/> is omitted.</summary>
-    /// <remarks>Fires <see cref="ILayaHook.OnEvict"/> for each checkpoint it freed (router.py:1258), after the lock is released.</remarks>
+    /// <remarks>
+    /// Fires <see cref="ILayaHook.OnEvict"/> for each checkpoint it freed (router.py:1258), after the lock is released. A build of
+    /// the checkpoint that is in flight (of every checkpoint, with no name) is waited for first.
+    /// </remarks>
     public void Unload(string? name = null)
     {
-        var freed = new List<LayaCheckpoint>();
-        lock (_lock)
+        List<string> freed;
+        if (name is not null)
         {
-            ThrowIfDisposed();
-            if (name is null)
+            ThrowIfDisposedLocked();
+            freed = UnloadKey(Resolve(name));
+        }
+        else
+        {
+            while (true)
             {
-                freed.AddRange(_order);
-                foreach (var slot in _slots.Values) RetireOrDispose(slot);
-                _slots.Clear();
-                _order.Clear();
-            }
-            else
-            {
-                var key = NormaliseName(name);
-                if (_slots.Remove(key, out var slot))
+                List<InFlightBuild> inflights;
+                lock (_lock)
                 {
-                    RetireOrDispose(slot);
-                    freed.Add(key);
+                    ThrowIfDisposed();
+                    inflights = [.. _loading.Values];
+                    if (inflights.Count == 0)
+                    {
+                        freed = [.. _order];
+                        foreach (var slot in _slots.Values) RetireOrDispose(slot);
+                        _slots.Clear();
+                        _order.Clear();
+                        break;
+                    }
                 }
-                _order.Remove(key);
+                foreach (var inflight in inflights) inflight.Done.Wait();
             }
         }
         DispatchLifecycle(HookEvent.Evict, freed);
     }
 
-    /// <summary>Checkpoints currently resident, least-recently-used first.</summary>
+    private void ThrowIfDisposedLocked()
+    {
+        lock (_lock) ThrowIfDisposed();
+    }
+
+    /// <summary>
+    /// The built-in checkpoints currently resident, least-recently-used first. A registered checkpoint is not in this list
+    /// (<see cref="LayaCheckpoint"/> has no value for it): read <see cref="LoadedNames"/>.
+    /// </summary>
     public IReadOnlyList<LayaCheckpoint> Loaded
     {
+        get
+        {
+            var resident = new List<LayaCheckpoint>();
+            lock (_lock)
+                foreach (var name in _order)
+                    if (TryBuiltIn(name, out var checkpoint)) resident.Add(checkpoint);
+            return resident;
+        }
+    }
+
+    /// <summary>Canonical names of the checkpoints currently resident, built-in and registered, least-recently-used first (Python's <c>loaded</c>).</summary>
+    public IReadOnlyList<string> LoadedNames
+    {
         get { lock (_lock) return [.. _order]; }
+    }
+
+    /// <summary>
+    /// The commit each resident built-in checkpoint was downloaded from (Python's <c>loaded_revisions</c>): the
+    /// <c>X-Repo-Commit</c> the Hub reported, else the pinned value, else <see langword="null"/>; always
+    /// <see langword="null"/> for a local directory (see <see cref="ModelArtifacts.Revision"/>). A registered checkpoint is in
+    /// <see cref="LoadedRevisionsByName"/>.
+    /// </summary>
+    public IReadOnlyDictionary<LayaCheckpoint, string?> LoadedRevisions
+    {
+        get
+        {
+            var revisions = new Dictionary<LayaCheckpoint, string?>();
+            lock (_lock)
+                foreach (var (name, slot) in _slots)
+                    if (TryBuiltIn(name, out var checkpoint)) revisions[checkpoint] = (slot.Predictor as IRevisioned)?.Revision;
+            return revisions;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="LoadedRevisions"/> for every resident checkpoint, a registered one included, keyed by its canonical name.
+    /// </summary>
+    public IReadOnlyDictionary<string, string?> LoadedRevisionsByName
+    {
+        get
+        {
+            lock (_lock)
+                return _slots.ToDictionary(s => s.Key, s => (s.Value.Predictor as IRevisioned)?.Revision, StringComparer.Ordinal);
+        }
     }
 
     // ── running ───────────────────────────────────────────────────────────────
@@ -837,11 +1410,11 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
                     Hooks = call.Hooks, HooksRaise = call.HooksRaise, HooksTimeout = call.HooksTimeout,
                 });
                 ctx.Decision = decision;
-                ctx.Model = CheckpointName(decision.Model);
+                ctx.Model = decision.Name;
                 // Inference runs outside the lock, exactly as Python's predict() calls agent.system_one after load() has
                 // already returned and released the lock, so concurrent predictions on a shared checkpoint are not
                 // serialised by the router; the lease keeps the checkpoint from being disposed under the call.
-                slot = Lease(decision.Model);
+                slot = Lease(decision.Name);
                 ctx.Agent = slot.Predictor;
                 // elapsed_ms starts here, after route/load and immediately before the start hooks (router.py:1572).
                 ctx.StartedAt = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -907,19 +1480,9 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
 
     // Loads (or finds) the checkpoint and takes a lease, so eviction cannot dispose it mid-call. The lifecycle events of a build
     // fire once the lock is released; a failing hook gives the lease back.
-    private Slot Lease(LayaCheckpoint checkpoint)
+    private Slot Lease(string name)
     {
-        Slot slot;
-        bool built;
-        List<LayaCheckpoint> evicted;
-        lock (_lock)
-        {
-            ThrowIfDisposed();
-            built = !_slots.ContainsKey(checkpoint);
-            slot = FindOrBuild(checkpoint);
-            slot.Leases++;
-            evicted = Evict();
-        }
+        var (slot, built, evicted) = Acquire(Resolve(name), lease: true);
         try
         {
             Announce(slot, built, evicted);
@@ -1070,14 +1633,14 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
 
         // First-seen order, so cache effects stay deterministic and an interleaved workload costs at
         // most one load per routed checkpoint (router.py:1674).
-        var checkpoints = new List<LayaCheckpoint>();
-        var byCheckpoint = new Dictionary<LayaCheckpoint, List<int>>();
+        var checkpoints = new List<string>();
+        var byCheckpoint = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         for (var i = 0; i < decisions.Count; i++)
         {
-            if (!byCheckpoint.TryGetValue(decisions[i].Model, out var indices))
+            if (!byCheckpoint.TryGetValue(decisions[i].Name, out var indices))
             {
-                byCheckpoint[decisions[i].Model] = indices = [];
-                checkpoints.Add(decisions[i].Model);
+                byCheckpoint[decisions[i].Name] = indices = [];
+                checkpoints.Add(decisions[i].Name);
             }
             indices.Add(i);
         }
@@ -1109,7 +1672,7 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
                     {
                         var ctx = new PredictContext([requests[i].State], requests[i].Questions)
                         {
-                            Decision = decisions[i], Model = CheckpointName(checkpoint), Agent = slot.Predictor, Router = this,
+                            Decision = decisions[i], Model = checkpoint, Agent = slot.Predictor, Router = this,
                             MaxLen = requests[i].MaxLen, HeadMaxLen = requests[i].HeadMaxLen,
                         };
                         started.Add(ctx);
@@ -1263,6 +1826,14 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
                     entry.Add(new("criteria", wording));
                     break;
             }
+            // `labels` is written as the {"false": ..., "true": ...} dict, unstripped, so differently
+            // padded labels group apart as they do in Python; it precedes option_order, the order the
+            // keys are documented in (agent.py:1907).
+            if (question is NoulQuestion { Labels: { } labels })
+                entry.Add(new("labels", new List<KeyValuePair<string, object?>> { new("false", labels.False), new("true", labels.True) }));
+            // `dict(question, option_order=...)` and the README's spelling both put it after the
+            // other keys; json.dumps writes it as a list, so an order is part of the grouping key.
+            if (question.OptionOrder is { } order) entry.Add(new("option_order", order.ToList()));
             all.Add(new(id, entry));
         }
         return PythonJson.Dumps(all, escapeNonAscii: false, fallbackToStr: true);
@@ -1277,7 +1848,7 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     /// </remarks>
     public void Dispose()
     {
-        List<LayaCheckpoint> freed;
+        List<string> freed;
         lock (_lock)
         {
             if (_disposed) return;

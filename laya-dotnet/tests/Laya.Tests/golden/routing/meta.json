@@ -38,6 +38,10 @@
     "predict_batch_diagnostics_probe": 17,
     "option_stability_probe_variants": 31,
     "option_stability_probe_constructor": 94,
-    "option_stability_probe_runs": 89
+    "option_stability_probe_runs": 89,
+    "revision_probe_resolve": 33,
+    "revision_probe_verify": 64,
+    "revision_probe_digests_from_env": 24,
+    "revision_probe_merge": 11
   }
 }

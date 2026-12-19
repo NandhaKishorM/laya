@@ -134,11 +134,11 @@ public sealed partial class LayaRouter
     // ── lifecycle (router.py:1159) ────────────────────────────────────────────
 
     // on_load / on_evict see the defaults and the installed hooks only, never a call's own (router.py:1085, 1161).
-    private void DispatchLifecycle(HookEvent ev, IReadOnlyList<LayaCheckpoint> names, object? agent = null)
+    private void DispatchLifecycle(HookEvent ev, IReadOnlyList<string> names, object? agent = null)
     {
         foreach (var name in names)
         {
-            var ctx = new PredictContext([], new QuestionSet()) { Model = CheckpointName(name), Router = this, Agent = agent };
+            var ctx = new PredictContext([], new QuestionSet()) { Model = name, Router = this, Agent = agent };
             LayaHooks.Dispatch(LayaHooks.Compose(_hooks.Snapshot), ev, ctx, _hooksRaise, _hooksLock, HooksTimeout);
         }
     }

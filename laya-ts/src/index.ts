@@ -66,6 +66,7 @@ export {
   softmax,
   confidenceFromProbs,
   answerConfidence,
+  eceScore,
   jevConfidence,
   checkMinConfidence,
   checkMinConfidenceMap,

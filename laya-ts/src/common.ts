@@ -313,6 +313,115 @@ export function answerConfidence(p: number[]): number {
 }
 
 /**
+ * NumPy's pairwise summation (`pairwise_sum_DOUBLE` in `numpy/_core/src/umath/loops_utils.h.src`):
+ * blocks of `< 8` elements sum left-to-right, blocks of `<= 128` elements use 8 unrolled
+ * accumulators reduced in a balanced binary tree followed by any tail elements, and larger
+ * blocks split recursively at `floor(n / 2)` rounded down to a multiple of 8.
+ */
+function pairwiseSum(values: readonly number[], start: number, n: number): number {
+  if (n < 8) {
+    let res = 0.0;
+    for (let i = 0; i < n; i++) {
+      res += values[start + i];
+    }
+    return res;
+  }
+  if (n <= 128) {
+    let r0 = values[start];
+    let r1 = values[start + 1];
+    let r2 = values[start + 2];
+    let r3 = values[start + 3];
+    let r4 = values[start + 4];
+    let r5 = values[start + 5];
+    let r6 = values[start + 6];
+    let r7 = values[start + 7];
+    let i = 8;
+    for (; i <= n - 8; i += 8) {
+      r0 += values[start + i];
+      r1 += values[start + i + 1];
+      r2 += values[start + i + 2];
+      r3 += values[start + i + 3];
+      r4 += values[start + i + 4];
+      r5 += values[start + i + 5];
+      r6 += values[start + i + 6];
+      r7 += values[start + i + 7];
+    }
+    let res = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7));
+    for (; i < n; i++) {
+      res += values[start + i];
+    }
+    return res;
+  }
+  const n2 = Math.floor(n / 2);
+  const mid = n2 - (n2 % 8);
+  return pairwiseSum(values, start, mid) + pairwiseSum(values, start + mid, n - mid);
+}
+
+/**
+ * Expected Calibration Error across confidence bins (#1705).
+ *
+ * Bit-for-bit port of Python `laya.common.ece_score`:
+ * - `bins` must be an integer >= 1 (booleans, non-integers, NaN, and values < 1 throw with
+ *   Python's `bins must be an integer of at least 1, got <repr>` message).
+ * - `conf` and `correct` must have equal length; a mismatch throws an `Error` (in Python,
+ *   numpy raises a boolean-index length mismatch `IndexError` as soon as any bin is non-empty;
+ *   checking up front rejects mismatched lengths consistently, including empty vs non-empty).
+ * - Empty inputs return `NaN`.
+ * - Bin edges match `np.linspace(0, 1, bins + 1)` (`step = 1 / bins`, `edges[k] = k * step`,
+ *   with `edges[bins] = 1.0`). Bin 0 is `[lo, hi]`; subsequent bins are `(lo, hi]`.
+ * - Bin means use NumPy's pairwise summation so results match bit for bit. `correct` entries
+ *   may be booleans or numbers (booleans map to `1.0` / `0.0`).
+ */
+export function eceScore(
+  conf: readonly number[],
+  correct: readonly (number | boolean)[],
+  bins: number = 15,
+): number {
+  if (typeof bins !== "number" || !Number.isInteger(bins) || bins < 1) {
+    throw new Error(`bins must be an integer of at least 1, got ${pyRepr(bins)}`);
+  }
+  const n = conf.length;
+  if (n !== correct.length) {
+    throw new Error(`conf and correct must have the same length, got ${n} and ${correct.length}`);
+  }
+  if (n === 0) {
+    return NaN;
+  }
+  const step = 1.0 / bins;
+  const edges = new Array<number>(bins + 1);
+  for (let k = 0; k < bins; k++) {
+    edges[k] = k * step;
+  }
+  edges[bins] = 1.0;
+
+  let e = 0.0;
+  const selConf: number[] = [];
+  const selCorr: number[] = [];
+  for (let i = 0; i < bins; i++) {
+    const lo = edges[i];
+    const hi = edges[i + 1];
+    selConf.length = 0;
+    selCorr.length = 0;
+    for (let j = 0; j < n; j++) {
+      const c = conf[j];
+      if ((i === 0 ? c >= lo : c > lo) && c <= hi) {
+        selConf.push(c);
+        const y = correct[j];
+        selCorr.push(typeof y === "boolean" ? (y ? 1.0 : 0.0) : y);
+      }
+    }
+    const m = selConf.length;
+    if (m > 0) {
+      const frac = m / n;
+      const confMean = pairwiseSum(selConf, 0, m) / m;
+      const corrMean = pairwiseSum(selCorr, 0, m) / m;
+      e += frac * Math.abs(confMean - corrMean);
+    }
+  }
+  return e;
+}
+
+/**
  * Python's builtin `sum()` over floats as CPython 3.12 computes it (`builtin_sum_impl` in
  * `Python/bltinmodule.c`): Neumaier compensated summation, not a plain left-to-right add.
  */

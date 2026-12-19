@@ -34,6 +34,7 @@ hallucinate.
 - [Long prediction](#long-prediction)
 - [Batch prediction](#batch-prediction)
 - [Hooks](#hooks)
+- [Option stability](#option-stability-optionstabilityhook)
 - [Reading results](#reading-results)
 - [Confidence gating](#confidence-gating)
 - [Built-in presets](#built-in-presets)
@@ -612,6 +613,38 @@ They run the defaults and the router's installed hooks only, never a call's own,
 
 ---
 
+### Option stability: `OptionStabilityHook`
+
+An opt-in reliability signal from Python's `OptionStabilityHook` (#635). For every choice question it adds reordered and relabelled
+copies of the options to the same batch (`::rel<n>` question ids; no extra forward passes beyond the extra rows), then compares
+the answers and puts the result on `ChoiceAnswer.Reliability`. The variants are the ones Python picks: the shuffles come from an
+exact port of CPython's `random.Random(zlib.crc32(seed))`, and a state that is not text is seeded with its Python `repr()`.
+
+```csharp
+// accept and escalate are required: the best cutoffs depend on your error tolerance (fit them with CalibrateReliability).
+var hook = new OptionStabilityHook(accept: 0.77, escalate: 0.61);
+using var engine = LayaEngine.Create(new LayaOptions { Hooks = [hook] });
+
+var result = engine.Predict(state, questions);
+var reliability = result["team"].AsChoice().Reliability;     // null for a question that was not probed
+Console.WriteLine($"{reliability?.Decision} stability={reliability?.Stability} soft={reliability?.SoftStability}");
+```
+
+`Reliability` holds Python's `reliability` dict: `Probes` (`reorder`, `rename`; empty when none could run, and then every
+signal is null), `OptionLayout`, `Decision` (`ACCEPT` at or above `accept`, `ESCALATE` below `escalate`, else `VERIFY`; null with
+`accept: null`), `SoftStability` (the mean probability the original's choice gets, unrounded), `Stability`, `RenameStability`,
+`ReorderStability` (rounded to 4 places), `NVariants`, `DistinctChoices`, `VariantChoices` and `VariantSupport`. The variant
+answers are removed from the result, and `Usage.TruncatedQuestions` / `Usage.Options` lose their `::rel` entries. A question id that
+contains `::rel` is refused. Options with no description are relabelled with their own label as the description (#1285), and a
+rename that would render the original question again is dropped (#1493). The ONNX runtime loads only sequential checkpoints, so
+both probes run.
+
+The constructor takes `probes` (`"auto"`, `"reorder"`, `"rename"`, `"all"` or a sequence), `nShuffles`, `relabel`,
+`renameMaxOptions`, `variants` (`"full"`, `"fast"` or the names to keep) and `seed`, and refuses a bad value with Python's text and
+order as an `ArgumentException`. `OptionStabilityHook.MakeVariants`, `DecideReliability` and `CalibrateReliability` are the Python
+functions of the same names. Inputs that Python's dynamic types allow and C#'s do not (a string `accept`, a boolean `nShuffles`,
+a list-form criteria, a threshold given as a wide integer) cannot be written.
+
 ## Reading results
 
 `LayaResult` is indexed by question id. `Ids` returns the ids in the order they were asked.
@@ -1030,7 +1063,7 @@ embedding.
 | `ChoiceAnswer AsChoice()` / `ScoreAnswer AsScore()` / `NoulAnswer AsNoul()` | Narrows to the typed answer. Throws `InvalidOperationException` on a mismatch. |
 
 - **`ChoiceAnswer`**: `string Choice`, `IReadOnlyList<KeyValuePair<string, double>> Probabilities`
-  (in option order), `double this[string label]`.
+  (in option order), `double this[string label]`, `ReliabilityInfo? Reliability` (set by `OptionStabilityHook`).
 - **`ScoreAnswer`**: `double Score` (expected level), `int MostLikelyLevel`,
   `IReadOnlyList<double> Probabilities`, `IReadOnlyList<object?> Legend`.
 - **`NoulAnswer`**: `double Probability` (P(true)), `bool Value` (`Probability >= 0.5`).
@@ -1117,7 +1150,7 @@ The suite has three tiers, so it stays useful without the 1.3 GB artifact:
 
 | Tier | Needs | Covers |
 |---|---|---|
-| 1 | nothing | `PythonJson` dialects, collation, calibration math, option-budget truncation, presets, artifact-layout detection (`ModelArtifactsTests`), tokenizer special-token fallback against synthetic fixtures (`HfTokenizerFallbackTests`) |
+| 1 | nothing | `OptionStabilityHook` and its CPython `random` port against the recorded `option_stability_probe.json`, `PythonJson` dialects, collation, calibration math, option-budget truncation, presets, artifact-layout detection (`ModelArtifactsTests`), tokenizer special-token fallback against synthetic fixtures (`HfTokenizerFallbackTests`) |
 | tokenizer | `tokenizer/tokenizer.json` | token ids and marker positions against recorded Python output |
 | 2 | the full artifact | `Predict` against recorded Python answers, and a per-checkpoint shape sweep (72 configurations for multilingual and typed-decisions; 66 for english whose `max_len=512` drops the 1024-token length) — run against **both** artifact layouts when both are present (`onnx/<checkpoint>` fused, `onnx-split/<checkpoint>` split); a checkpoint missing one layout only skips that layout's rows |
 
@@ -1240,7 +1273,7 @@ disclaimer, signature and reply-header rules, including Portuguese, Spanish and 
   (`lang_temperatures`, with per-call `lang`) are ported (see "Abstention" and "Per-language temperatures" above).
   Calibration files and histogram binning (`calibration=` / `load_calibration`) are ported too (see "Calibration files and
   histogram binning" above); fitting and saving one (`fit_binning`, `save_calibration`) is not.
-- **Other Python-only APIs are not ported:** question option ordering and digest controls, `OptionStabilityHook`, and hooks on
+- **Other Python-only APIs are not ported:** question option ordering and digest controls, and hooks on
   `Decide`. Engine and router hooks are ported (see [Hooks](#hooks)). Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` /
   `RouteBatch`), and so are the router `diagnostics` sink (`LayaBatchDiagnostics`) and the language `explain` diagnostics.
 - **Usage diagnostics:** Python's `state_tokens`, `truncated`, `state_tokens_dropped`, `truncated_questions`

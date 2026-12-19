@@ -228,6 +228,19 @@ public sealed class ChoiceAnswer : Answer
         }
     }
 
+    /// <summary>
+    /// The reliability signal an <see cref="OptionStabilityHook"/> added, or <see langword="null"/> when none ran. Python's
+    /// <c>answer["reliability"]</c>.
+    /// </summary>
+    public ReliabilityInfo? Reliability { get; private set; }
+
+    internal ChoiceAnswer WithReliability(ReliabilityInfo reliability)
+    {
+        var answer = (ChoiceAnswer)MemberwiseClone();
+        answer.Reliability = reliability;
+        return answer;
+    }
+
     /// <inheritdoc/>
     public override string ToString() => $"{Choice} ({Confidence:0.###} confidence)";
 }
@@ -340,6 +353,10 @@ public sealed class LayaResult
     /// <summary>A copy of this result with its answers replaced (same ids). Used internally by the abstention gate.</summary>
     internal LayaResult WithAnswers(Dictionary<string, Answer> answers) =>
         new(Model, _order, answers, Usage, Routing, Shortlist);
+
+    /// <summary>A copy of this result with other answers, ids and usage. Used internally by the option-stability hook.</summary>
+    internal LayaResult WithAnswers(List<string> order, Dictionary<string, Answer> answers, Usage usage) =>
+        new(Model, order, answers, usage, Routing, Shortlist);
 
     /// <summary>The question ids, in the order they were asked.</summary>
     public IReadOnlyList<string> Ids => _order;

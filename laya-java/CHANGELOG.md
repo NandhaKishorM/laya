@@ -168,6 +168,12 @@ see [Installing](README.md#installing).
   (`null`, `false`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) as an empty map to match Python's
   `cfg.get("temperature_by_options") or {}`, while continuing to refuse truthy non-mappings
   (#1711).
+- `Json.parse`: enforce the JSON number grammar (`-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?`)
+  in `readNumber()` instead of accepting any run of sign/digit/dot/exponent characters that
+  `Long.valueOf` or `Double.valueOf` would parse (refusing leading zeros like `01`, leading `+`,
+  leading/trailing dots like `.5` and `0.`, and incomplete exponents like `1e` / `1e+`), and count
+  only digits (excluding a leading `-`) against the 4,300-digit integer cap to match CPython's
+  `int_max_str_digits` (#1713).
 
 ### Testing
 

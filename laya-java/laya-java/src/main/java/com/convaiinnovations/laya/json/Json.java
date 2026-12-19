@@ -383,27 +383,50 @@ public final class Json {
 
     private Object readNumber() throws IOException {
         StringBuilder text = new StringBuilder();
-        boolean integral = true;
-        if (allowNonFinite && peek() == '-') {
+        boolean negative = false;
+        if (peek() == '-') {
+            negative = true;
             text.append((char) read());
-            if (peek() == 'I') {
+            if (allowNonFinite && peek() == 'I') {
                 expect("Infinity");
                 return Double.NEGATIVE_INFINITY;
             }
         }
-        while (true) {
-            int c = peek();
-            if (c == '-' || c == '+' || (c >= '0' && c <= '9')) {
+        int first = peek();
+        if (first == '0') {
+            text.append((char) read());
+        } else if (first >= '1' && first <= '9') {
+            text.append((char) read());
+            while (peek() >= '0' && peek() <= '9') {
                 text.append((char) read());
-            } else if (c == '.' || c == 'e' || c == 'E') {
-                integral = false;
+            }
+        } else {
+            throw fail(negative ? "not a number: " + text : "expected a value");
+        }
+        boolean integral = true;
+        if (peek() == '.') {
+            integral = false;
+            text.append((char) read());
+            if (peek() < '0' || peek() > '9') {
+                throw fail("not a number: " + text);
+            }
+            while (peek() >= '0' && peek() <= '9') {
                 text.append((char) read());
-            } else {
-                break;
             }
         }
-        if (text.length() == 0) {
-            throw fail("expected a value");
+        if (peek() == 'e' || peek() == 'E') {
+            integral = false;
+            text.append((char) read());
+            int sign = peek();
+            if (sign == '+' || sign == '-') {
+                text.append((char) read());
+            }
+            if (peek() < '0' || peek() > '9') {
+                throw fail("not a number: " + text);
+            }
+            while (peek() >= '0' && peek() <= '9') {
+                text.append((char) read());
+            }
         }
         String literal = text.toString();
         try {
@@ -411,11 +434,12 @@ public final class Json {
                 try {
                     return Long.valueOf(literal);
                 } catch (NumberFormatException tooWide) {
-                    if (literal.length() > MAX_INTEGER_DIGITS) {
+                    int digits = negative ? literal.length() - 1 : literal.length();
+                    if (digits > MAX_INTEGER_DIGITS) {
                         // CPython refuses past 4,300 digits (the CVE-2020-10735 mitigation), and
                         // this conversion is QUADRATIC: a 1 MB literal cost 21 seconds of a
                         // request thread, from one field of an untrusted tokenizer.json.
-                        throw new JsonException("integer literal of " + literal.length()
+                        throw new JsonException("integer literal of " + digits
                                 + " digits exceeds the " + MAX_INTEGER_DIGITS
                                 + " this reader allows");
                     }

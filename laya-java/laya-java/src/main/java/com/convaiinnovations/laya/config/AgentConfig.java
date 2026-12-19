@@ -63,11 +63,13 @@ public final class AgentConfig {
     private final Map<String, LangTemperatures> langTemperatures;
     private final String encoder;
     private final Map<String, CalibrationFile.BinningEntry> binningMap;
+    private final String optionLayout;
 
     private AgentConfig(int maxLen, int headMaxLen, double[] temperature,
                         Map<String, Double> temperatureByOptions,
                         Map<String, LangTemperatures> langTemperatures, String encoder,
-                        Map<String, CalibrationFile.BinningEntry> binningMap) {
+                        Map<String, CalibrationFile.BinningEntry> binningMap,
+                        String optionLayout) {
         this.maxLen = maxLen;
         this.headMaxLen = headMaxLen;
         // Copied rather than aliased. Both parsers already pass immutable maps, and `Map.copyOf`
@@ -80,6 +82,7 @@ public final class AgentConfig {
         this.encoder = encoder;
         this.binningMap = binningMap == null ? null
                 : Collections.unmodifiableMap(new LinkedHashMap<>(binningMap));
+        this.optionLayout = optionLayout;
     }
 
     /** Loads {@code <modelDir>/rl_agent_config.json}. */
@@ -154,12 +157,14 @@ public final class AgentConfig {
         }
         Map<String, LangTemperatures> languages =
                 resolveLangTemperatures(document.get("lang_temperatures"), temperature);
+        Object rawLayout = document.get("option_layout");
+        String optionLayout = rawLayout instanceof String ? (String) rawLayout : null;
         return new AgentConfig(
                 Json.integer(document, "max_len", 512),
                 Json.integer(document, "head_max_len", 192),
                 temperature, Map.copyOf(byOptions), languages,
                 Json.string(document, "encoder", null),
-                null);
+                null, optionLayout);
     }
 
     /**
@@ -334,11 +339,21 @@ public final class AgentConfig {
         Objects.requireNonNull(calibration, "calibration must not be null");
         return new AgentConfig(maxLen, headMaxLen, calibration.temperature(),
                 calibration.temperatureByOptions(), langTemperatures, encoder,
-                calibration.binningMap());
+                calibration.binningMap(), optionLayout);
     }
 
     /** Loads a calibration file from {@code path} and returns a copy of this config with it. */
     public AgentConfig withCalibration(Path path) throws IOException {
         return withCalibration(CalibrationFile.load(path));
+    }
+
+    /**
+     * The checkpoint's {@code option_layout} value, or null when absent (or non-string).
+     *
+     * <p>Current ONNX checkpoints omit this field; {@link com.convaiinnovations.laya.hooks.OptionStabilityHook}
+     * treats an absent layout as {@code "sequential"}, matching the Python reference.
+     */
+    public String optionLayout() {
+        return optionLayout;
     }
 }

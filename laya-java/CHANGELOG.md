@@ -110,6 +110,15 @@ see [Installing](README.md#installing).
   `laya: hook .on_predict_start failed`, naming nothing, in the one line a swallowed telemetry
   failure leaves. `Hooks.hookName` and `Hooks.seconds` are public so a caller's own `onFailure`
   sink can produce the same text.
+- `hooks.OptionStabilityHook` and `hooks.OptionStabilityReport`: opt-in metamorphic option
+  reordering and renaming reliability probes, ported from `laya.hooks.OptionStabilityHook` along
+  with `makeVariants`, `decideReliability` and `calibrateReliability` (#1703). Reproduces Python's
+  CRC32-seeded MT19937 shuffles, duplicate rendered-option suppression (#1493), layout-aware probe
+  selection (`AgentConfig.optionLayout()`, defaulting to `"sequential"` when absent), raw
+  unrounded `softStability`, and Unicode code-point sorting of `distinctChoices`. Reports are
+  attached on `Prediction.reliability()` / `Prediction.reliability(questionId)` (keeping the
+  3-arg `Prediction` constructor and `Answer` sealed records unchanged). Recorded from Python in
+  `fixtures/option_stability.json`.
 - `Agent.using(tokenizer, config, session, modelName)` and `Agent.modelName()`: the checkpoint
   name a hook reads off `PredictContext.model()`. `Agent.open` takes it from the model
   directory's own name, since `rl_agent_config.json` does not carry one.

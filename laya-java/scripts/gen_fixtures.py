@@ -5420,6 +5420,64 @@ def calibration_file():
     }
 
 
+def option_stability():
+    """OptionStabilityHook, make_variants, decide_reliability and calibrate_reliability (#1703).
+
+    Model-free: reuses the case builders from `laya-ts/scripts/option_stability_fixtures.py`
+    against this repository's `laya.hooks` and `laya.common.render_options`, plus two #1493
+    cases where options already keyed A, B, ... cause a rename variant to duplicate the original.
+    """
+    import importlib.util
+    import math
+    from laya import hooks
+    from laya.common import render_options
+
+    ts_script = os.path.join(REPO, "laya-ts", "scripts", "option_stability_fixtures.py")
+    spec = importlib.util.spec_from_file_location("_laya_ts_option_stability_fixtures", ts_script)
+    ts_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ts_mod)
+
+    cases = ts_mod.hook_cases(hooks, render_options)
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "already-lettered-sequential",
+        {"A": "first", "B": "second", "C": "third"},
+    ))
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "already-lettered-parallel-no-probe",
+        {"A": "first", "B": "second"},
+        layout="parallel",
+        options={"variants": ["letters"]},
+    ))
+
+    decisions = [
+        {"score": score, "accept": accept, "escalate": escalate,
+         "expected": hooks.decide_reliability(score, accept, escalate)}
+        for accept, escalate in [(None, None), (0.8, 0.6), (1.01, 0.0), (0.0, 0.0)]
+        for score in [0.0, math.nextafter(0.6, 0.0), 0.6, math.nextafter(0.8, 0.0), 0.8,
+                      math.nextafter(0.8, 1.0), 1.0]
+    ]
+    selected = [c for c in cases if c["name"] in ("below-accept", "at-accept", "above-accept")]
+    scores = [c["expected_results"][0]["answers"]["q"]["reliability"]["soft_stability"]
+              for c in selected]
+    correct = [False, False, True]
+    thresholds = list(hooks.calibrate_reliability(scores, correct, target_accuracy=1.0))
+
+    return {
+        "schema": "laya-option-stability/1",
+        "variant_cases": ts_mod.variants(hooks),
+        "hook_cases": cases,
+        "calibration_cases": ts_mod.calibrations(hooks),
+        "decision_cases": decisions,
+        "pipeline": {
+            "cases": [c["name"] for c in selected],
+            "correct": correct,
+            "options": {"targetAccuracy": 1.0},
+            "thresholds": thresholds,
+            "decisions": [hooks.decide_reliability(s, *thresholds) for s in scores],
+        },
+    }
+
+
 FAMILIES = {
     "calibration_file.json": calibration_file,
     "structured.json": structured,
@@ -5443,6 +5501,7 @@ FAMILIES = {
     "predict.json": predict_golden,
     "typed_decisions.json": typed_decisions_golden,
     "hooks.json": hook_dispatch,
+    "option_stability.json": option_stability,
 }
 
 

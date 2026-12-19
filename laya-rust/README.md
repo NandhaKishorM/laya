@@ -38,6 +38,7 @@ Mirrors the [Laya Python SDK](https://github.com/NandhaKishorM/laya/blob/main/RE
 - [Prediction hooks](#prediction-hooks)
 - [Per-language temperatures and per-call overrides](#per-language-temperatures-and-per-call-overrides)
 - [Abstention (`min_confidence`)](#abstention-min_confidence)
+- [Structured decisions (`decide`)](#structured-decisions-decide)
 - [Thread safety](#thread-safety)
 - [Execution providers and cargo features](#execution-providers-and-cargo-features)
 - [Async usage](#async-usage)
@@ -590,7 +591,9 @@ let results = engine.predict_batch(&states, &questions, &options)?;   // results
 
 Hooks observe or change a call. They port Python's `laya/hooks.py` for `LayaEngine::predict`,
 `predict_batch` and `predict_long` and for `LayaRouter`'s `route`, `route_batch`, `predict`,
-`predict_batch` and `predict_long` and its `load` and `unload`. Python's `decide` is not ported.
+`predict_batch` and `predict_long` and its `load` and `unload`. `decide` and `decide_batch` fire the
+hooks of the `predict` and `predict_batch` they make, as Python's do, and take per-call hooks in
+their `PredictOptions` / `BatchOptions`; they have no events of their own.
 
 - **The trait.** `Hook` has six methods, all default no-ops returning `Result<(), HookError>`:
   `on_predict_start`, `on_predict_end`, `on_error`, and the router's `on_route`, `on_load` and
@@ -718,6 +721,70 @@ for (_id, answer) in result.iter() {
   on Laya.
 - **Python 3.12 arithmetic.** `jev_confidence` sums with Python's compensated `sum()` (CPython
   3.12 and later), so its last digits match a 3.12+ Python, not 3.11 or earlier.
+
+---
+
+## Structured decisions (`decide`)
+
+`decide` and `decide_batch` turn a JSON schema into questions, answer them, and project the answers
+back onto the schema's shape. They port `laya.decide` / `decide_batch` (`laya/structured.py`,
+laya 0.5.12) on `LayaEngine` and `LayaRouter`.
+
+```rust,no_run
+# use laya::{LayaEngine, PredictOptions};
+# use serde_json::json;
+# let engine = LayaEngine::from_directory("x")?;
+let schema = json!({
+    "type": "object",
+    "properties": {
+        "department": {"enum": ["billing", "support", "sales"]},
+        "urgency": {"type": "integer", "minimum": 0, "maximum": 2},
+        "needs_human": {"type": "boolean"}
+    }
+});
+let values = engine.decide("My card was charged twice", &schema, &PredictOptions::new())?;
+println!("{}", serde_json::Value::Object(values));                    // {"department": "billing", ...}
+let detailed = engine.decide_detailed("My card was charged twice", Some(&schema), None, &PredictOptions::new())?;
+println!("{:?}", detailed.answer_confidence);                         // per field, None when unreported
+# Ok::<(), laya::LayaError>(())
+```
+
+- **Schema only.** The input is a `serde_json::Value`. Python's pydantic helpers
+  (`questions_from_pydantic`, `answer_to_pydantic`) are Python-only: there is no typed-model mapping
+  in this crate.
+- **The accepted subset** is Python's: an object of properties, each an `enum` or `const` (a choice),
+  a boolean (or a two-boolean enum), or an integer or number with integer `minimum` and `maximum`
+  (a score, at most `MAX_SCORE_LEVELS` = 10 levels). Nullable type lists, `Optional` as `anyOf` or
+  `oneOf`, a one-item `allOf` and local `$ref`s to `$defs` or `definitions` are unwrapped. At most
+  `MAX_PROPERTIES` = 32 properties and `MAX_OPTIONS` = 32 options. Anything else is a
+  `LayaError::SchemaError` with Python's text, which names the path.
+- **Three forms.** `decide(state, &schema, ..)` returns the values (a `serde_json::Map`),
+  `decide_questions(state, &questions, ..)` the raw answers (an `IndexMap<String, Answer>`), and
+  `decide_detailed(state, schema?, questions?, ..)` a `DecisionResult` (Python's
+  `return_details=True`). `decide_batch`, `decide_batch_questions` and `decide_batch_detailed` are
+  the batch forms, on `LayaEngine` and `LayaRouter`.
+- **Values.** `DecisionResult::values` is a `serde_json::Map` in property order: a choice's own
+  enum value, an integer level plus the schema's `minimum`, a boolean (`noul >= 0.5`), and `null`
+  for an answer the `min_confidence` gate flagged. A property with no usable answer is omitted: an
+  answer that names none of the field's options, a score level outside the field's levels, or an
+  answer of another type than the field's. A score answer with no probabilities and a `score` that
+  is NaN or infinite is `LayaError::InvalidQuestion`, as Python's `round()` raises. With questions
+  `values` holds the raw answers as Python's answer dicts (`values = dict(answers)`).
+  `questions_from_json_schema` and `answers_to_json` expose the two halves.
+- **Labels.** The labels a choice is asked with are the value's JSON spelling (Python's
+  `_choice_label`): `true`, `false` and `null`, and `str(v)` of any other value. Two values that
+  render to one label (`1` and `"1"`, or a repeated `true`) are refused, a two-valued boolean enum
+  included. A local `$ref` token is unescaped as RFC 6901 says (`~1` is `/`, `~0` is `~`), and an
+  `anyOf` or `oneOf` that is not an array of schemas is not an `Optional` wrapper.
+- **Details.** `confidence`, `probabilities` (a noul is `{"false", "true"}` rounded to four places),
+  `answer_confidence` (`max(p)`, no fallback to `confidence`, `None` when not usable), the raw
+  `answers` (by field), `usage` and `routing`.
+- **Arguments.** `decide_detailed` takes exactly one of `schema` and `questions` (both or neither is
+  `LayaError::InvalidQuestion`). `min_confidence` is validated before the schema is planned; `decide` hands
+  it to `predict_with_options` and gates the result, `decide_batch` gates after `predict_batch`.
+  `LayaRouter::decide_batch` copies `model`, `task`, `lang_guess` and the `lang`, `max_len` and
+  `head_max_len` of its `BatchOptions` onto every request; `batch_size` and `sort_by_length` stay
+  call-level.
 
 ---
 
@@ -962,6 +1029,7 @@ invocation that has the `download` feature enabled (the default) with no externa
 | `src/batch_prediction.rs` | Chunking, sort windows and order restoration for `predict_batch` | `BatchOptions` |
 | `src/confidence.rs` | The abstention gate and Jev's `confidence` | `MinConfidence`, `GATE_STATES`, `bucket_keys` |
 | `src/predict_options.rs` | Per-call options for `predict_with_options` | `PredictOptions` |
+| `src/structured.rs` | JSON-schema planning, projection and details for `decide` | `DecisionResult`, `questions_from_json_schema`, `answers_to_json`, `MAX_PROPERTIES`, `MAX_OPTIONS`, `MAX_SCORE_LEVELS` |
 | `src/error.rs` | Error type | `LayaError`, `Result<T>` — every fallible call in this crate returns `Result<T, LayaError>` |
 
 Where the equivalent Python code is a module of related functions (`common.py`, `agent.py`), the
@@ -1007,6 +1075,14 @@ Rust port groups the corresponding functions into a unit struct with associated 
   `max_len=-5: must be a non-negative integer`, since Python slices from the end for it. Python
   also tolerates a small fractional `head_max_len` (roughly up to 8 plus 4 per option); that is
   refused here too.
+- **`decide` takes a JSON schema only, and returns one result type.** Python's pydantic helpers
+  are Python-only. `return_details` is split into `decide` / `decide_questions` / `decide_detailed`, and in
+  questions mode `DecisionResult::values` holds the raw answers as JSON. A `serde_json::Value`
+  cannot hold an integer beyond 64 bits (this crate does not turn on `arbitrary_precision`), so it
+  is the nearest double: such a score bound or enum value is read as a float, and refused or
+  labelled as one. Python keeps it as an `int`; pass the schema as text to
+  `questions_from_json_schema_text` and `answers_to_json_text`, which read it as `json.loads`
+  does and keep it exact. A decided integer beyond 64 bits is still the nearest double.
 - **Lone surrogate escapes in config JSON are refused.** `"\ud800"` loads in Python and is an error
   here, because a Rust `String` cannot hold a lone surrogate.
 - **JSON nesting is cut off at 1000 levels.** Python's limit depends on the interpreter's
@@ -1023,7 +1099,7 @@ Rust port groups the corresponding functions into a unit struct with associated 
   routing probes and a seeded differential corpus regenerated at that version
   (`tools/regen_golden.py --checkpoint routing`). A later Python change needs them regenerated.
 
-- **Opt-in features are not ported yet:** histogram-binning calibration, and hooks on `decide`.
+- **Opt-in features are not ported yet:** histogram-binning calibration.
   Language diagnostics (`explain`), the router's `diagnostics` sort report, `predict_long`,
   `predict_batch`, the `min_confidence` gate, `lang_temperatures`, the per-call `lang`, `max_len`
   and `head_max_len`, and engine and router [hooks](#prediction-hooks) are ported. They are off by

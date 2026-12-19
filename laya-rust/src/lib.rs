@@ -65,6 +65,7 @@ pub mod python_json;
 mod python_json_reader;
 pub mod questions;
 pub mod sequence_builder;
+pub mod structured;
 pub mod tokenization;
 
 pub use answers::{
@@ -109,4 +110,8 @@ pub use questions::{
     ChoiceQuestion, NoulQuestion, Question, QuestionSet, QuestionType, ScoreQuestion,
 };
 pub use sequence_builder::SequenceBuilder;
+pub use structured::{
+    DecisionResult, MAX_OPTIONS, MAX_PROPERTIES, MAX_SCORE_LEVELS, answers_to_json,
+    answers_to_json_text, questions_from_json_schema, questions_from_json_schema_text,
+};
 pub use tokenization::{HfTokenizer, LayaTokenizer, SpecialTokens};

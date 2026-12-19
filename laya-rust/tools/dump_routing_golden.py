@@ -41,6 +41,12 @@ corpus from `laya-rust/tools/routing_cases.py` and writes one JSON file per prob
     route_batch_explain_probe.json  Router.route_batch(requests, explain=True), one batch-wide switch, input order kept.
     predict_batch_diagnostics_probe.json  Router.predict_batch(diagnostics=sink): the sort_by_length report (groups,
                                   reordered, smallest, largest) over stub agents, or the untouched sink. No model.
+    structured_probe.json        laya.structured's own answers over the synthetic inputs of tools/structured_cases.py:
+                                  plan_from_json_schema / questions_from_json_schema (the planned fields, the questions
+                                  or the exception, type and text), answers_to_json and _details over synthetic raw
+                                  answers, Router.decide / decide_batch over stub agents (what each agent received and
+                                  what came back) and the order in which decide checks its arguments. Non-finite floats
+                                  are written as "nan"/"inf"/"-inf" strings.
     hashing_embedder_probe.json  Exact laya-rust/tools/hashing_embedder.embed() vectors for a fixed probe
                                   list of strings, including non-ASCII and astral input.
     sample_inputs.json           The combined routing sample's fixed inputs (detection states,
@@ -96,9 +102,10 @@ from routing_cases import (  # noqa: E402
 import confidence_cases as cc  # noqa: E402
 import explain_cases as ec  # noqa: E402
 import lang_temperature_cases as ltc  # noqa: E402
+import structured_cases as sc  # noqa: E402
 import hashing_embedder  # noqa: E402
 
-from laya import confidence  # noqa: E402
+from laya import confidence, structured  # noqa: E402
 from laya.common import TEMP_MAX, TEMP_MIN, resolve_lang_temperatures  # noqa: E402
 from laya.email import clean_email_body, email_state  # noqa: E402
 from laya.lang import analyse, detect_script, latin_profile, script_profile, state_text  # noqa: E402
@@ -540,6 +547,163 @@ def build_router_forwarding_probe():
     return {"predict": predict, "long": long, "batch": batch}
 
 
+# ============================================================================ structured_probe
+def _recorded(fn, *args, **kwargs):
+    """`{"value": fn(...)}`, or `{"error_type", "error_message"}`: whatever Python raised is recorded, since a
+    TypeError out of a malformed schema is as much a finding as the documented SchemaError."""
+    try:
+        return {"value": fn(*args, **kwargs)}
+    except Exception as e:
+        return {"error_type": type(e).__name__, "error_message": str(e)}
+
+
+def _error_of(outcome):
+    return {"error_type": outcome["error_type"], "error_message": outcome["error_message"]}
+
+
+def _structured_schema_case(label, schema):
+    rec = {"label": label, "schema": copy.deepcopy(schema)}
+    planned = _recorded(structured.plan_from_json_schema, copy.deepcopy(schema))
+    if "value" in planned:
+        rec["fields"] = [
+            {"name": f.name, "kind": f.kind, "options": [[lbl, value] for lbl, value in f.options], "minimum": f.minimum}
+            for f in planned["value"]
+        ]
+        rec["questions"] = structured.questions_from_json_schema(copy.deepcopy(schema))
+    else:
+        rec.update(_error_of(planned))
+    # what `decide` makes of the same schema before planning it (`_schema_of`): only a non-dict differs
+    of = _recorded(structured._schema_of, copy.deepcopy(schema))
+    if "error_type" in of:
+        rec["decide_error"] = _error_of(of)
+    return rec
+
+
+def _structured_answer_case(label, schema, answers, extra):
+    rec = {"label": label, "schema": copy.deepcopy(schema), "answers": copy.deepcopy(answers),
+           "usage": extra["usage"], "routing": extra["routing"]}
+    values = _recorded(structured.answers_to_json, copy.deepcopy(answers), copy.deepcopy(schema))
+    if "value" in values:
+        rec["values"] = values["value"]
+    else:
+        rec["values_error"] = _error_of(values)
+    result = {"answers": copy.deepcopy(answers), "usage": extra["usage"], "routing": extra["routing"]}
+    details = _recorded(structured._details, values.get("value", {}), copy.deepcopy(answers), result)
+    if "value" in details:
+        d = details["value"]
+        rec["details"] = {"confidence": d.confidence, "probabilities": d.probabilities,
+                          "answer_confidence": d.answer_confidence}
+    else:
+        rec["details_error"] = _error_of(details)
+    return rec
+
+
+class _DecideStub:
+    """An agent that answers every question of every state by the rule documented in `structured_cases.py`, and
+    records what it received. `lang_temperatures` is what a Router tests before it splits a batch by language."""
+
+    def __init__(self, name, log, answers_by_state, has_lang_temperatures=False):
+        self.name, self.log, self.answers_by_state = name, log, answers_by_state
+        self.lang_temperatures = {"de": {}} if has_lang_temperatures else {}
+
+    @staticmethod
+    def _answers(state, questions):
+        c = 0.9 if "sure" in state else 0.4
+        out = {}
+        for qid, q in questions.items():
+            kind = q["type"]
+            if kind == "noul":
+                p = c if "yes" in state else round(1.0 - c, 4)
+                top = round(max(p, 1.0 - p), 4)
+                out[qid] = {"type": "noul", "noul": p, "confidence": top, "answer_confidence": top}
+                continue
+            labels = list(q["criteria"]) if kind == "choice" else [str(i) for i in range(len(q["criteria"]))]
+            n = len(labels)
+            rest = round((1.0 - c) / (n - 1), 4) if n > 1 else 0.0
+            probs = {label: (c if i == n - 1 else rest) if n > 1 else 1.0 for i, label in enumerate(labels)}
+            if kind == "choice":
+                out[qid] = {"type": "choice", "choice": labels[-1], "probabilities": probs,
+                            "confidence": 0.5, "answer_confidence": c if n > 1 else 1.0}
+            else:
+                out[qid] = {"type": "score", "score": round(sum(i * p for i, p in enumerate(probs.values())), 4),
+                            "probabilities": probs, "confidence": 0.5, "answer_confidence": c if n > 1 else 1.0}
+        return out
+
+    def _result(self, state, questions):
+        answers = self._answers(state, questions)
+        self.answers_by_state[state] = copy.deepcopy(answers)    # before a gate writes onto them
+        return {"model": self.name, "answers": answers, "usage": {"input_tokens": len(state), "output_tokens": 0}}
+
+    def system_one(self, state, questions, **kwargs):
+        self.log.append({"model": self.name, "entry": "system_one", "states": [state], "kwargs": kwargs})
+        return self._result(state, questions)
+
+    def predict_batch(self, states, questions, batch_size=None, **kwargs):
+        self.log.append({"model": self.name, "entry": "predict_batch", "states": list(states),
+                         "kwargs": dict(kwargs, batch_size=batch_size)})
+        return [self._result(s, questions) for s in states]
+
+
+def _decide_router(log, answers_by_state):
+    router = Router()
+    for name in ("english", "multilingual", "typed-decisions"):
+        router.attach(name, _DecideStub(name, log, answers_by_state, has_lang_temperatures=(name == "multilingual")))
+    return router
+
+
+def _decision_payload_of(item):
+    """A `decide` result as JSON: raw answers (questions mode), values (schema mode) or a DecisionResult."""
+    if isinstance(item, structured.DecisionResult):
+        return {"values": item.values, "confidence": item.confidence, "probabilities": item.probabilities,
+                "answer_confidence": item.answer_confidence, "answers": item.answers, "usage": item.usage,
+                "routing": None if item.routing is None else
+                {"model": item.routing["model"], "reason": item.routing["reason"]}}
+    return item
+
+
+def _run_decide(router, kind, args):
+    kwargs = copy.deepcopy(args)
+    schema, questions = kwargs.pop("schema", None), kwargs.pop("questions", None)
+    if kind == "decide":
+        return router.decide(kwargs.pop("state"), schema, questions=questions, **kwargs)
+    return router.decide_batch(kwargs.pop("states"), schema, questions=questions, **kwargs)
+
+
+def _structured_router_case(label, kind, args):
+    log, answers_by_state = [], {}
+    outcome = _recorded(_run_decide, _decide_router(log, answers_by_state), kind, args)
+    rec = {"label": label, "kind": kind, "args": copy.deepcopy(args),
+           "has_lang_temperatures": {"english": False, "multilingual": True, "typed-decisions": False}}
+    if "error_type" in outcome:
+        rec.update(_error_of(outcome))
+        return rec
+    result = outcome["value"]
+    rec["result"] = ([_decision_payload_of(r) for r in result] if kind == "decide_batch"
+                     else _decision_payload_of(result))
+    rec["stub_answers"] = answers_by_state
+    rec["calls"] = [{"model": c["model"], "entry": c["entry"], "states": c["states"], "kwargs": c["kwargs"]}
+                    for c in log]
+    return rec
+
+
+def _structured_error_order_case(label, kind, args):
+    rec = {"label": label, "kind": kind, "args": copy.deepcopy(args)}
+    outcome = _recorded(_run_decide, _decide_router([], {}), kind, args)
+    rec.update(_error_of(outcome) if "error_type" in outcome else {"ok": True})
+    return rec
+
+
+def build_structured_probe():
+    return {
+        "limits": {"max_properties": structured.MAX_PROPERTIES, "max_options": structured.MAX_OPTIONS,
+                   "max_score_levels": structured.MAX_SCORE_LEVELS},
+        "schemas": [_structured_schema_case(label, schema) for label, schema in sc.SCHEMA_CASES],
+        "answers": [_structured_answer_case(*case) for case in sc.ANSWER_CASES],
+        "router": [_structured_router_case(*case) for case in sc.ROUTER_DECIDE_CASES],
+        "error_order": [_structured_error_order_case(*case) for case in sc.ERROR_ORDER_CASES],
+    }
+
+
 # ============================================================================ email_probe
 def build_email_probe():
     clean = []
@@ -712,6 +876,7 @@ def main() -> int:
     route_batch_probe = build_route_batch_probe()
     confidence_probe = build_confidence_probe()
     lang_temperatures_probe = build_lang_temperatures_probe()
+    structured_probe = build_structured_probe()
     router_forwarding_probe = build_router_forwarding_probe()
     email_probe = build_email_probe()
     shortlist_probe = build_shortlist_probe()
@@ -748,6 +913,10 @@ def main() -> int:
             "confidence_probe_reuse": len(confidence_probe["reuse"]),
             "confidence_probe_jev": len(confidence_probe["jev"]),
             "lang_temperatures_probe": len(lang_temperatures_probe["cases"]),
+            "structured_probe_schemas": len(structured_probe["schemas"]),
+            "structured_probe_answers": len(structured_probe["answers"]),
+            "structured_probe_router": len(structured_probe["router"]),
+            "structured_probe_error_order": len(structured_probe["error_order"]),
             "router_forwarding_probe_predict": len(router_forwarding_probe["predict"]),
             "router_forwarding_probe_long": len(router_forwarding_probe["long"]),
             "router_forwarding_probe_batch": len(router_forwarding_probe["batch"]),
@@ -773,6 +942,9 @@ def main() -> int:
     )
     results["lang_temperatures_probe.json"] = dump(
         _encode_floats(lang_temperatures_probe), os.path.join(out_dir, "lang_temperatures_probe.json"), args.force
+    )
+    results["structured_probe.json"] = dump(
+        _encode_floats(structured_probe), os.path.join(out_dir, "structured_probe.json"), args.force
     )
     results["router_forwarding_probe.json"] = dump(
         router_forwarding_probe, os.path.join(out_dir, "router_forwarding_probe.json"), args.force

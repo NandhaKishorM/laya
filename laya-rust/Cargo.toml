@@ -57,6 +57,8 @@ log = "0.4"
 [dev-dependencies]
 proptest = "1"
 tempfile = "3"
+# Reads a recorded schema as its own text, so an integer past 64 bits stays exact (structured_probe_tests).
+serde_json = { version = "1", features = ["raw_value"] }
 
 [features]
 # Opt-in artifact download (HuggingFace Hub), via `ureq` (TLS through its default `rustls`

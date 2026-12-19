@@ -36,7 +36,7 @@
 //! concurrent `Load` of the same checkpoint build the engine exactly once (every later caller
 //! blocks on the lock, then sees the checkpoint already resident).
 
-use crate::answers::LayaResult;
+use crate::answers::{Answer, LayaResult};
 use crate::batch_prediction::BatchOptions;
 use crate::confidence::apply_confidence_gate;
 use crate::error::{LayaError, Result};
@@ -50,7 +50,9 @@ use crate::laya_options::{LayaCheckpoint, LayaOptions};
 use crate::long_prediction::LongOptions;
 use crate::predict_options::PredictOptions;
 use crate::questions::QuestionSet;
-use serde_json::Value;
+use crate::structured::{self, DecisionResult};
+use indexmap::IndexMap;
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -1292,6 +1294,212 @@ impl LayaRouter {
         self.predict_run(
             state, questions, model, task, lang, lang_guess, options, None,
         )
+    }
+
+    /// Answer `state` against a JSON `schema` through [`Self::predict_with_options`] and return
+    /// the decided values. Ports `Router.decide` (`laya/structured.py`) without `return_details`;
+    /// the checks, `options` and the gate are as for [`LayaEngine::decide`], and `model`, `task`,
+    /// `lang` and `lang_guess` are forwarded to `predict_with_options`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decide(
+        &self,
+        state: impl Into<Value>,
+        schema: &Value,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &PredictOptions,
+    ) -> Result<Map<String, Value>> {
+        let (plan, result) = self.decide_run(
+            state.into(),
+            Some(schema),
+            None,
+            (model, task, lang, lang_guess),
+            options,
+        )?;
+        plan.values(&result)
+    }
+
+    /// [`Self::decide`] with explicit `questions`: the raw answers, by question id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decide_questions(
+        &self,
+        state: impl Into<Value>,
+        questions: &QuestionSet,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &PredictOptions,
+    ) -> Result<IndexMap<String, Answer>> {
+        let (_, result) = self.decide_run(
+            state.into(),
+            None,
+            Some(questions),
+            (model, task, lang, lang_guess),
+            options,
+        )?;
+        Ok(structured::answer_map(&result))
+    }
+
+    /// [`Self::decide`] with `return_details=True`: a [`DecisionResult`] whose
+    /// [`DecisionResult::routing`] is the router's decision. Pass exactly one of `schema` and
+    /// `questions`; with `questions`, `values` holds the raw answers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decide_detailed(
+        &self,
+        state: impl Into<Value>,
+        schema: Option<&Value>,
+        questions: Option<&QuestionSet>,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &PredictOptions,
+    ) -> Result<DecisionResult> {
+        let (plan, result) = self.decide_run(
+            state.into(),
+            schema,
+            questions,
+            (model, task, lang, lang_guess),
+            options,
+        )?;
+        plan.finish(result)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn decide_run<'a>(
+        &self,
+        state: Value,
+        schema: Option<&Value>,
+        questions: Option<&'a QuestionSet>,
+        (model, task, lang, lang_guess): (
+            Option<&str>,
+            Option<&str>,
+            Option<&str>,
+            Option<&LangGuess>,
+        ),
+        options: &PredictOptions,
+    ) -> Result<(structured::Plan<'a>, LayaResult)> {
+        let min_confidence = options.min_confidence.as_ref();
+        let plan = structured::plan(schema, questions, min_confidence)?;
+        let result = self.predict_with_options(
+            state,
+            &plan.questions,
+            model,
+            task,
+            lang,
+            lang_guess,
+            options,
+        )?;
+        let mut results = [result];
+        apply_confidence_gate(&mut results, min_confidence);
+        let [result] = results;
+        Ok((plan, result))
+    }
+
+    /// [`Self::decide`] over many states through [`Self::predict_batch`], in input order. Ports
+    /// `Router.decide_batch`: one [`BatchRequest`] per state, all with the planned questions, and
+    /// `model`, `task`, `lang_guess` and `options.lang` / `options.max_len` /
+    /// `options.head_max_len` copied onto every request (a router reads them there, not from the
+    /// call); `batch_size` and `sort_by_length` stay call-level. `options.min_confidence` is
+    /// checked before planning, is not handed to `predict_batch`, and gates the results
+    /// afterwards.
+    pub fn decide_batch(
+        &self,
+        states: &[Value],
+        schema: &Value,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &BatchOptions,
+    ) -> Result<Vec<Map<String, Value>>> {
+        let (plan, results) =
+            self.decide_batch_run(states, Some(schema), None, model, task, lang_guess, options)?;
+        results.iter().map(|result| plan.values(result)).collect()
+    }
+
+    /// [`Self::decide_batch`] with explicit `questions`: the raw answers per state.
+    pub fn decide_batch_questions(
+        &self,
+        states: &[Value],
+        questions: &QuestionSet,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &BatchOptions,
+    ) -> Result<Vec<IndexMap<String, Answer>>> {
+        let (_, results) = self.decide_batch_run(
+            states,
+            None,
+            Some(questions),
+            model,
+            task,
+            lang_guess,
+            options,
+        )?;
+        Ok(results.iter().map(structured::answer_map).collect())
+    }
+
+    /// [`Self::decide_batch`] with `return_details=True`; the checks are
+    /// [`Self::decide_detailed`]'s.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decide_batch_detailed(
+        &self,
+        states: &[Value],
+        schema: Option<&Value>,
+        questions: Option<&QuestionSet>,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &BatchOptions,
+    ) -> Result<Vec<DecisionResult>> {
+        let (plan, results) =
+            self.decide_batch_run(states, schema, questions, model, task, lang_guess, options)?;
+        results
+            .into_iter()
+            .map(|result| plan.finish(result))
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn decide_batch_run<'a>(
+        &self,
+        states: &[Value],
+        schema: Option<&Value>,
+        questions: Option<&'a QuestionSet>,
+        model: Option<&str>,
+        task: Option<&str>,
+        lang_guess: Option<&LangGuess>,
+        options: &BatchOptions,
+    ) -> Result<(structured::Plan<'a>, Vec<LayaResult>)> {
+        let min_confidence = options.min_confidence.as_ref();
+        let plan = structured::plan(schema, questions, min_confidence)?;
+        let shared = Arc::new(plan.questions.as_ref().clone());
+        let requests: Vec<BatchRequest> = states
+            .iter()
+            .map(|state| BatchRequest {
+                state: state.clone(),
+                questions: Arc::clone(&shared),
+                model: model.map(str::to_string),
+                task: task.map(str::to_string),
+                lang: options.lang.clone(),
+                lang_guess: lang_guess.cloned(),
+                max_len: options.max_len,
+                head_max_len: options.head_max_len,
+            })
+            .collect();
+        let call_level = BatchOptions {
+            min_confidence: None,
+            lang: None,
+            max_len: None,
+            head_max_len: None,
+            ..options.clone()
+        };
+        let mut results = self.predict_batch(&requests, &call_level)?;
+        apply_confidence_gate(&mut results, min_confidence);
+        Ok((plan, results))
     }
 
     /// Route a heterogeneous request batch without loading any checkpoint. Ports

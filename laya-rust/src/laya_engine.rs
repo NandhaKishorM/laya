@@ -33,6 +33,7 @@ use crate::model_artifacts::{ModelArtifacts, ModelPaths};
 use crate::predict_options::PredictOptions;
 use crate::questions::{Question, QuestionSet};
 use crate::sequence_builder::SequenceBuilder;
+use crate::structured::{self, DecisionResult};
 use crate::tokenization::{HfTokenizer, LayaTokenizer};
 use indexmap::IndexMap;
 use ort::environment::Environment;
@@ -40,7 +41,7 @@ use ort::session::Session;
 use ort::session::builder::SessionBuilder;
 use ort::value::{DynValue, Tensor, TensorElementType, ValueType};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -681,6 +682,123 @@ impl LayaEngine {
             EncodedState::longest_row,
             |batch| self.infer_encoded(batch, &ids, questions, params),
         )
+    }
+
+    /// Answer `state` against a JSON `schema` and return the decided values, in property order.
+    /// Ports `ONNXAgent.decide` (`laya/structured.py`) without `return_details`.
+    ///
+    /// Checks run in Python's order: exactly one of schema and questions (a JSON `null` schema is
+    /// absent, so it is [`LayaError::InvalidQuestion`]), then `options.min_confidence`, then the
+    /// schema ([`LayaError::SchemaError`]), then [`Self::predict_with_options`] with `options`;
+    /// the gate is applied to the result again, as Python does. A gated field is `null`. See
+    /// [`structured`].
+    pub fn decide(
+        &self,
+        state: impl Into<Value>,
+        schema: &Value,
+        options: &PredictOptions,
+    ) -> Result<Map<String, Value>> {
+        let (plan, result) = self.decide_run(state.into(), Some(schema), None, options)?;
+        plan.values(&result)
+    }
+
+    /// [`Self::decide`] with explicit `questions`: the raw answers, by question id in the order
+    /// asked.
+    pub fn decide_questions(
+        &self,
+        state: impl Into<Value>,
+        questions: &QuestionSet,
+        options: &PredictOptions,
+    ) -> Result<IndexMap<String, Answer>> {
+        let (_, result) = self.decide_run(state.into(), None, Some(questions), options)?;
+        Ok(structured::answer_map(&result))
+    }
+
+    /// [`Self::decide`] with `return_details=True`: a [`DecisionResult`]. Pass exactly one of
+    /// `schema` and `questions` (both or neither is [`LayaError::InvalidQuestion`]); with
+    /// `questions`, `values` holds the raw answers.
+    pub fn decide_detailed(
+        &self,
+        state: impl Into<Value>,
+        schema: Option<&Value>,
+        questions: Option<&QuestionSet>,
+        options: &PredictOptions,
+    ) -> Result<DecisionResult> {
+        let (plan, result) = self.decide_run(state.into(), schema, questions, options)?;
+        plan.finish(result)
+    }
+
+    fn decide_run<'a>(
+        &self,
+        state: Value,
+        schema: Option<&Value>,
+        questions: Option<&'a QuestionSet>,
+        options: &PredictOptions,
+    ) -> Result<(structured::Plan<'a>, LayaResult)> {
+        let min_confidence = options.min_confidence.as_ref();
+        let plan = structured::plan(schema, questions, min_confidence)?;
+        let result = self.predict_with_options(state, &plan.questions, options)?;
+        let mut results = [result];
+        apply_confidence_gate(&mut results, min_confidence);
+        let [result] = results;
+        Ok((plan, result))
+    }
+
+    /// [`Self::decide`] over many states through [`Self::predict_batch`], in input order. Ports
+    /// `ONNXAgent.decide_batch`. The schema is planned once; `options.min_confidence` is checked
+    /// before planning, is not handed to `predict_batch`, and gates the results afterwards.
+    pub fn decide_batch(
+        &self,
+        states: &[Value],
+        schema: &Value,
+        options: &BatchOptions,
+    ) -> Result<Vec<Map<String, Value>>> {
+        let (plan, results) = self.decide_batch_run(states, Some(schema), None, options)?;
+        results.iter().map(|result| plan.values(result)).collect()
+    }
+
+    /// [`Self::decide_batch`] with explicit `questions`: the raw answers per state.
+    pub fn decide_batch_questions(
+        &self,
+        states: &[Value],
+        questions: &QuestionSet,
+        options: &BatchOptions,
+    ) -> Result<Vec<IndexMap<String, Answer>>> {
+        let (_, results) = self.decide_batch_run(states, None, Some(questions), options)?;
+        Ok(results.iter().map(structured::answer_map).collect())
+    }
+
+    /// [`Self::decide_batch`] with `return_details=True`; the checks are [`Self::decide_detailed`]'s.
+    pub fn decide_batch_detailed(
+        &self,
+        states: &[Value],
+        schema: Option<&Value>,
+        questions: Option<&QuestionSet>,
+        options: &BatchOptions,
+    ) -> Result<Vec<DecisionResult>> {
+        let (plan, results) = self.decide_batch_run(states, schema, questions, options)?;
+        results
+            .into_iter()
+            .map(|result| plan.finish(result))
+            .collect()
+    }
+
+    fn decide_batch_run<'a>(
+        &self,
+        states: &[Value],
+        schema: Option<&Value>,
+        questions: Option<&'a QuestionSet>,
+        options: &BatchOptions,
+    ) -> Result<(structured::Plan<'a>, Vec<LayaResult>)> {
+        let min_confidence = options.min_confidence.as_ref();
+        let plan = structured::plan(schema, questions, min_confidence)?;
+        let ungated = BatchOptions {
+            min_confidence: None,
+            ..options.clone()
+        };
+        let mut results = self.predict_batch(states, &plan.questions, &ungated)?;
+        apply_confidence_gate(&mut results, min_confidence);
+        Ok((plan, results))
     }
 
     /// [`Self::predict_batch`], for states that implement [`serde::Serialize`] but not

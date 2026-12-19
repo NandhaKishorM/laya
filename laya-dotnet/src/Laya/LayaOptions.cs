@@ -239,6 +239,14 @@ public sealed class LayaOptions
     /// <summary>Hub origin for downloads; tests point it at a local server.</summary>
     internal string HubEndpoint { get; set; } = "https://huggingface.co";
 
+    /// <summary>
+    /// Set by <see cref="LayaRouter"/> for a checkpoint registered from a Hub repository of its own: the folder under the cache
+    /// that holds it. It stands in for the built-in checkpoint's subdirectory, leaves <c>LAYA_ONNX_DIR</c> and
+    /// <c>LAYA_ONNX_ROOT</c> (which name the built-in checkpoints) out of the lookup, and skips the encoder check, as an explicit
+    /// directory does.
+    /// </summary>
+    internal string? CustomSourceFolder { get; set; }
+
     // ── internal helpers ──────────────────────────────────────────────────────
 
     /// <summary>

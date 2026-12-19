@@ -11,6 +11,17 @@ goldens: 0.5.12).
 
 ### Added
 
+- Checkpoints of your own on `LayaRouter`, ported from Python's `Router.register`, `unregister` and `registered`: `Register`,
+  `Unregister`, `Resolve`, `Registered`, `CheckpointSource` (repo id, `(repo, subfolder)` pair or local directory),
+  `LayaRouterOptions.Models`, `DefaultName` and `StandaloneRepos` (Python's `standalone_repos`), `LoadedNames`,
+  `LoadedRevisionsByName` and `RouteDecision.Name`. Names are canonical lowercase strings (`auto` and `vega` refused, a near-typo of a
+  built-in warns once); a registered name works through `model`, `task`, the default, `Load`, `Preload`, `Unload`, revisions and
+  digests (a nested `LAYA_SHA256_DIGESTS` entry is picked up), and automatic routing never picks one. `Attach` of an unknown name
+  registers it with no source. A refused call leaves the router unchanged, a changed source unloads the resident engine, and
+  `Unregister` waits for a build in flight (builds now run outside the router lock, one at a time, like Python's `_loading`).
+  `OnEvict` fires as in Python. Texts are Python's. `RouteDecision` is now a record with a `Name`; `Model` still works for the
+  built-in checkpoints (throws for a registered name), as does the `LayaCheckpoint` constructor and `Deconstruct`. `Preload` sizes
+  `MaxLoaded` by the union of the names and the resident ones, as Python does.
 - Hooks on the engine, ported from Python `laya.hooks` and the `predict_batch` / `predict_long` dispatch of `ONNXAgent`
   (0.5.12): `ILayaHook` (six events with empty defaults), `BaseHook`, `PredictContext` (with `Skip`), `AsyncHook` over
   `IAsyncLayaHook`, the process-wide defaults (`LayaHooks.SetDefaultHooks`, `AddDefaultHook`, `ClearDefaultHooks`),

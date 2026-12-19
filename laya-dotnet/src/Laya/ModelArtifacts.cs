@@ -155,20 +155,23 @@ public sealed class ModelArtifacts
 
         // 2. LAYA_ONNX_DIR: backward-compat env var that points directly at the artifact dir.
         //    Treated as an explicit path for the same reason: it may point at any checkpoint.
-        var envDir = Environment.GetEnvironmentVariable("LAYA_ONNX_DIR");
+        var custom = options.CustomSourceFolder;
+        var envDir = custom is null ? Environment.GetEnvironmentVariable("LAYA_ONNX_DIR") : null;
         if (!string.IsNullOrEmpty(envDir))
             return ValidateDirectory(envDir, checkpoint: null, options);
 
-        var subfolder = LayaOptions.CheckpointSubfolder(options.Checkpoint);
+        var subfolder = custom ?? LayaOptions.CheckpointSubfolder(options.Checkpoint);
+        // A registered checkpoint of its own has no built-in family to check (router.py registers no encoder).
+        LayaCheckpoint? checkpoint = custom is null ? options.Checkpoint : null;
 
         // 3. LAYA_ONNX_ROOT: new env var for a tree that holds every checkpoint in named
         //    subdirectories (english/, multilingual/, typed-decisions/).
-        var onnxRoot = Environment.GetEnvironmentVariable("LAYA_ONNX_ROOT");
+        var onnxRoot = custom is null ? Environment.GetEnvironmentVariable("LAYA_ONNX_ROOT") : null;
         if (!string.IsNullOrEmpty(onnxRoot))
         {
             var rootDir = Path.Combine(onnxRoot, subfolder);
             if (IsComplete(rootDir))
-                return ValidateDirectory(rootDir, options.Checkpoint, options);
+                return ValidateDirectory(rootDir, checkpoint, options);
             // Not complete under LAYA_ONNX_ROOT — fall through to cache and download rather
             // than failing immediately, so a partially-downloaded cache still works.
         }
@@ -182,7 +185,7 @@ public sealed class ModelArtifacts
             cacheRoot = Path.Combine(cacheRoot, LayaRevisions.RevisionFolder(revision));
         var artifactDir = Path.Combine(cacheRoot, subfolder);
         if (IsComplete(artifactDir))
-            return ValidateDirectory(artifactDir, options.Checkpoint, options)
+            return ValidateDirectory(artifactDir, checkpoint, options)
                 .WithRevision(ReadStamp(artifactDir) ?? revision);
 
         // 5. Download or report the locations that were tried.
@@ -205,7 +208,7 @@ public sealed class ModelArtifacts
         }
 
         var commit = await DownloadArtifactAsync(options, artifactDir, revision, ct).ConfigureAwait(false);
-        return ValidateDirectory(artifactDir, options.Checkpoint, options).WithRevision(commit ?? revision);
+        return ValidateDirectory(artifactDir, checkpoint, options).WithRevision(commit ?? revision);
     }
 
     private const string StampName = ".laya_revision";

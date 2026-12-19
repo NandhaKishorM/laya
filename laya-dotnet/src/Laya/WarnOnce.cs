@@ -10,7 +10,7 @@ namespace Laya;
 /// method, not to the library line that raised it. Such a method must also be
 /// <c>[MethodImpl(MethodImplOptions.NoInlining)]</c> so its frame exists in a Release build.
 /// </summary>
-[AttributeUsage(AttributeTargets.Method)]
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
 internal sealed class WarnSiteAttribute : Attribute;
 
 /// <summary>

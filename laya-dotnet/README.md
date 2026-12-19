@@ -894,6 +894,17 @@ entry in `Sha256Digests` replaces the environment's for that checkpoint (`null` 
 when the router is built. `LoadedRevisions` reports the commit each resident checkpoint was downloaded from (`null` for a local directory). The
 revision of `EngineOptions` itself is ignored, like its `Checkpoint`.
 
+**Checkpoints of your own.** `router.Register(name, source, description)` serves a fine-tune beside the built-in three, named in
+`model:` / `task:` like them and loaded, evicted and unloaded like them (a registered name is never chosen by automatic routing).
+`source` is a `CheckpointSource`: `CheckpointSource.Of("org/repo")`, `Of("org/repo", "subfolder")` or a local directory (a string
+converts implicitly). Names are canonical lowercase (`Papers` is `papers`); `auto` and `vega` are refused, and a name one edit from a
+built-in one registers with a warning. A built-in name re-points that checkpoint; registering a changed source unloads the resident
+engine. `Unregister(name)` waits for a build in flight and drops the source, revision and digest; the built-ins and the default are
+refused. `Registered` lists them; `Resolve(name)` gives the canonical name. `LayaRouterOptions.Models` registers at construction
+(so `DefaultName` may be one), `StandaloneRepos` loads the built-ins from `convaiinnovations/laya-multilingual` and the other
+standalone repositories instead of the bundle. A decision's `Name` and `LoadedNames` carry registered names; `RouteDecision.Model`,
+`Loaded` and `LoadedRevisions` stay for the built-in `LayaCheckpoint` values.
+
 **Email cleaning** strips quoted history, signatures and disclaimers before you ask any questions:
 
 ```csharp

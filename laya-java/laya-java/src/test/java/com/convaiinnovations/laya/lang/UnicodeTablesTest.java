@@ -8,11 +8,14 @@ import com.convaiinnovations.laya.Fixtures;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntPredicate;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
 /**
  * The character tables, against CPython, over every code point there is.
@@ -119,6 +122,18 @@ class UnicodeTablesTest {
     }
 
     @Test
+    @DisplayName("isCased is CPython's _PyUnicode_IsCased on every code point")
+    void cased() {
+        assertPredicate("cased", UnicodeTables::isCased);
+    }
+
+    @Test
+    @DisplayName("isCaseIgnorable is CPython's _PyUnicode_IsCaseIgnorable on every code point")
+    void caseIgnorable() {
+        assertPredicate("case_ignorable", UnicodeTables::isCaseIgnorable);
+    }
+
+    @Test
     @DisplayName("isSpace is Python's str.isspace on every code point")
     void space() {
         assertPredicate("space", UnicodeTables::isSpace);
@@ -200,7 +215,56 @@ class UnicodeTablesTest {
         }
         assertEquals(digests().get("python_lower"), hex(digest),
                 "pythonLower no longer agrees with CPython's str.lower. String.toLowerCase is not"
-                + " a substitute: it applies the contextual final-sigma rule.");
+                + " a substitute: it follows the JDK's Unicode version and default locale.");
+    }
+
+    @Test
+    @DisplayName("pythonLower matches CPython's Final_Sigma probes over every code point")
+    void pythonLowerFinalSigmaProbes() {
+        MessageDigest before = sha256();
+        MessageDigest between = sha256();
+        MessageDigest after = sha256();
+        byte[] one = {'1'};
+        byte[] zero = {'0'};
+        String alpha = ch(0x0391);
+        String sigma = ch(0x03A3);
+        String alphaSigma = alpha + sigma;
+        for (int cp = 0; cp < MAX; cp++) {
+            if (cp >= 0xD800 && cp <= 0xDFFF) {
+                continue;
+            }
+            String x = ch(cp);
+            String p1 = UnicodeTables.pythonLower(x + sigma);
+            String p2 = UnicodeTables.pythonLower(alpha + x + sigma);
+            String p3 = UnicodeTables.pythonLower(alphaSigma + x);
+            before.update(p1.charAt(p1.length() - 1) == 0x03C2 ? one : zero);
+            between.update(p2.charAt(p2.length() - 1) == 0x03C2 ? one : zero);
+            after.update(p3.charAt(1) == 0x03C2 ? one : zero);
+        }
+        assertEquals(digests().get("final_sigma_before"), hex(before),
+                "Final_Sigma probe X+U+03A3 disagrees with CPython");
+        assertEquals(digests().get("final_sigma_between"), hex(between),
+                "Final_Sigma probe U+0391+X+U+03A3 disagrees with CPython");
+        assertEquals(digests().get("final_sigma_after"), hex(after),
+                "Final_Sigma probe U+0391+U+03A3+X disagrees with CPython");
+    }
+
+    @TestFactory
+    @DisplayName("pythonLower matches CPython on recorded Final_Sigma cases")
+    @SuppressWarnings("unchecked")
+    List<DynamicTest> pythonLowerFinalSigmaCases() {
+        List<Map<String, Object>> rows =
+                (List<Map<String, Object>>) Fixtures.load("lang_detect.json").get("final_sigma");
+        List<DynamicTest> tests = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            String name = (String) row.get("name");
+            String input = (String) row.get("input");
+            String expected = (String) row.get("expected");
+            tests.add(DynamicTest.dynamicTest(name, () ->
+                    assertEquals(expected, UnicodeTables.pythonLower(input),
+                            name + ": pythonLower disagrees with CPython")));
+        }
+        return tests;
     }
 
     @Test

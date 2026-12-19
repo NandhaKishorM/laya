@@ -17,7 +17,12 @@
     "space": "6c4eda9112d4db3cd23936f071127b489c7a69988e8758a098bb879af25f141e",
     "mark": "a2063cf78c2c2e836f232a36c26930e7385b336d3468018fdd2b485f86586314",
     "initial": "5b136bd2b3f50965fc5a10ee3188a68778c03257d11d699bcf9b3cae315d37ac",
+    "cased": "94f5b5f83bf8aebfc53c9bf725b93f871bdc2019e256c22fbc21775b70e489c0",
+    "case_ignorable": "2283c6e1ee0dde213fcbae4d20b8452173b09f516076c17e55a74a599e10ae10",
     "python_lower": "a93175724463d190c5c2bf756ecd8363f3fc3ee72bf93dbe5b6c2c27db80fbaf",
+    "final_sigma_before": "b72b2f4dc1576c2b52841513627a5718c7763108c75440bd4070c9104c1c2521",
+    "final_sigma_between": "c7f019085f57781c89efbcb751eac5572917fc842816eb7e238dc3fe74f8badc",
+    "final_sigma_after": "bde63418368aae461c52b156a54e23362fe57430745d3705e27f9fc4ac510a06",
     "script_of": "863dbf19c0b480abf327c9d5d85f373da1ab7f7724d2a5fcfb086b63419ead75"
   },
   "round_to_int": [
@@ -465,6 +470,128 @@
       124.8,
       125
     ]
+  ],
+  "final_sigma": [
+    {
+      "name": "odos",
+      "input": "ΟΔΟΣ",
+      "expected": "οδος"
+    },
+    {
+      "name": "bare-sigma",
+      "input": "Σ",
+      "expected": "σ"
+    },
+    {
+      "name": "dot-sigma",
+      "input": ".Σ",
+      "expected": ".σ"
+    },
+    {
+      "name": "word-final-before-space",
+      "input": "ΑΣ Β",
+      "expected": "ας β"
+    },
+    {
+      "name": "medial-sigma",
+      "input": "ΑΣΑ",
+      "expected": "ασα"
+    },
+    {
+      "name": "final-before-dot",
+      "input": "ΑΣ.",
+      "expected": "ας."
+    },
+    {
+      "name": "combining-acute-before",
+      "input": "ΆΣ",
+      "expected": "άς"
+    },
+    {
+      "name": "combining-acute-after",
+      "input": "ΑΣ́",
+      "expected": "ας́"
+    },
+    {
+      "name": "combining-acute-between",
+      "input": "ΑΣ́Β",
+      "expected": "ασ́β"
+    },
+    {
+      "name": "double-sigma-after-alpha",
+      "input": "ΑΣΣ",
+      "expected": "ασς"
+    },
+    {
+      "name": "initial-sigma",
+      "input": "ΣΑ",
+      "expected": "σα"
+    },
+    {
+      "name": "non-greek-cased-before",
+      "input": "AΣ",
+      "expected": "aς"
+    },
+    {
+      "name": "supplementary-cased-before",
+      "input": "𐐀Σ",
+      "expected": "𐐨ς"
+    },
+    {
+      "name": "supplementary-cased-after",
+      "input": "ΑΣ𐐀",
+      "expected": "ασ𐐨"
+    },
+    {
+      "name": "apostrophe-before",
+      "input": "Α'Σ",
+      "expected": "α'ς"
+    },
+    {
+      "name": "middle-dot-before",
+      "input": "Α·Σ",
+      "expected": "α·ς"
+    },
+    {
+      "name": "right-single-quote-before",
+      "input": "Α’Σ",
+      "expected": "α’ς"
+    },
+    {
+      "name": "apostrophe-only-before",
+      "input": "'Σ",
+      "expected": "'σ"
+    },
+    {
+      "name": "apostrophe-between",
+      "input": "ΑΣ'Β",
+      "expected": "ασ'β"
+    },
+    {
+      "name": "middle-dot-between",
+      "input": "ΑΣ·Β",
+      "expected": "ασ·β"
+    },
+    {
+      "name": "right-single-quote-between",
+      "input": "ΑΣ’Β",
+      "expected": "ασ’β"
+    },
+    {
+      "name": "cased-and-case-ignorable-before",
+      "input": "ʰΣ",
+      "expected": "ʰσ"
+    },
+    {
+      "name": "dotted-capital-I-before",
+      "input": "İΣ",
+      "expected": "i̇ς"
+    },
+    {
+      "name": "dotted-capital-I-after",
+      "input": "ΑΣİ",
+      "expected": "ασi̇"
+    }
   ],
   "cases": [
     {
@@ -5834,6 +5961,64 @@
         ],
         "count_alpha": 17,
         "code_point_length": 20,
+        "english_rescued_by_words": false
+      }
+    },
+    {
+      "name": "final-sigma-word-end",
+      "state": {
+        "kind": "string",
+        "value": "ΟΔΟΣ ΣΥΝΔΕΣΗΣ"
+      },
+      "state_text": "ΟΔΟΣ ΣΥΝΔΕΣΗΣ",
+      "detect_script": "greek",
+      "script_profile": {
+        "greek": 1.0
+      },
+      "latin_profile": {
+        "language": null,
+        "english_hits": 0,
+        "diacritic_rate": 0.0,
+        "looks_non_english": false
+      },
+      "analyse": {
+        "script": "greek",
+        "script_profile": {
+          "greek": 1.0
+        },
+        "language": null,
+        "is_english": false,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 1.0,
+        "mixed_segment": null
+      },
+      "is_english": false,
+      "helpers": {
+        "words": [
+          "ΟΔΟΣ",
+          "ΣΥΝΔΕΣΗΣ"
+        ],
+        "substitute_identifiers": "ΟΔΟΣ ΣΥΝΔΕΣΗΣ",
+        "non_latin_words": [],
+        "named_prose_language": null,
+        "has_code_line": false,
+        "has_joined_tokens": [
+          false,
+          false
+        ],
+        "blank_upper_runs": "   ",
+        "python_lower": "οδος συνδεσης",
+        "strip": "ΟΔΟΣ ΣΥΝΔΕΣΗΣ",
+        "split_whitespace": [
+          "ΟΔΟΣ",
+          "ΣΥΝΔΕΣΗΣ"
+        ],
+        "split_newline": [
+          "ΟΔΟΣ ΣΥΝΔΕΣΗΣ"
+        ],
+        "count_alpha": 12,
+        "code_point_length": 13,
         "english_rescued_by_words": false
       }
     },

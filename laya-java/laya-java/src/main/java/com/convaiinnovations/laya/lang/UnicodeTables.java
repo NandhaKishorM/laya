@@ -575,6 +575,129 @@ public final class UnicodeTables {
     }
 
     /**
+     * CPython's {@code _PyUnicode_IsCased}: {@code Uppercase}, {@code Lowercase}, or
+     * {@code General_Category=Titlecase_Letter} ({@code Lt}).
+     *
+     * <p>157 ranges covering 4526 code points, recorded
+     * from CPython 15.0.0.
+     */
+    private static final int[] CASED = casedTable();
+
+    private static int[] casedTable() {
+        return new int[] {
+                65, 90, 97, 122, 170, 170, 181, 181, 186, 186, 192, 214, 216, 246, 248, 442, 444,
+                447, 452, 659, 661, 696, 704, 705, 736, 740, 837, 837, 880, 883, 886, 887, 890,
+                893, 895, 895, 902, 902, 904, 906, 908, 908, 910, 929, 931, 1013, 1015, 1153, 1162,
+                1327, 1329, 1366, 1376, 1416, 4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346, 4348,
+                4351, 5024, 5109, 5112, 5117, 7296, 7304, 7312, 7354, 7357, 7359, 7424, 7615, 7680,
+                7957, 7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027, 8029,
+                8029, 8031, 8061, 8064, 8116, 8118, 8124, 8126, 8126, 8130, 8132, 8134, 8140, 8144,
+                8147, 8150, 8155, 8160, 8172, 8178, 8180, 8182, 8188, 8305, 8305, 8319, 8319, 8336,
+                8348, 8450, 8450, 8455, 8455, 8458, 8467, 8469, 8469, 8473, 8477, 8484, 8484, 8486,
+                8486, 8488, 8488, 8490, 8493, 8495, 8500, 8505, 8505, 8508, 8511, 8517, 8521, 8526,
+                8526, 8544, 8575, 8579, 8580, 9398, 9449, 11264, 11492, 11499, 11502, 11506, 11507,
+                11520, 11557, 11559, 11559, 11565, 11565, 42560, 42605, 42624, 42653, 42786, 42887,
+                42891, 42894, 42896, 42954, 42960, 42961, 42963, 42963, 42965, 42969, 42994, 42998,
+                43000, 43002, 43824, 43866, 43868, 43881, 43888, 43967, 64256, 64262, 64275, 64279,
+                65313, 65338, 65345, 65370, 66560, 66639, 66736, 66771, 66776, 66811, 66928, 66938,
+                66940, 66954, 66956, 66962, 66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001,
+                67003, 67004, 67456, 67456, 67459, 67461, 67463, 67504, 67506, 67514, 68736, 68786,
+                68800, 68850, 71840, 71903, 93760, 93823, 119808, 119892, 119894, 119964, 119966,
+                119967, 119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995,
+                119995, 119997, 120003, 120005, 120069, 120071, 120074, 120077, 120084, 120086,
+                120092, 120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138,
+                120144, 120146, 120485, 120488, 120512, 120514, 120538, 120540, 120570, 120572,
+                120596, 120598, 120628, 120630, 120654, 120656, 120686, 120688, 120712, 120714,
+                120744, 120746, 120770, 120772, 120779, 122624, 122633, 122635, 122654, 122661,
+                122666, 122928, 122989, 125184, 125251, 127280, 127305, 127312, 127337, 127344,
+                127369
+        };
+    }
+
+    /**
+     * CPython's {@code _PyUnicode_IsCaseIgnorable}: code points skipped when scanning
+     * for a cased neighbour in {@link #pythonLower}'s Final_Sigma rule.
+     *
+     * <p>437 ranges covering 2707 code points, recorded
+     * from CPython 15.0.0.
+     */
+    private static final int[] CASE_IGNORABLE = caseIgnorableTable();
+
+    private static int[] caseIgnorableTable() {
+        return new int[] {
+                39, 39, 46, 46, 58, 58, 94, 94, 96, 96, 168, 168, 173, 173, 175, 175, 180, 180,
+                183, 184, 688, 879, 884, 885, 890, 890, 900, 901, 903, 903, 1155, 1161, 1369, 1369,
+                1375, 1375, 1425, 1469, 1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479, 1524, 1524,
+                1536, 1541, 1552, 1562, 1564, 1564, 1600, 1600, 1611, 1631, 1648, 1648, 1750, 1757,
+                1759, 1768, 1770, 1773, 1807, 1807, 1809, 1809, 1840, 1866, 1958, 1968, 2027, 2037,
+                2042, 2042, 2045, 2045, 2070, 2093, 2137, 2139, 2184, 2184, 2192, 2193, 2200, 2207,
+                2249, 2306, 2362, 2362, 2364, 2364, 2369, 2376, 2381, 2381, 2385, 2391, 2402, 2403,
+                2417, 2417, 2433, 2433, 2492, 2492, 2497, 2500, 2509, 2509, 2530, 2531, 2558, 2558,
+                2561, 2562, 2620, 2620, 2625, 2626, 2631, 2632, 2635, 2637, 2641, 2641, 2672, 2673,
+                2677, 2677, 2689, 2690, 2748, 2748, 2753, 2757, 2759, 2760, 2765, 2765, 2786, 2787,
+                2810, 2815, 2817, 2817, 2876, 2876, 2879, 2879, 2881, 2884, 2893, 2893, 2901, 2902,
+                2914, 2915, 2946, 2946, 3008, 3008, 3021, 3021, 3072, 3072, 3076, 3076, 3132, 3132,
+                3134, 3136, 3142, 3144, 3146, 3149, 3157, 3158, 3170, 3171, 3201, 3201, 3260, 3260,
+                3263, 3263, 3270, 3270, 3276, 3277, 3298, 3299, 3328, 3329, 3387, 3388, 3393, 3396,
+                3405, 3405, 3426, 3427, 3457, 3457, 3530, 3530, 3538, 3540, 3542, 3542, 3633, 3633,
+                3636, 3642, 3654, 3662, 3761, 3761, 3764, 3772, 3782, 3782, 3784, 3790, 3864, 3865,
+                3893, 3893, 3895, 3895, 3897, 3897, 3953, 3966, 3968, 3972, 3974, 3975, 3981, 3991,
+                3993, 4028, 4038, 4038, 4141, 4144, 4146, 4151, 4153, 4154, 4157, 4158, 4184, 4185,
+                4190, 4192, 4209, 4212, 4226, 4226, 4229, 4230, 4237, 4237, 4253, 4253, 4348, 4348,
+                4957, 4959, 5906, 5908, 5938, 5939, 5970, 5971, 6002, 6003, 6068, 6069, 6071, 6077,
+                6086, 6086, 6089, 6099, 6103, 6103, 6109, 6109, 6155, 6159, 6211, 6211, 6277, 6278,
+                6313, 6313, 6432, 6434, 6439, 6440, 6450, 6450, 6457, 6459, 6679, 6680, 6683, 6683,
+                6742, 6742, 6744, 6750, 6752, 6752, 6754, 6754, 6757, 6764, 6771, 6780, 6783, 6783,
+                6823, 6823, 6832, 6862, 6912, 6915, 6964, 6964, 6966, 6970, 6972, 6972, 6978, 6978,
+                7019, 7027, 7040, 7041, 7074, 7077, 7080, 7081, 7083, 7085, 7142, 7142, 7144, 7145,
+                7149, 7149, 7151, 7153, 7212, 7219, 7222, 7223, 7288, 7293, 7376, 7378, 7380, 7392,
+                7394, 7400, 7405, 7405, 7412, 7412, 7416, 7417, 7468, 7530, 7544, 7544, 7579, 7679,
+                8125, 8125, 8127, 8129, 8141, 8143, 8157, 8159, 8173, 8175, 8189, 8190, 8203, 8207,
+                8216, 8217, 8228, 8228, 8231, 8231, 8234, 8238, 8288, 8292, 8294, 8303, 8305, 8305,
+                8319, 8319, 8336, 8348, 8400, 8432, 11388, 11389, 11503, 11505, 11631, 11631,
+                11647, 11647, 11744, 11775, 11823, 11823, 12293, 12293, 12330, 12333, 12337, 12341,
+                12347, 12347, 12441, 12446, 12540, 12542, 40981, 40981, 42232, 42237, 42508, 42508,
+                42607, 42610, 42612, 42621, 42623, 42623, 42652, 42655, 42736, 42737, 42752, 42785,
+                42864, 42864, 42888, 42890, 42994, 42996, 43000, 43001, 43010, 43010, 43014, 43014,
+                43019, 43019, 43045, 43046, 43052, 43052, 43204, 43205, 43232, 43249, 43263, 43263,
+                43302, 43309, 43335, 43345, 43392, 43394, 43443, 43443, 43446, 43449, 43452, 43453,
+                43471, 43471, 43493, 43494, 43561, 43566, 43569, 43570, 43573, 43574, 43587, 43587,
+                43596, 43596, 43632, 43632, 43644, 43644, 43696, 43696, 43698, 43700, 43703, 43704,
+                43710, 43711, 43713, 43713, 43741, 43741, 43756, 43757, 43763, 43764, 43766, 43766,
+                43867, 43871, 43881, 43883, 44005, 44005, 44008, 44008, 44013, 44013, 64286, 64286,
+                64434, 64450, 65024, 65039, 65043, 65043, 65056, 65071, 65106, 65106, 65109, 65109,
+                65279, 65279, 65287, 65287, 65294, 65294, 65306, 65306, 65342, 65342, 65344, 65344,
+                65392, 65392, 65438, 65439, 65507, 65507, 65529, 65531, 66045, 66045, 66272, 66272,
+                66422, 66426, 67456, 67461, 67463, 67504, 67506, 67514, 68097, 68099, 68101, 68102,
+                68108, 68111, 68152, 68154, 68159, 68159, 68325, 68326, 68900, 68903, 69291, 69292,
+                69373, 69375, 69446, 69456, 69506, 69509, 69633, 69633, 69688, 69702, 69744, 69744,
+                69747, 69748, 69759, 69761, 69811, 69814, 69817, 69818, 69821, 69821, 69826, 69826,
+                69837, 69837, 69888, 69890, 69927, 69931, 69933, 69940, 70003, 70003, 70016, 70017,
+                70070, 70078, 70089, 70092, 70095, 70095, 70191, 70193, 70196, 70196, 70198, 70199,
+                70206, 70206, 70209, 70209, 70367, 70367, 70371, 70378, 70400, 70401, 70459, 70460,
+                70464, 70464, 70502, 70508, 70512, 70516, 70712, 70719, 70722, 70724, 70726, 70726,
+                70750, 70750, 70835, 70840, 70842, 70842, 70847, 70848, 70850, 70851, 71090, 71093,
+                71100, 71101, 71103, 71104, 71132, 71133, 71219, 71226, 71229, 71229, 71231, 71232,
+                71339, 71339, 71341, 71341, 71344, 71349, 71351, 71351, 71453, 71455, 71458, 71461,
+                71463, 71467, 71727, 71735, 71737, 71738, 71995, 71996, 71998, 71998, 72003, 72003,
+                72148, 72151, 72154, 72155, 72160, 72160, 72193, 72202, 72243, 72248, 72251, 72254,
+                72263, 72263, 72273, 72278, 72281, 72283, 72330, 72342, 72344, 72345, 72752, 72758,
+                72760, 72765, 72767, 72767, 72850, 72871, 72874, 72880, 72882, 72883, 72885, 72886,
+                73009, 73014, 73018, 73018, 73020, 73021, 73023, 73029, 73031, 73031, 73104, 73105,
+                73109, 73109, 73111, 73111, 73459, 73460, 73472, 73473, 73526, 73530, 73536, 73536,
+                73538, 73538, 78896, 78912, 78919, 78933, 92912, 92916, 92976, 92982, 92992, 92995,
+                94031, 94031, 94095, 94111, 94176, 94177, 94179, 94180, 110576, 110579, 110581,
+                110587, 110589, 110590, 113821, 113822, 113824, 113827, 118528, 118573, 118576,
+                118598, 119143, 119145, 119155, 119170, 119173, 119179, 119210, 119213, 119362,
+                119364, 121344, 121398, 121403, 121452, 121461, 121461, 121476, 121476, 121499,
+                121503, 121505, 121519, 122880, 122886, 122888, 122904, 122907, 122913, 122915,
+                122916, 122918, 122922, 122928, 122989, 123023, 123023, 123184, 123197, 123566,
+                123566, 123628, 123631, 124139, 124143, 125136, 125142, 125252, 125259, 127995,
+                127999, 917505, 917505, 917536, 917631, 917760, 917999
+        };
+    }
+
+    /**
      * Python's {@code str.isspace()}, which is the set {@code str.strip()} and
      * {@code str.split()} separate on.
      *
@@ -1238,6 +1361,12 @@ sign-off's tail, and what the other ports spell {@code \p{M}}.
     private static final long LOWER_ASCII_LOW = 0L;
     private static final long LOWER_ASCII_HIGH = 576460743713488896L;
 
+    private static final long CASED_ASCII_LOW = 0L;
+    private static final long CASED_ASCII_HIGH = 576460743847706622L;
+
+    private static final long CASE_IGNORABLE_ASCII_LOW = 288301294651703296L;
+    private static final long CASE_IGNORABLE_ASCII_HIGH = 5368709120L;
+
     private static final long SPACE_ASCII_LOW = 8321515008L;
     private static final long SPACE_ASCII_HIGH = 0L;
 
@@ -1336,10 +1465,32 @@ sign-off's tail, and what the other ports spell {@code \p{M}}.
         return contains(LOWER, codePoint);
     }
 
-    /** Whether a code point has case at all, which is what {@code str.isupper()} requires one of. */
+    /**
+     * CPython's {@code _PyUnicode_IsCased} for one code point: {@code Uppercase},
+     * {@code Lowercase}, or {@code General_Category=Titlecase_Letter} ({@code Lt}).
+     *
+     * <p>Used by {@link #isUpperString} and by the Final_Sigma rule in {@link #pythonLower}.
+     */
     public static boolean isCased(int codePoint) {
-        return isUpper(codePoint) || isLower(codePoint)
-                || Character.getType(codePoint) == Character.TITLECASE_LETTER;
+        if (codePoint < 0x80) {
+            long mask = codePoint < 64 ? CASED_ASCII_LOW >>> codePoint
+                    : CASED_ASCII_HIGH >>> (codePoint - 64);
+            return (mask & 1L) != 0L;
+        }
+        return contains(CASED, codePoint);
+    }
+
+    /**
+     * CPython's {@code _PyUnicode_IsCaseIgnorable} for one code point: characters skipped when
+     * scanning for a cased neighbour in {@link #pythonLower}'s Final_Sigma rule.
+     */
+    public static boolean isCaseIgnorable(int codePoint) {
+        if (codePoint < 0x80) {
+            long mask = codePoint < 64 ? CASE_IGNORABLE_ASCII_LOW >>> codePoint
+                    : CASE_IGNORABLE_ASCII_HIGH >>> (codePoint - 64);
+            return (mask & 1L) != 0L;
+        }
+        return contains(CASE_IGNORABLE, codePoint);
     }
 
     /**
@@ -1508,29 +1659,71 @@ sign-off's tail, and what the other ports spell {@code \p{M}}.
     /**
      * Python's {@code str.lower()}, which is not Java's.
      *
-     * <p>Two things make this not {@link String#toLowerCase}. It applies the contextual rules,
-     * so the Greek capital sigma at the end of a word lowercases to a FINAL sigma where Python
-     * gives an ordinary one -- mapping one code point at a time removes the context and therefore
-     * the rule. And {@link Character#toLowerCase} follows the JDK's Unicode version: at 13.0 it
-     * does not know the lowercase of 40 code points CPython 15.0 maps, among them all of
-     * Vithkuqi, and returns them unchanged. So the mapping is a table here as well, which is what
-     * makes a routing decision the same on every JDK. A test compares a digest over all
-     * 1,114,112 code points against one recorded from CPython.
+     * <p>{@link String#toLowerCase} follows the JDK's Unicode version (and, without
+     * {@code Locale.ROOT}, the default locale): at Unicode 13.0 it does not know the lowercase of
+     * 40 code points CPython 15.0 maps, among them all of Vithkuqi, and returns them unchanged.
+     * So the mapping is a table here as well, which is what makes a routing decision the same on
+     * every JDK.
+     *
+     * <p>Like CPython's {@code handle_capital_sigma} in {@code Objects/unicodeobject.c}, Greek
+     * capital sigma ({@code U+03A3}) follows Unicode's Final_Sigma rule: it lowercases to final
+     * sigma ({@code U+03C2}) when scanning backwards across case-ignorable code points finds a
+     * cased code point and scanning forwards across case-ignorable code points finds no cased
+     * code point, and to ordinary sigma ({@code U+03C3}) otherwise. A test compares digests over
+     * all 1,114,112 code points (single-character lowering and the Final_Sigma neighbour probes)
+     * against digests recorded from CPython.
      */
     public static String pythonLower(String text) {
         StringBuilder out = new StringBuilder(text.length());
         int i = 0;
-        while (i < text.length()) {
+        int length = text.length();
+        while (i < length) {
             int codePoint = text.codePointAt(i);
-            i += Character.charCount(codePoint);
-            String expanded = multiCharLower(codePoint);
-            if (expanded != null) {
-                out.append(expanded);
+            int charCount = Character.charCount(codePoint);
+            if (codePoint == 0x03A3) {
+                out.appendCodePoint(isFinalSigma(text, i, i + charCount) ? 0x03C2 : 0x03C3);
             } else {
-                out.appendCodePoint(lowerCodePoint(codePoint));
+                String expanded = multiCharLower(codePoint);
+                if (expanded != null) {
+                    out.append(expanded);
+                } else {
+                    out.appendCodePoint(lowerCodePoint(codePoint));
+                }
             }
+            i += charCount;
         }
         return out.toString();
+    }
+
+    /**
+     * CPython's {@code handle_capital_sigma}: whether {@code U+03A3} at {@code [sigmaStart,
+     * sigmaEnd)} is in Final_Sigma context ({@code \p{Cased}\p{Case_Ignorable}*Σ} not followed by
+     * {@code \p{Case_Ignorable}*\p{Cased}}).
+     */
+    private static boolean isFinalSigma(String text, int sigmaStart, int sigmaEnd) {
+        int j = sigmaStart;
+        int before = -1;
+        while (j > 0) {
+            int cp = text.codePointBefore(j);
+            j -= Character.charCount(cp);
+            if (!isCaseIgnorable(cp)) {
+                before = cp;
+                break;
+            }
+        }
+        if (before < 0 || !isCased(before)) {
+            return false;
+        }
+        int length = text.length();
+        j = sigmaEnd;
+        while (j < length) {
+            int cp = text.codePointAt(j);
+            j += Character.charCount(cp);
+            if (!isCaseIgnorable(cp)) {
+                return !isCased(cp);
+            }
+        }
+        return true;
     }
 
     /**

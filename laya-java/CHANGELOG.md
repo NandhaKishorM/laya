@@ -162,6 +162,10 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `UnicodeTables.pythonLower`: apply CPython's contextual Greek Final_Sigma rule
+  (`handle_capital_sigma` in `Objects/unicodeobject.c`) for `U+03A3` using generated
+  `_PyUnicode_IsCased` and `_PyUnicode_IsCaseIgnorable` range tables, so word-final capital sigma
+  lowercases to `ς` (`U+03C2`) instead of `σ` (`U+03C3`), and fix the method's Javadoc (#1746).
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value

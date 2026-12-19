@@ -125,6 +125,14 @@ def _unicode_digests():
         # direction.
         "mark": lambda ch: unicodedata.category(ch).startswith("M"),
         "initial": lambda ch: unicodedata.category(ch) in ("Lu", "Lt", "Lo"),
+        # CPython's `_PyUnicode_IsCased` and `_PyUnicode_IsCaseIgnorable`, which drive
+        # `handle_capital_sigma` in `Objects/unicodeobject.c`.
+        "cased": lambda ch: ch.isupper() or ch.islower() or unicodedata.category(ch) == "Lt",
+        "case_ignorable": lambda ch: (
+            not (0xD800 <= ord(ch) <= 0xDFFF)
+            and (ch + "\u03A3").lower()[-1] != "\u03C2"
+            and ("\u0391" + ch + "\u03A3").lower()[-1] == "\u03C2"
+        ),
     }
     out = {}
     for name, predicate in predicates.items():
@@ -134,12 +142,22 @@ def _unicode_digests():
         out[name] = digest.hexdigest()
 
     lower = hashlib.sha256()
+    sigma_before = hashlib.sha256()
+    sigma_between = hashlib.sha256()
+    sigma_after = hashlib.sha256()
     for cp in range(0x110000):
         if 0xD800 <= cp <= 0xDFFF:
             continue
-        mapped = ",".join(str(ord(c)) for c in chr(cp).lower())
+        ch = chr(cp)
+        mapped = ",".join(str(ord(c)) for c in ch.lower())
         lower.update(("%d:%s;" % (cp, mapped)).encode("ascii"))
+        sigma_before.update(b"1" if (ch + "\u03A3").lower()[-1] == "\u03C2" else b"0")
+        sigma_between.update(b"1" if ("\u0391" + ch + "\u03A3").lower()[-1] == "\u03C2" else b"0")
+        sigma_after.update(b"1" if ("\u0391\u03A3" + ch).lower()[1] == "\u03C2" else b"0")
     out["python_lower"] = lower.hexdigest()
+    out["final_sigma_before"] = sigma_before.hexdigest()
+    out["final_sigma_between"] = sigma_between.hexdigest()
+    out["final_sigma_after"] = sigma_after.hexdigest()
 
     from laya import lang
 
@@ -186,7 +204,8 @@ def lang_detect():
       * the four regexes, which no other language spells the same way -- Java's `\\w` admits
         combining marks that Python's does not, and `String.split` drops trailing empty fields
         where Python's keeps them;
-      * `str.lower()`, which is not `String.toLowerCase` (final sigma) and not one-to-one (U+0130);
+      * `str.lower()`, which follows CPython's Unicode version and Final_Sigma context rule and is
+        not one-to-one (U+0130);
       * `str.isspace()`, which `Character.isWhitespace` disagrees with on four code points, two of
         them the no-break spaces a pasted ticket is full of;
       * `round(x, 4)` and `round(x)`, both of which are half-to-EVEN on the exact binary value;
@@ -274,6 +293,7 @@ def lang_detect():
         ("joined-compound-names", "Nav/Com and OS/2 and C:\\DOS\\mode were all on the same list"),
         ("nbsp-joined-words", "Je\u00a0ne\u00a0peux\u00a0pas\u00a0me\u00a0connecter\u00a0a\u00a0mon\u00a0compte\u00a0du\u00a0tout"),
         ("final-sigma", "\u0394\u0395\u039d \u039c\u03a0\u039f\u03a1\u03a9 \u039d\u0391 \u03a3\u03a5\u039d\u0394\u0395\u0398\u03a9"),
+        ("final-sigma-word-end", "\u039f\u0394\u039f\u03a3 \u03a3\u03a5\u039d\u0394\u0395\u03a3\u0397\u03a3"),
         ("english-with-portuguese-line",
          "Customer ticket #4471\nNao consigo entrar na minha conta e a senha nao funciona\nAgent: asked for a screenshot"),
         ("english-stack-trace-with-german-line",
@@ -426,6 +446,36 @@ def lang_detect():
             }
         return row
 
+    final_sigma = [
+        {"name": name, "input": text, "expected": text.lower()}
+        for name, text in (
+            ("odos", "\u039f\u0394\u039f\u03a3"),
+            ("bare-sigma", "\u03a3"),
+            ("dot-sigma", ".\u03a3"),
+            ("word-final-before-space", "\u0391\u03a3 \u0392"),
+            ("medial-sigma", "\u0391\u03a3\u0391"),
+            ("final-before-dot", "\u0391\u03a3."),
+            ("combining-acute-before", "\u0391\u0301\u03a3"),
+            ("combining-acute-after", "\u0391\u03a3\u0301"),
+            ("combining-acute-between", "\u0391\u03a3\u0301\u0392"),
+            ("double-sigma-after-alpha", "\u0391\u03a3\u03a3"),
+            ("initial-sigma", "\u03a3\u0391"),
+            ("non-greek-cased-before", "A\u03a3"),
+            ("supplementary-cased-before", "\U00010400\u03a3"),
+            ("supplementary-cased-after", "\u0391\u03a3\U00010400"),
+            ("apostrophe-before", "\u0391'\u03a3"),
+            ("middle-dot-before", "\u0391\u00b7\u03a3"),
+            ("right-single-quote-before", "\u0391\u2019\u03a3"),
+            ("apostrophe-only-before", "'\u03a3"),
+            ("apostrophe-between", "\u0391\u03a3'\u0392"),
+            ("middle-dot-between", "\u0391\u03a3\u00b7\u0392"),
+            ("right-single-quote-between", "\u0391\u03a3\u2019\u0392"),
+            ("cased-and-case-ignorable-before", "\u02b0\u03a3"),
+            ("dotted-capital-I-before", "\u0130\u03a3"),
+            ("dotted-capital-I-after", "\u0391\u03a3\u0130"),
+        )
+    ]
+
     return {
         "thresholds": {
             "non_en_diacritic_rate": lang.NON_EN_DIACRITIC_RATE,
@@ -437,6 +487,7 @@ def lang_detect():
         "unicode_version": unicodedata.unidata_version,
         "unicode_digests": _unicode_digests(),
         "round_to_int": _round_to_int_cases(),
+        "final_sigma": final_sigma,
         "cases": [record(name, state) for name, state in cases]
                  + [record(name, state) for name, state in structured],
     }

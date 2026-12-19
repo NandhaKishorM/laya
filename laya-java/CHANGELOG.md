@@ -162,6 +162,10 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `Shortlist.CachedEmbedder`: narrow freshly embedded values to float32 before caching and
+  returning (`(double) (float) x`), replacing any value that is non-finite after narrowing
+  (including finite doubles outside float32 range such as `1e300`) with `0.0`, matching Python's
+  `cached_embed_fn` bit for bit (#1748).
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value

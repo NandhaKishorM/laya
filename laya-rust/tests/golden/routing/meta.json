@@ -1,6 +1,6 @@
 {
   "generator": "tools/dump_routing_golden.py",
-  "laya_version": "0.5.13",
+  "laya_version": "0.6.0",
   "default_shortlist_k": 20,
   "notes": {
     "route_probe": "RouteDecision is serialized as {model, reason, detection, workflow}; 'repo' is intentionally omitted (not part of the ported RouteDecision).",
@@ -29,6 +29,9 @@
     "lang_explain_probe": 320,
     "route_explain_probe": 26,
     "route_batch_explain_probe": 5,
-    "predict_batch_diagnostics_probe": 17
+    "predict_batch_diagnostics_probe": 17,
+    "option_stability_probe_variants": 31,
+    "option_stability_probe_constructor": 94,
+    "option_stability_probe_runs": 89
   }
 }

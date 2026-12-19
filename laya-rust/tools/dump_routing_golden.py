@@ -41,6 +41,11 @@ corpus from `laya-rust/tools/routing_cases.py` and writes one JSON file per prob
     route_batch_explain_probe.json  Router.route_batch(requests, explain=True), one batch-wide switch, input order kept.
     predict_batch_diagnostics_probe.json  Router.predict_batch(diagnostics=sink): the sort_by_length report (groups,
                                   reordered, smallest, largest) over stub agents, or the untouched sink. No model.
+    option_stability_probe.json  laya.hooks make_variants / decide_reliability / calibrate_reliability, every
+                                  OptionStabilityHook constructor refusal, CPython random.Random shuffles and full
+                                  on_predict_start -> on_predict_end runs over hand-built results, from
+                                  tools/option_stability_cases.py. Non-finite floats and integers past float range are
+                                  written as {"$float": ...} / {"$int": ...} markers. No model.
     hashing_embedder_probe.json  Exact laya-rust/tools/hashing_embedder.embed() vectors for a fixed probe
                                   list of strings, including non-ASCII and astral input.
     sample_inputs.json           The combined routing sample's fixed inputs (detection states,
@@ -97,6 +102,7 @@ import confidence_cases as cc  # noqa: E402
 import explain_cases as ec  # noqa: E402
 import lang_temperature_cases as ltc  # noqa: E402
 import hashing_embedder  # noqa: E402
+import option_stability_cases as osc  # noqa: E402
 
 from laya import confidence  # noqa: E402
 from laya.common import TEMP_MAX, TEMP_MIN, resolve_lang_temperatures  # noqa: E402
@@ -721,6 +727,7 @@ def main() -> int:
     route_explain_probe = build_route_explain_probe()
     route_batch_explain_probe = build_route_batch_explain_probe()
     predict_batch_diagnostics_probe = build_predict_batch_diagnostics_probe()
+    option_stability_probe = osc.record()
     sample_inputs = build_sample_inputs()
 
     meta = {
@@ -759,6 +766,9 @@ def main() -> int:
             "route_explain_probe": len(route_explain_probe),
             "route_batch_explain_probe": len(route_batch_explain_probe),
             "predict_batch_diagnostics_probe": len(predict_batch_diagnostics_probe),
+            "option_stability_probe_variants": len(option_stability_probe["variants"]),
+            "option_stability_probe_constructor": len(option_stability_probe["constructor"]),
+            "option_stability_probe_runs": len(option_stability_probe["runs"]),
         },
     }
 
@@ -789,6 +799,9 @@ def main() -> int:
         ("predict_batch_diagnostics_probe.json", predict_batch_diagnostics_probe),
     ):
         results[name] = dump(probe, os.path.join(out_dir, name), args.force)
+    results["option_stability_probe.json"] = dump(
+        option_stability_probe, os.path.join(out_dir, "option_stability_probe.json"), args.force
+    )
     results["sample_inputs.json"] = dump(sample_inputs, os.path.join(out_dir, "sample_inputs.json"), args.force)
     results["meta.json"] = dump(meta, os.path.join(out_dir, "meta.json"), args.force)
 

@@ -633,6 +633,19 @@ Hooks observe or change a call. They port Python's `laya/hooks.py` for `LayaEngi
   changes to the context are lost. `LayaError::InvalidHooksTimeout` is Python's `ValueError`.
 - **No `AsyncHook`.** Python's `AsyncHook` adapts coroutine hooks to a sync call. A Rust `Hook` is
   already a plain call, so the adapter is Python-only.
+- **`OptionStabilityHook`.** An opt-in reliability signal (Python's hook of the same name). At
+  `on_predict_start` it adds reordered (reversed, shuffled) and renamed (`A`, `B`, ...) copies of
+  each choice question to the same batch, so no extra forward pass runs; at `on_predict_end` it
+  reads their answers back into `ChoiceAnswer::reliability()` (`stability`, `soft_stability`, the
+  `ACCEPT` / `VERIFY` / `ESCALATE` decision, per-variant choices and support) and removes the extra
+  rows. Build it with `OptionStabilityOptions::new(accept, escalate)` (both required; `None` for
+  both gives the metrics without a decision) and `OptionStabilityHook::new`, which refuses bad
+  arguments with Python's texts as `LayaError::InvalidHookArgument`. The shuffles are CPython's
+  `random.Random` seeded by the CRC32 of `"{seed}|{id}"` (`PythonRandom`), so the variants and the
+  numbers match Python's; a state that is not text seeds with Python's `repr()`. `make_variants`,
+  `decide_reliability` and `calibrate_reliability` (thresholds from labelled scores) are exported.
+  The layout is sequential, the only one the ONNX runtime loads, unless
+  `OptionStabilityOptions::option_layout` says `Parallel` (rename probes only).
 
 ---
 

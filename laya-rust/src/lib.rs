@@ -60,6 +60,7 @@ pub mod laya_router;
 pub mod laya_shortlist;
 pub mod long_prediction;
 pub mod model_artifacts;
+pub mod option_stability;
 pub mod predict_options;
 pub mod python_json;
 mod python_json_reader;
@@ -103,6 +104,11 @@ pub use laya_router::{
 pub use laya_shortlist::{DEFAULT_SHORTLIST_K, LayaShortlist, ShortlistInfo};
 pub use long_prediction::LongOptions;
 pub use model_artifacts::{ModelArtifacts, ModelLayout, ModelPaths};
+pub use option_stability::{
+    OptionLayout, OptionStabilityHook, OptionStabilityOptions, ProbesSpec, PythonRandom,
+    Reliability, Variant, VariantsSpec, calibrate_reliability, crc32, decide_reliability,
+    make_variants,
+};
 pub use predict_options::PredictOptions;
 pub use python_json::PythonJson;
 pub use questions::{

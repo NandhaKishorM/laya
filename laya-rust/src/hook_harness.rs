@@ -1,7 +1,7 @@
 //! A test seam: the engine's hook flow over fake inference, so the recorded hook cases replay
 //! without a model. Not part of the supported API.
 
-use crate::answers::LayaResult;
+use crate::answers::{LayaResult, StateUsage};
 use crate::batch_prediction::BatchOptions;
 use crate::error::Result;
 use crate::hooks::{
@@ -80,4 +80,10 @@ pub fn dispatch_event(
 /// The seconds as a timeout message prints them: Python's `'%g' % seconds`.
 pub fn timeout_text(seconds: f64) -> String {
     crate::hooks::format_g(seconds)
+}
+
+/// `result` with the state-budget diagnostics a real engine call carries (`LayaResult::state_usage`),
+/// which a hand-built result cannot set otherwise.
+pub fn with_state_usage(result: LayaResult, usage: StateUsage) -> LayaResult {
+    result.with_state_usage(usage)
 }

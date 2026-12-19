@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,13 +62,20 @@ final class DecisionsTest {
         List<DynamicTest> tests = new ArrayList<>();
         int choices = 0;
         int scores = 0;
+        int bigScores = 0;
         int nouls = 0;
         for (Object raw : section("schemas")) {
             Map<String, Object> one = map(raw);
             for (Object planned : (List<?>) one.get("plan")) {
-                switch ((String) map(planned).get("kind")) {
+                Map<String, Object> fieldPlan = map(planned);
+                switch ((String) fieldPlan.get("kind")) {
                     case "choice": choices++; break;
-                    case "score": scores++; break;
+                    case "score":
+                        scores++;
+                        if (fieldPlan.get("minimum") instanceof BigInteger) {
+                            bigScores++;
+                        }
+                        break;
                     default: nouls++; break;
                 }
             }
@@ -119,10 +127,11 @@ final class DecisionsTest {
         }
         final int c = choices;
         final int s = scores;
+        final int bs = bigScores;
         final int n = nouls;
-        assertTrue(c >= 10 && s >= 8 && n >= 5,
+        assertTrue(c >= 10 && s >= 8 && bs >= 2 && n >= 5,
                 () -> "the three question kinds are the whole mapping and this reaches "
-                        + c + " choice, " + s + " score, " + n + " noul");
+                        + c + " choice, " + s + " score (" + bs + " BigInteger), " + n + " noul");
         return tests;
     }
 
@@ -134,11 +143,15 @@ final class DecisionsTest {
         List<DynamicTest> tests = new ArrayList<>();
         int nulled = 0;
         int omitted = 0;
+        int bigValues = 0;
         for (Object raw : section("projections")) {
             Map<String, Object> one = map(raw);
             Map<String, Object> recorded = map(one.get("answers"));
             Map<String, Object> expected = map(one.get("values"));
             for (Map.Entry<String, Object> entry : expected.entrySet()) {
+                if (entry.getValue() instanceof BigInteger) {
+                    bigValues++;
+                }
                 if (entry.getValue() == null
                         && Boolean.TRUE.equals(map(recorded.get(entry.getKey()))
                                 .get("low_confidence"))) {
@@ -171,9 +184,12 @@ final class DecisionsTest {
         }
         final int flagged = nulled;
         final int missing = omitted;
+        final int big = bigValues;
         assertTrue(flagged >= 3, () -> "a low-confidence answer projects to null and only "
                 + flagged + " case(s) reach that");
         assertTrue(missing >= 1, () -> "an unanswered field is omitted and no case reaches that");
+        assertTrue(big >= 2, () -> "out-of-long score projections must be exercised, reached "
+                + big);
         return tests;
     }
 

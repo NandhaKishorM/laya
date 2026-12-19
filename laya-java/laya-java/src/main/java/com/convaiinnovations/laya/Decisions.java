@@ -125,11 +125,13 @@ public final class Decisions {
      *
      * @param kind     which of the three question types this property became
      * @param options  the choice's options in schema order; empty for a score or a noul
-     * @param minimum  the value of level 0 for a score, null otherwise. Without it a scale that
-     *     does not start at zero projects to the wrong number and nothing about the answer says so
+     * @param minimum  the value of level 0 for a score ({@link Long} when it fits in a 64-bit
+     *     signed integer, {@link BigInteger} otherwise), or null for non-score fields. Without it
+     *     a scale that does not start at zero projects to the wrong number and nothing about the
+     *     answer says so
      */
     public record Field(String name, Question.Type kind, Question question, List<Option> options,
-                        Long minimum) {
+                        Number minimum) {
 
         public Field {
             options = List.copyOf(options);
@@ -241,7 +243,9 @@ public final class Decisions {
                     if (level < 0 || level >= levels) {
                         return OMITTED;
                     }
-                    return (field.minimum() == null ? 0L : field.minimum()) + level;
+                    BigInteger base = field.minimum() == null
+                            ? BigInteger.ZERO : toBigInteger(field.minimum());
+                    return narrowInteger(base.add(BigInteger.valueOf(level)));
                 }
                 default: {
                     String label = expect(field, answer, Answer.Choice.class).choice();
@@ -583,6 +587,23 @@ public final class Decisions {
         return new Field(name, Question.Type.NOUL, question, List.of(), null);
     }
 
+    private static final BigInteger MIN_LONG = BigInteger.valueOf(Long.MIN_VALUE);
+    private static final BigInteger MAX_LONG = BigInteger.valueOf(Long.MAX_VALUE);
+
+    private static BigInteger toBigInteger(Object value) {
+        if (value instanceof BigInteger) {
+            return (BigInteger) value;
+        }
+        return BigInteger.valueOf(((Number) value).longValue());
+    }
+
+    private static Number narrowInteger(BigInteger value) {
+        if (value.compareTo(MIN_LONG) >= 0 && value.compareTo(MAX_LONG) <= 0) {
+            return value.longValue();
+        }
+        return value;
+    }
+
     private static Field scoreField(String path, String name, Map<String, Object> prop,
                                     String description) {
         Object lo = prop.get("minimum");
@@ -591,27 +612,28 @@ public final class Decisions {
             throw new SchemaException(path + ": a numeric field needs integer 'minimum' and"
                     + " 'maximum' to become a score");
         }
-        long low = ((Number) lo).longValue();
-        long high = ((Number) hi).longValue();
-        if (high < low) {
-            throw new SchemaException(String.format("%s: 'maximum' %d is below 'minimum' %d",
+        BigInteger low = toBigInteger(lo);
+        BigInteger high = toBigInteger(hi);
+        if (high.compareTo(low) < 0) {
+            throw new SchemaException(String.format("%s: 'maximum' %s is below 'minimum' %s",
                     path, high, low));
         }
-        long span = high - low + 1;
-        if (span > MAX_SCORE_LEVELS) {
+        BigInteger span = high.subtract(low).add(BigInteger.ONE);
+        if (span.compareTo(BigInteger.valueOf(MAX_SCORE_LEVELS)) > 0) {
             throw new SchemaException(String.format(
-                    "%s: %d levels exceeds MAX_SCORE_LEVELS=%d; narrow the range or use an enum",
+                    "%s: %s levels exceeds MAX_SCORE_LEVELS=%d; narrow the range or use an enum",
                     path, span, MAX_SCORE_LEVELS));
         }
-        List<String> levels = new ArrayList<>((int) span);
-        for (long level = low; level <= high; level++) {
-            levels.add(Long.toString(level));
+        int levelCount = span.intValueExact();
+        List<String> levels = new ArrayList<>(levelCount);
+        for (int i = 0; i < levelCount; i++) {
+            levels.add(low.add(BigInteger.valueOf(i)).toString());
         }
         Question question = Question.score(
                 description != null ? description
-                        : String.format("Score `%s` from %d to %d", name, low, high),
+                        : String.format("Score `%s` from %s to %s", name, low, high),
                 levels);
-        return new Field(name, Question.Type.SCORE, question, List.of(), low);
+        return new Field(name, Question.Type.SCORE, question, List.of(), narrowInteger(low));
     }
 
     /**

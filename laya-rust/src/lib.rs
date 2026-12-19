@@ -100,8 +100,9 @@ pub use laya_options::{
 };
 pub use laya_presets::LayaPresets;
 pub use laya_router::{
-    BatchDiagnostics, BatchRequest, GuessInput, LangGuess, LayaBatchPredictor, LayaLongPredictor,
-    LayaPredictor, LayaRouter, LayaRouterOptions, RouteDecision, RouteOptions, SortByLengthReport,
+    BatchDiagnostics, BatchRequest, CheckpointSource, GuessInput, LangGuess, LayaBatchPredictor,
+    LayaLongPredictor, LayaPredictor, LayaRouter, LayaRouterOptions, RegisteredCheckpoint,
+    RouteDecision, RouteOptions, SortByLengthReport,
 };
 pub use laya_shortlist::{
     CacheInfo, CachedEmbed, DEFAULT_CACHE_MAXSIZE, DEFAULT_SHORTLIST_K, DEFAULT_TOURNAMENT_GROUP,

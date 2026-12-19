@@ -140,6 +140,12 @@ pub struct LayaOptions {
     /// names the fused `model.onnx` and is refused on a split checkpoint. See
     /// [`crate::revisions::verify_digests`].
     pub expected_sha256: Option<IndexMap<String, String>>,
+    /// The directory name this checkpoint's artifacts live under, in the cache root and under
+    /// `LAYA_ONNX_ROOT`, in place of [`LayaCheckpoint::subdir`]. `None` keeps the checkpoint's own.
+    /// A router sets it for a checkpoint it registered, or re-pointed, at a Hub repo, so two
+    /// sources never share a cache folder. Setting it also skips the encoder-family check against
+    /// [`Self::checkpoint`]: such an artifact is whatever its own `rl_agent_config.json` says.
+    pub cache_subdirectory: Option<String>,
 }
 
 impl std::fmt::Debug for LayaOptions {
@@ -165,6 +171,7 @@ impl std::fmt::Debug for LayaOptions {
             .field("calibration", &self.calibration)
             .field("revision", &self.revision)
             .field("expected_sha256", &self.expected_sha256)
+            .field("cache_subdirectory", &self.cache_subdirectory)
             .finish()
     }
 }
@@ -189,6 +196,7 @@ impl Default for LayaOptions {
             calibration: None,
             revision: None,
             expected_sha256: None,
+            cache_subdirectory: None,
         }
     }
 }

@@ -259,23 +259,35 @@ impl ModelArtifacts {
 
         // 2. LAYA_ONNX_DIR: backward-compat env var that points directly at the artifact dir.
         //    Treated as an explicit path for the same reason: it may point at any checkpoint.
-        if let Ok(env_dir) = std::env::var("LAYA_ONNX_DIR")
+        //    Not for a checkpoint with a source of its own (`cache_subdirectory`): the process-wide
+        //    export is not that source.
+        if options.cache_subdirectory.is_none()
+            && let Ok(env_dir) = std::env::var("LAYA_ONNX_DIR")
             && !env_dir.trim().is_empty()
         {
             return Self::verified(options, Path::new(&env_dir), None);
         }
 
-        let subfolder = options.checkpoint.subdir();
+        let subfolder = options
+            .cache_subdirectory
+            .as_deref()
+            .unwrap_or_else(|| options.checkpoint.subdir());
+        // A checkpoint of the caller's own is not one of the three the encoder check knows.
+        let expected_checkpoint = options
+            .cache_subdirectory
+            .is_none()
+            .then_some(options.checkpoint);
 
         // 3. LAYA_ONNX_ROOT: new env var for a tree that holds every checkpoint in named
         //    subdirectories (english/, multilingual/, typed-decisions/).
         let onnx_root = std::env::var("LAYA_ONNX_ROOT")
             .ok()
-            .filter(|s| !s.trim().is_empty());
+            .filter(|s| !s.trim().is_empty())
+            .filter(|_| options.cache_subdirectory.is_none());
         if let Some(root) = &onnx_root {
             let root_dir = Path::new(root).join(subfolder);
             if Self::is_complete(&root_dir) {
-                return Self::verified(options, &root_dir, Some(options.checkpoint));
+                return Self::verified(options, &root_dir, expected_checkpoint);
             }
             // Not complete under LAYA_ONNX_ROOT — fall through to cache and download rather than
             // failing immediately.
@@ -291,7 +303,7 @@ impl ModelArtifacts {
             None => cache_root.join(subfolder),
         };
         if Self::is_complete(&artifact_dir) {
-            let mut artifacts = Self::verified(options, &artifact_dir, Some(options.checkpoint))?;
+            let mut artifacts = Self::verified(options, &artifact_dir, expected_checkpoint)?;
             artifacts.revision = read_revision_stamp(&artifact_dir).or(revision);
             return Ok(artifacts);
         }
@@ -303,8 +315,7 @@ impl ModelArtifacts {
                 let commit =
                     download_artifact(options, &artifact_dir, endpoint, revision.as_deref())?;
                 write_revision_stamp(&artifact_dir, commit.as_deref());
-                let mut artifacts =
-                    Self::verified(options, &artifact_dir, Some(options.checkpoint))?;
+                let mut artifacts = Self::verified(options, &artifact_dir, expected_checkpoint)?;
                 artifacts.revision = commit.or(revision);
                 return Ok(artifacts);
             }

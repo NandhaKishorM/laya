@@ -545,12 +545,21 @@ class DataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             make_checkpoint(root / "base", make_tokenizer())
-            lines = [json.dumps(row) for row in rows(1)]
+            team = {"type": "choice", "instructions": "which team ?",
+                    "criteria": {"technical": "", "other": "", "level": ""}}
+            gold = {"department": {"probabilities": {"technical": 0.9, "other": 0.05, "level": 0.05}},
+                    "urgent": {"probabilities": {"false": 0.8, "true": 0.2}},
+                    "level": {"probabilities": {"0": 0.7, "1": 0.3}}}
+            clean = [{"state": state,
+                      "questions": {"department": team, "urgent": URGENT, "level": LEVEL},
+                      "gold": gold}
+                     for state in ["please refund invoice", "charged twice invoice", "refund charged twice",
+                                   "invoice refund please"] + TECH_STATES]
+            lines = [json.dumps(row) for row in clean]
             lines.insert(2, json.dumps({"state": "please refund invoice",
-                                        "questions": {"department": DEPARTMENT},
+                                        "questions": {"department": team},
                                         "gold": {"department": {"probabilities": [0.9, 0.05, 0.05]}}}))
             data = root / "tickets.jsonl"
-            # codeql[py/clear-text-storage-sensitive-data] Synthetic rows stay in TemporaryDirectory.
             data.write_text("\n".join(lines) + "\n", encoding="utf-8")
             config = TrainConfig(epochs=3, micro_batch=4, grad_accum=2, calib_frac=0.25, log_every=0)
 

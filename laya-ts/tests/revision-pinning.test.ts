@@ -35,6 +35,7 @@ const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -254,7 +255,7 @@ describe("Router digest tests", () => {
 
   it("misspelled model fails at construction", () => {
     expect(() => new Router({ sha256Digests: { engligh: { "w.bin": "a".repeat(64) } } }))
-      .toThrow(/unknown model "engligh"/);
+      .toThrow(/unknown model 'engligh'/);
   });
 
   it("each checkpoint gets its own expectedSha256 map upon load", async () => {
@@ -368,7 +369,7 @@ describe("Router env digest tests", () => {
 
   it("misspelled key in environment fails at construction", () => {
     process.env["LAYA_SHA256_DIGESTS"] = JSON.stringify({ engligh: { "w.bin": "a".repeat(64) } });
-    expect(() => new Router()).toThrow(/unknown model "engligh"/);
+    expect(() => new Router()).toThrow(/unknown model 'engligh'/);
   });
 
   it("mixed artifact and model keys fail rather than guess", () => {
@@ -384,5 +385,101 @@ describe("Router env digest tests", () => {
       process.env["LAYA_SHA256_DIGESTS"] = val;
       expect(new Router().sha256Digests).toEqual({});
     }
+  });
+});
+
+describe("LAYA_REVISION and LAYA_SHA256_DIGESTS reach the loaders", () => {
+  const cacheOf = (repo: string) => path.join(os.homedir(), ".cache", "laya-ts", "hf", repo);
+  const stubConfigOnly = (urls: string[]) =>
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      urls.push(url);
+      return url.endsWith("rl_agent_config.json")
+        ? new StubResponse(cfgFile["rl_agent_config.json"])
+        : new StubResponse(null, 404);
+    }));
+
+  it("LAYA_REVISION applies to a load that passes no revision; the argument outranks it", async () => {
+    const urls: string[] = [];
+    stubConfigOnly(urls);
+    vi.stubEnv("LAYA_REVISION", "  envsha  ");
+    try {
+      const bundle = await loadNodeBundle("acme/env-pinned");
+      expect(urls[0]).toContain("/resolve/envsha/");
+      expect(bundle.dir).toContain(path.join("root", "envsha"));
+      await loadNodeBundle("acme/env-pinned", { revision: "argsha" });
+      expect(urls[urls.length - 1]).toContain("/resolve/argsha/");
+    } finally {
+      fs.rmSync(cacheOf("acme__env-pinned"), { recursive: true, force: true });
+    }
+  });
+
+  it("LAYA_REVISION=reviewed resolves the repo's reviewed SHA and refuses an unknown repo", async () => {
+    const urls: string[] = [];
+    stubConfigOnly(urls);
+    vi.stubEnv("LAYA_REVISION", "reviewed");
+    await loadWebBundle("ConvaiInnovations/Laya");
+    expect(urls[0]).toContain(`/resolve/${PINNED_REVISIONS["convaiinnovations/laya"]}/`);
+    await expect(loadNodeBundle("acme/not-reviewed")).rejects.toThrow(
+      "laya: LAYA_REVISION=reviewed, but 'acme/not-reviewed' has no reviewed SHA in PINNED_REVISIONS; set LAYA_REVISION to a commit or unset it",
+    );
+    expect(() => resolveRevision("acme/not-reviewed", "reviewed")).toThrow(
+      "laya: revision= asked for 'reviewed', but 'acme/not-reviewed' has no reviewed SHA in PINNED_REVISIONS; pass a commit, branch or tag in revision= instead",
+    );
+  });
+
+  it("a blank revision argument suppresses LAYA_REVISION", () => {
+    vi.stubEnv("LAYA_REVISION", "envsha");
+    expect(resolveRevision("acme/x", "   ")).toBeNull();
+    expect(resolveRevision("acme/x", "")).toBe("envsha");
+    expect(resolveRevision("acme/x", null)).toBe("envsha");
+  });
+
+  it("Router passes the reviewed keyword through per checkpoint", async () => {
+    const captured: Array<Record<string, unknown> | undefined> = [];
+    const spy = vi.spyOn(Agent, "load").mockImplementation(async (_repo, opts) => {
+      captured.push(opts);
+      return new Agent({ provider: fakeProvider(), cfg: {} });
+    });
+    try {
+      await new Router({ revision: "reviewed" }).load("english");
+      expect(captured.map((o) => o?.revision)).toEqual(["reviewed"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("loadNodeBundle verifies against LAYA_SHA256_DIGESTS when no map is passed", async () => {
+    const weights = new TextEncoder().encode("weights");
+    const dir = makeCheckpoint({ ...cfgFile, "model.bin": weights });
+    vi.stubEnv("LAYA_SHA256_DIGESTS", JSON.stringify({ "model.bin": sha256(weights) }));
+    await expect(loadNodeBundle(dir)).resolves.toBeDefined();
+    vi.stubEnv("LAYA_SHA256_DIGESTS", JSON.stringify({ "model.bin": "00" }));
+    await expect(loadNodeBundle(dir)).rejects.toThrow(/laya: SHA-256 mismatch for model\.bin: expected 00, got /);
+    // An explicit map, even an empty one, masks the environment.
+    await expect(loadNodeBundle(dir, { expectedSha256: {} })).resolves.toBeDefined();
+  });
+
+  it("an unreadable LAYA_SHA256_DIGESTS is the variable's own refusal, before anything is parsed", async () => {
+    const dir = makeCheckpoint({ "rl_agent_config.json": new TextEncoder().encode("{ not json") });
+    vi.stubEnv("LAYA_SHA256_DIGESTS", "{");
+    await expect(loadNodeBundle(dir)).rejects.toThrow("LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256");
+    vi.stubEnv("LAYA_SHA256_DIGESTS", "[1]");
+    await expect(loadNodeBundle(dir)).rejects.toThrow("expected_sha256 must be a mapping of artifact paths to digests");
+  });
+
+  it("the Web bundle and the Node provider honour the environment map too", async () => {
+    vi.stubEnv("LAYA_SHA256_DIGESTS", JSON.stringify({ "rl_agent_config.json": "00" }));
+    stubConfigOnly([]);
+    await expect(loadWebBundle("acme/web-env")).rejects.toThrow(/SHA-256 mismatch for rl_agent_config\.json: expected 00/);
+    const dir = makeCheckpoint({ "encoder.onnx": new Uint8Array([1]), "head.onnx": new Uint8Array([2]) });
+    vi.stubEnv("LAYA_SHA256_DIGESTS", JSON.stringify({ "head.onnx": "00" }));
+    await expect(createNodeProvider(dir)).rejects.toThrow(/SHA-256 mismatch for head\.onnx/);
+  });
+
+  it("drive-anchored digest paths are refused with Python's text", async () => {
+    const dir = makeCheckpoint(cfgFile);
+    await expect(loadNodeBundle(dir, { expectedSha256: { "a/b:c": "00" } })).rejects.toThrow(
+      "laya: unsafe drive-anchored path in expected digests: 'a/b:c'",
+    );
   });
 });

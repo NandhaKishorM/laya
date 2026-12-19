@@ -559,7 +559,7 @@ def main():
            "email_clean": clean, "email_state": email_states, "lower": build_lower(),
            "json_errors": build_json_cases()}
     text_out = json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text_out)
     print("  wrote %-28s %8.1f KB (lang %d, route %d, email_clean %d x %d budgets, email_state %d)" % (

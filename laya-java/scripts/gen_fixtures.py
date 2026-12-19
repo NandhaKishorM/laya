@@ -2706,6 +2706,9 @@ def email_clean():
                               "do destinatario."),
         ("disclaimer-es", q + "\n\nEste mensaje es confidencial y para uso exclusivo del destinatario."),
         ("disclaimer-fr", q + "\n\nCe message est confidentiel et destiné uniquement au destinataire."),
+        ("disclaimer-fr-usage-exclusif", q + "\n\nUsage exclusif du destinataire."),
+        ("disclaimer-fr-usage-exclusif-fused",
+         "The account is locked\nUsage exclusif du destinataire."),
         ("disclaimer-print", q + "\n\nAntes de imprimir pense no meio ambiente."),
         ("disclaimer-mixed-paragraph", "Please refund the charge. This email and its contents are "
                                        "confidential and intended solely for the addressee."),

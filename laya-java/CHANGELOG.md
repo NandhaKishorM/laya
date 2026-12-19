@@ -160,6 +160,11 @@ see [Installing](README.md#installing).
 - `scripts/prepare_checkpoint.py`: a pinned download and export, writing the two directories
   `Agent.open` takes. See [MODELS.md](MODELS.md).
 
+### Fixed
+
+- `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
+  `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
+
 ### Testing
 
 - 1,328 tests **run** with both shipped checkpoints present (1,334 registered,

@@ -311,6 +311,16 @@
       "result": "I cannot log in and need a password reset."
     },
     {
+      "name": "disclaimer-fr-usage-exclusif",
+      "body": "I cannot log in and need a password reset.\n\nUsage exclusif du destinataire.",
+      "result": "I cannot log in and need a password reset."
+    },
+    {
+      "name": "disclaimer-fr-usage-exclusif-fused",
+      "body": "The account is locked\nUsage exclusif du destinataire.",
+      "result": "The account is locked"
+    },
+    {
       "name": "disclaimer-print",
       "body": "I cannot log in and need a password reset.\n\nAntes de imprimir pense no meio ambiente.",
       "result": "I cannot log in and need a password reset."

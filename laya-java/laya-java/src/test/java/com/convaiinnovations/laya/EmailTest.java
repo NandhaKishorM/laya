@@ -61,7 +61,9 @@ final class EmailTest {
             "window-floor-of-one", "window-offset-dominates", "window-offset-excludes",
             "window-ratio-excludes", "window-ratio-includes",
             "footer-at-the-width-limit", "footer-just-over-the-limit",
-            "body-strip-is-pythons", "body-strip-both-ends");
+            "body-strip-is-pythons", "body-strip-both-ends",
+            // French `usage exclusif`, which `exclusiv` missed in DISCLAIMER_HINT
+            "disclaimer-fr-usage-exclusif", "disclaimer-fr-usage-exclusif-fused");
 
     private static final List<String> REQUIRED_BUDGETS = List.of(
             "budget-four-x-bound", "budget-splits-a-surrogate-pair",
@@ -98,7 +100,7 @@ final class EmailTest {
             assertTrue(budgets.contains(required),
                     () -> "the corpus lost the budget case " + required);
         }
-        assertEquals(95, cleaned.size(), "cases were added or removed; update the count knowingly");
+        assertEquals(97, cleaned.size(), "cases were added or removed; update the count knowingly");
         assertEquals(13, budgets.size(), "budget cases were added or removed");
         assertEquals(7, names("states").size(), "state cases were added or removed");
     }
@@ -107,7 +109,7 @@ final class EmailTest {
     @DisplayName("every cleaned body is byte-identical to the reference")
     List<DynamicTest> cleanedMatches() {
         List<Object> cases = rows("cleaned");
-        assertEquals(95, cases.size(),
+        assertEquals(97, cases.size(),
                 "the email corpus changed size; corpusHoldsItsLoadBearingCases says which "
                 + "cases may not go");
         List<DynamicTest> tests = new ArrayList<>();
@@ -357,7 +359,7 @@ final class EmailTest {
             {"receb", "Se recebeu esta mensagem por engano, apague."},
             {"recib", "Usted ha recibido este mensaje por error."},
             {"avez re[\u00e7c]u", "Vous avez recu ce message par erreur."},
-            {"exclusiv", "Uso exclusivo do destinatario desta mensagem."},
+            {"exclusi", "Usage exclusif du destinataire."},
             {"[\u00fau]nicamente", "Unicamente ao destinatario desta mensagem."},
             {"uniquement", "Reserve uniquement au destinataire."},
         };
@@ -418,7 +420,7 @@ final class EmailTest {
         // literal is load-bearing -- and this one proves the implication holds on real bodies as
         // well as on the twelve constructed ones.
         final int hits = fired;
-        assertEquals(11, hits,
+        assertEquals(13, hits,
                 "the corpus's disclaimer coverage changed; this is a count, so change it "
                 + "knowingly rather than lowering it");
     }

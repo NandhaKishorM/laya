@@ -34,3 +34,22 @@ describe("LAYA_SHA256_DIGESTS whitespace", () => {
     expect(() => pyJsonLoads(pyStrip("\ufeff{}"))).toThrow();
   });
 });
+
+describe("pyJsonLoads keys", () => {
+  it("keeps a __proto__ key as an ordinary own key, as JSON.parse and Python do", () => {
+    const v = pyJsonLoads('{"__proto__": "x", "a": NaN}') as Record<string, unknown>;
+    expect(Object.keys(v)).toEqual(["__proto__", "a"]);
+    expect(Object.getOwnPropertyDescriptor(v, "__proto__")?.value).toBe("x");
+    expect(Object.getPrototypeOf(v)).toBe(Object.prototype);
+    const nested = pyJsonLoads('{"__proto__": {"encoder.onnx": "ab"}}') as Record<string, unknown>;
+    expect(Object.keys(nested)).toEqual(["__proto__"]);
+    expect((nested as any)["encoder.onnx"]).toBeUndefined();
+  });
+
+  it("cannot be forged by a key that decodes to the marker name", () => {
+    expect(pyJsonLoads('{"\\u005f_laya_py_json": "NaN"}')).toEqual({ __laya_py_json: "NaN" });
+    expect(pyJsonLoads('{"x": {"\\u005f_laya_py_json": "foo"}, "y": NaN}')).toEqual({
+      x: { __laya_py_json: "foo" }, y: NaN,
+    });
+  });
+});

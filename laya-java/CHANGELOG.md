@@ -29,6 +29,12 @@ see [Installing](README.md#installing).
   returns a report, and an **ungated** call returns an empty `Optional` rather than a report of
   nulls: the presence of the verdict is how a caller tells "no gate ran" from "everything
   passed".
+- `ConfidenceGate.jevConfidence(Answer)`: port of Python's `laya.confidence.jev_confidence`
+  (#1699). Computes Jev's choice (`(max(p) - 1/n) / (1 - 1/n)`) and score
+  (`max(0, 1 - sum(p_i * |i - mode|) / D)`) confidence metrics bit for bit against CPython 3.12's
+  Neumaier compensated `sum()`, ordering score level keys numerically, rescaling on overflow, and
+  returning empty for `Answer.Noul` or malformed probabilities. Verified against Python in
+  `fixtures/jev_confidence.json`.
 - `Agent.predictLong` and `LongPrediction`: questions answered over a state longer than the
   context window. `predict` truncates such a state to one window and drops the rest silently;
   this tokenizes it once, scans it in overlapping windows, scores them in shared graph calls and

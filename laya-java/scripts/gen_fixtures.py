@@ -3854,6 +3854,60 @@ def confidence_gate():
             " the three states and the no-op" % (gated, len(GATE_STATES)))
     return {"states": list(GATE_STATES), "cases": cases, "refusals": refusals}
 
+
+def jev_confidence():
+    """`laya.confidence.jev_confidence` over the shared `JEV_CASES` corpus plus overflow rescale.
+
+    Imports `JEV_CASES` from `laya-dotnet/tools/confidence_cases.py` so the corpus stays shared
+    across ports. Non-finite floats are encoded as the strings `"nan"`, `"inf"` and `"-inf"` so
+    the fixture is strict JSON.
+    """
+    import importlib.util
+    import math
+
+    from laya.confidence import jev_confidence as py_jev_confidence
+
+    corpus_path = os.path.join(REPO, "laya-dotnet", "tools", "confidence_cases.py")
+    spec = importlib.util.spec_from_file_location("_laya_confidence_cases", corpus_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    extra = [
+        {"name": "overflow-sum-choice-even",
+         "answer": {"type": "choice", "probabilities": {"a": 1e308, "b": 1e308}},
+         "typed": True},
+        {"name": "overflow-sum-choice-skewed",
+         "answer": {"type": "choice", "probabilities": {"a": 1e308, "b": 1e307, "c": 1e307}},
+         "typed": True},
+        {"name": "overflow-sum-score",
+         "answer": {"type": "score", "probabilities": {"0": 1e308, "1": 1e308, "2": 1e307}},
+         "typed": True},
+    ]
+
+    def clean(value):
+        if isinstance(value, float):
+            if math.isnan(value):
+                return "nan"
+            if math.isinf(value):
+                return "inf" if value > 0 else "-inf"
+            return value
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    cases = []
+    for entry in list(mod.JEV_CASES) + extra:
+        result = py_jev_confidence(entry["answer"])
+        cases.append({
+            "name": entry["name"],
+            "typed": entry["typed"],
+            "answer": clean(entry["answer"]),
+            "expected": result,
+        })
+    return {"cases": cases}
+
 #: Mirrored from `laya.structured` so the case lists below can be built at import time, which
 #: keeping this script's `laya` imports inside the builders requires. `structured()` asserts them
 #: against the reference, so a change there fails the generator rather than silently recording a
@@ -5293,6 +5347,7 @@ def _hook_predict_cases():
 FAMILIES = {
     "structured.json": structured,
     "confidence_gate.json": confidence_gate,
+    "jev_confidence.json": jev_confidence,
     "predict_long.json": predict_long_scan,
     "window_plan.json": window_plan,
     "lang_tables.json": lang_tables,

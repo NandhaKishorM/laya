@@ -675,7 +675,8 @@ fn route_batch_probe_errors_match_python_or_cannot_be_expressed() {
 /// `Router.predict_long` goes through `predict`, so neither may build a checkpoint for one.
 #[test]
 fn predict_and_predict_long_refuse_a_null_state_before_routing() {
-    let message = "state must not be None; pass a string, dict, or list";
+    let message =
+        "state must not be None; pass a string, dict, or list (or image=, audio=, video=)";
     let log = Arc::new(Mutex::new(Vec::new()));
     let router = fake_router(2, log.clone());
     let questions = noul_question_set(&["q"]);

@@ -4,6 +4,7 @@
 
 use laya::error::LayaError;
 use laya::laya_config::LayaConfig;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn error_of(config: &str) -> String {
     match LayaConfig::parse(config) {
@@ -12,25 +13,101 @@ fn error_of(config: &str) -> String {
     }
 }
 
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+/// Loads `config` from a file in a fresh directory, as `ONNXAgent(directory)` reads it. Returns
+/// the error text and the directory as Python's `repr` shows it.
+fn load_error_of(config: &str) -> (String, String) {
+    let dir = std::env::temp_dir().join(format!(
+        "laya-config-checks-{}-{}",
+        std::process::id(),
+        NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rl_agent_config.json");
+    std::fs::write(&path, config).unwrap();
+    let outcome = LayaConfig::load(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+    let shown = format!("'{}'", dir.to_string_lossy().replace('\\', "\\\\"));
+    match outcome {
+        Err(LayaError::InvalidConfig(message)) => (message, shown),
+        other => panic!("expected InvalidConfig for {config}, got {other:?}"),
+    }
+}
+
+// Expected texts from Python 0.6.0 (`uses_parallel_layout`, common.py), run on an English export
+// with the config edited.
 #[test]
-fn option_layout_other_than_sequential_is_refused_as_in_python() {
+fn option_layout_is_checked_as_in_python() {
     for (layout, shown) in [
-        (r#""parallel""#, "'parallel'"),
+        (r#""paralel""#, "'paralel'"),
         ("null", "None"),
         ("5", "5"),
         ("true", "True"),
+        ("[]", "[]"),
         (r#""Sequential""#, "'Sequential'"),
     ] {
-        assert_eq!(
-            format!(
-                "option_layout={shown} is not supported by the ONNX runtime; load this \
-                 checkpoint with laya.Agent"
-            ),
-            error_of(&format!(r#"{{"option_layout": {layout}}}"#))
-        );
+        let config = format!(r#"{{"option_layout": {layout}}}"#);
+        let expected = format!("option_layout must be one of sequential, parallel, got {shown}");
+        assert_eq!(expected, error_of(&config));
+        assert_eq!(expected, load_error_of(&config).0);
     }
+    let parallel = "option_layout='parallel' is not supported by the ONNX runtime; load this \
+                    checkpoint with laya.Agent";
+    assert_eq!(parallel, error_of(r#"{"option_layout": "parallel"}"#));
+    assert_eq!(
+        parallel,
+        load_error_of(r#"{"option_layout": "parallel"}"#).0
+    );
     assert!(LayaConfig::parse(r#"{"option_layout": "sequential"}"#).is_ok());
     assert!(LayaConfig::parse("{}").is_ok());
+}
+
+#[test]
+fn temperature_that_is_not_three_values_is_refused_as_in_python() {
+    for (value, shown) in [
+        ("[1, 1]", "[1, 1]"),
+        ("[1, 1, 1, 1]", "[1, 1, 1, 1]"),
+        ("[]", "[]"),
+        (r#""abc""#, "'abc'"),
+        ("{}", "{}"),
+        (r#"{"a": 1, "b": 2, "c": 3}"#, "{'a': 1, 'b': 2, 'c': 3}"),
+        ("5", "5"),
+        ("2.5", "2.5"),
+        ("true", "True"),
+        ("null", "None"),
+    ] {
+        let config = format!(r#"{{"temperature": {value}}}"#);
+        let expected = |model: &str| {
+            format!(
+                "Incompatible model: {model} temperature must be a list of 3 floats, got {shown}"
+            )
+        };
+        // No file, no model: Python's repr of a missing value.
+        assert_eq!(expected("None"), error_of(&config));
+        assert_eq!(
+            expected("'ckpt'"),
+            match LayaConfig::parse_for_model(&config, "ckpt") {
+                Err(LayaError::InvalidConfig(message)) => message,
+                other => panic!("expected InvalidConfig for {config}, got {other:?}"),
+            }
+        );
+        // From a file: the directory holding it.
+        let (message, directory) = load_error_of(&config);
+        assert_eq!(expected(&directory), message);
+    }
+    // Three values load (elements are clamped, not checked here); absent loads.
+    assert!(LayaConfig::parse(r#"{"temperature": [1, 1, 1]}"#).is_ok());
+    assert!(LayaConfig::parse(r#"{"temperature": ["a", null, true]}"#).is_ok());
+    assert!(LayaConfig::parse("{}").is_ok());
+}
+
+#[test]
+fn a_broken_option_layout_is_reported_before_a_broken_temperature() {
+    let config = r#"{"option_layout": "paralel", "temperature": "abc"}"#;
+    let expected = "option_layout must be one of sequential, parallel, got 'paralel'";
+    assert_eq!(expected, error_of(config));
+    assert_eq!(expected, load_error_of(config).0);
 }
 
 #[test]

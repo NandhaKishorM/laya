@@ -548,3 +548,24 @@ fn shortlist_probe_matches_every_entry() {
         cases.len()
     );
 }
+
+#[test]
+fn a_nan_similarity_ranks_after_every_number() {
+    // Python's `_cosine` divides an overflowed dot product by an overflowed norm: inf / inf is
+    // NaN, which `np.clip` keeps, and `np.argsort(-sims, kind="mergesort")` puts it last.
+    let embed = table_embed(&[
+        ("pay me", [1e200, 0.0]),
+        ("alpha", [1e200, 0.0]),
+        ("beta", [1.0, 0.0]),
+        ("gamma", [0.0, 1.0]),
+    ]);
+    let criteria = [
+        ("alpha", Value::Null),
+        ("beta", Value::Null),
+        ("gamma", Value::Null),
+    ];
+    assert_eq!(
+        LayaShortlist::shortlist_choice(&json!("pay me"), criteria, &embed, 2, None).unwrap(),
+        vec!["beta", "gamma"],
+    );
+}

@@ -1,0 +1,17 @@
+{
+  "name": "decide_schema_before_state",
+  "kind": "decide",
+  "options": {},
+  "details": false,
+  "state": null,
+  "schema": {
+    "type": "object",
+    "properties": {
+      "note": {
+        "type": "string"
+      }
+    }
+  },
+  "error_type": "SchemaError",
+  "error_message": "properties.note: a free string cannot be a fixed option set; use 'enum' or a boolean"
+}

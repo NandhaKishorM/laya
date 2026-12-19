@@ -1,0 +1,1460 @@
+{
+  "name": "decide_batch_min_confidence",
+  "kind": "decide_batch",
+  "options": {
+    "batch_size": 3,
+    "min_confidence": 0.7,
+    "return_details": true
+  },
+  "details": true,
+  "states": [
+    "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    {
+      "subject": "Double charged on invoice 88213",
+      "body": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+    },
+    [
+      {
+        "role": "user",
+        "content": "Hi, I need help with my invoice."
+      },
+      {
+        "role": "assistant",
+        "content": "Of course, what is wrong?"
+      },
+      {
+        "role": "user",
+        "content": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+      }
+    ],
+    "",
+    "Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    "Thanks, that is all sorted now.",
+    {
+      "notes": "Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. ",
+      "message": "Please cancel my account today."
+    },
+    "Mein Konto wurde zweimal belastet. Bitte erstatten Sie den Betrag."
+  ],
+  "schema": {
+    "type": "object",
+    "properties": {
+      "department": {
+        "enum": [
+          "billing",
+          "technical",
+          "account"
+        ],
+        "description": "Which department should handle this?"
+      },
+      "urgency": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "description": "How urgent is this request?"
+      },
+      "churn_risk": {
+        "type": "boolean",
+        "description": "The customer threatens to cancel the account."
+      },
+      "tier": {
+        "enum": [
+          1,
+          2,
+          3
+        ],
+        "description": "Which support tier should take it?"
+      },
+      "channel": {
+        "$ref": "#/$defs/Channel",
+        "description": "Which channel did this arrive on?"
+      },
+      "owner": {
+        "anyOf": [
+          {
+            "enum": [
+              "success",
+              "finance",
+              "support"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Who should own the follow-up?"
+      }
+    },
+    "$defs": {
+      "Channel": {
+        "enum": [
+          "email",
+          "chat",
+          "phone"
+        ],
+        "description": "An enumeration."
+      }
+    }
+  },
+  "result": [
+    {
+      "values": {
+        "department": "billing",
+        "urgency": null,
+        "churn_risk": true,
+        "tier": null,
+        "channel": "email",
+        "owner": null
+      },
+      "confidence": {
+        "department": 0.2944,
+        "urgency": 0.1468,
+        "churn_risk": 0.7914,
+        "tier": 0.1168,
+        "channel": 0.4909,
+        "owner": 0.161
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.7063,
+          "technical": 0.0778,
+          "account": 0.2159
+        },
+        "urgency": {
+          "0": 0.0956,
+          "1": 0.2331,
+          "2": 0.5255,
+          "3": 0.1458
+        },
+        "churn_risk": {
+          "false": 0.2086,
+          "true": 0.7914
+        },
+        "tier": {
+          "1": 0.2138,
+          "2": 0.2052,
+          "3": 0.581
+        },
+        "channel": {
+          "email": 0.8358,
+          "chat": 0.0729,
+          "phone": 0.0913
+        },
+        "owner": {
+          "success": 0.2316,
+          "finance": 0.6176,
+          "support": 0.1509
+        }
+      },
+      "answer_confidence": {
+        "department": 0.7063,
+        "urgency": 0.5255,
+        "churn_risk": 0.7914,
+        "tier": 0.581,
+        "channel": 0.8358,
+        "owner": 0.6176
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "billing",
+          "probabilities": {
+            "billing": 0.7063,
+            "technical": 0.0778,
+            "account": 0.2159
+          },
+          "confidence": 0.2944,
+          "answer_confidence": 0.7063,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.7216,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.0956,
+            "1": 0.2331,
+            "2": 0.5255,
+            "3": 0.1458
+          },
+          "confidence": 0.1468,
+          "answer_confidence": 0.5255,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.7914,
+          "confidence": 0.7914,
+          "answer_confidence": 0.7914,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "3",
+          "probabilities": {
+            "1": 0.2138,
+            "2": 0.2052,
+            "3": 0.581
+          },
+          "confidence": 0.1168,
+          "answer_confidence": 0.581,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "email",
+          "probabilities": {
+            "email": 0.8358,
+            "chat": 0.0729,
+            "phone": 0.0913
+          },
+          "confidence": 0.4909,
+          "answer_confidence": 0.8358,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.2316,
+            "finance": 0.6176,
+            "support": 0.1509
+          },
+          "confidence": 0.161,
+          "answer_confidence": 0.6176,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 489,
+        "output_tokens": 0,
+        "state_tokens": 57,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": "billing",
+        "urgency": null,
+        "churn_risk": true,
+        "tier": null,
+        "channel": "email",
+        "owner": null
+      },
+      "confidence": {
+        "department": 0.3084,
+        "urgency": 0.1906,
+        "churn_risk": 0.7602,
+        "tier": 0.0534,
+        "channel": 0.4826,
+        "owner": 0.1641
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.7015,
+          "technical": 0.0603,
+          "account": 0.2381
+        },
+        "urgency": {
+          "0": 0.0631,
+          "1": 0.2346,
+          "2": 0.556,
+          "3": 0.1462
+        },
+        "churn_risk": {
+          "false": 0.2398,
+          "true": 0.7602
+        },
+        "tier": {
+          "1": 0.1933,
+          "2": 0.4675,
+          "3": 0.3392
+        },
+        "channel": {
+          "email": 0.8321,
+          "chat": 0.0904,
+          "phone": 0.0775
+        },
+        "owner": {
+          "success": 0.2146,
+          "finance": 0.6244,
+          "support": 0.161
+        }
+      },
+      "answer_confidence": {
+        "department": 0.7015,
+        "urgency": 0.556,
+        "churn_risk": 0.7602,
+        "tier": 0.4675,
+        "channel": 0.8321,
+        "owner": 0.6244
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "billing",
+          "probabilities": {
+            "billing": 0.7015,
+            "technical": 0.0603,
+            "account": 0.2381
+          },
+          "confidence": 0.3084,
+          "answer_confidence": 0.7015,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.7854,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.0631,
+            "1": 0.2346,
+            "2": 0.556,
+            "3": 0.1462
+          },
+          "confidence": 0.1906,
+          "answer_confidence": 0.556,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.7602,
+          "confidence": 0.7602,
+          "answer_confidence": 0.7602,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "2",
+          "probabilities": {
+            "1": 0.1933,
+            "2": 0.4675,
+            "3": 0.3392
+          },
+          "confidence": 0.0534,
+          "answer_confidence": 0.4675,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "email",
+          "probabilities": {
+            "email": 0.8321,
+            "chat": 0.0904,
+            "phone": 0.0775
+          },
+          "confidence": 0.4826,
+          "answer_confidence": 0.8321,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.2146,
+            "finance": 0.6244,
+            "support": 0.161
+          },
+          "confidence": 0.1641,
+          "answer_confidence": 0.6244,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 603,
+        "output_tokens": 0,
+        "state_tokens": 76,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": "billing",
+        "urgency": null,
+        "churn_risk": true,
+        "tier": null,
+        "channel": "email",
+        "owner": "finance"
+      },
+      "confidence": {
+        "department": 0.3106,
+        "urgency": 0.1297,
+        "churn_risk": 0.7234,
+        "tier": 0.0561,
+        "channel": 0.4465,
+        "owner": 0.2935
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.717,
+          "technical": 0.0731,
+          "account": 0.2099
+        },
+        "urgency": {
+          "0": 0.0642,
+          "1": 0.1832,
+          "2": 0.4541,
+          "3": 0.2985
+        },
+        "churn_risk": {
+          "false": 0.2766,
+          "true": 0.7234
+        },
+        "tier": {
+          "1": 0.1808,
+          "2": 0.372,
+          "3": 0.4472
+        },
+        "channel": {
+          "email": 0.8141,
+          "chat": 0.1025,
+          "phone": 0.0834
+        },
+        "owner": {
+          "success": 0.0995,
+          "finance": 0.7192,
+          "support": 0.1812
+        }
+      },
+      "answer_confidence": {
+        "department": 0.717,
+        "urgency": 0.4541,
+        "churn_risk": 0.7234,
+        "tier": 0.4472,
+        "channel": 0.8141,
+        "owner": 0.7192
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "billing",
+          "probabilities": {
+            "billing": 0.717,
+            "technical": 0.0731,
+            "account": 0.2099
+          },
+          "confidence": 0.3106,
+          "answer_confidence": 0.717,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.9871,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.0642,
+            "1": 0.1832,
+            "2": 0.4541,
+            "3": 0.2985
+          },
+          "confidence": 0.1297,
+          "answer_confidence": 0.4541,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.7234,
+          "confidence": 0.7234,
+          "answer_confidence": 0.7234,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "3",
+          "probabilities": {
+            "1": 0.1808,
+            "2": 0.372,
+            "3": 0.4472
+          },
+          "confidence": 0.0561,
+          "answer_confidence": 0.4472,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "email",
+          "probabilities": {
+            "email": 0.8141,
+            "chat": 0.1025,
+            "phone": 0.0834
+          },
+          "confidence": 0.4465,
+          "answer_confidence": 0.8141,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.0995,
+            "finance": 0.7192,
+            "support": 0.1812
+          },
+          "confidence": 0.2935,
+          "answer_confidence": 0.7192,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 807,
+        "output_tokens": 0,
+        "state_tokens": 110,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": null,
+        "urgency": null,
+        "churn_risk": false,
+        "tier": null,
+        "channel": null,
+        "owner": null
+      },
+      "confidence": {
+        "department": 0.0113,
+        "urgency": 0.035,
+        "churn_risk": 0.7057,
+        "tier": 0.0028,
+        "channel": 0.0535,
+        "owner": 0.0059
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.3466,
+          "technical": 0.2643,
+          "account": 0.3891
+        },
+        "urgency": {
+          "0": 0.2747,
+          "1": 0.3569,
+          "2": 0.2227,
+          "3": 0.1457
+        },
+        "churn_risk": {
+          "false": 0.7057,
+          "true": 0.2943
+        },
+        "tier": {
+          "1": 0.298,
+          "2": 0.3429,
+          "3": 0.3591
+        },
+        "channel": {
+          "email": 0.2749,
+          "chat": 0.4967,
+          "phone": 0.2284
+        },
+        "owner": {
+          "success": 0.3186,
+          "finance": 0.3857,
+          "support": 0.2957
+        }
+      },
+      "answer_confidence": {
+        "department": 0.3891,
+        "urgency": 0.3569,
+        "churn_risk": 0.7057,
+        "tier": 0.3591,
+        "channel": 0.4967,
+        "owner": 0.3857
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "account",
+          "probabilities": {
+            "billing": 0.3466,
+            "technical": 0.2643,
+            "account": 0.3891
+          },
+          "confidence": 0.0113,
+          "answer_confidence": 0.3891,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.2395,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.2747,
+            "1": 0.3569,
+            "2": 0.2227,
+            "3": 0.1457
+          },
+          "confidence": 0.035,
+          "answer_confidence": 0.3569,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.2943,
+          "confidence": 0.7057,
+          "answer_confidence": 0.7057,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "3",
+          "probabilities": {
+            "1": 0.298,
+            "2": 0.3429,
+            "3": 0.3591
+          },
+          "confidence": 0.0028,
+          "answer_confidence": 0.3591,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "chat",
+          "probabilities": {
+            "email": 0.2749,
+            "chat": 0.4967,
+            "phone": 0.2284
+          },
+          "confidence": 0.0535,
+          "answer_confidence": 0.4967,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.3186,
+            "finance": 0.3857,
+            "support": 0.2957
+          },
+          "confidence": 0.0059,
+          "answer_confidence": 0.3857,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 147,
+        "output_tokens": 0,
+        "state_tokens": 0,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": null,
+        "urgency": null,
+        "churn_risk": true,
+        "tier": null,
+        "channel": null,
+        "owner": null
+      },
+      "confidence": {
+        "department": 0.2528,
+        "urgency": 0.1551,
+        "churn_risk": 0.8255,
+        "tier": 0.0434,
+        "channel": 0.2306,
+        "owner": 0.104
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.6976,
+          "technical": 0.136,
+          "account": 0.1663
+        },
+        "urgency": {
+          "0": 0.0707,
+          "1": 0.2709,
+          "2": 0.5069,
+          "3": 0.1515
+        },
+        "churn_risk": {
+          "false": 0.1745,
+          "true": 0.8255
+        },
+        "tier": {
+          "1": 0.2119,
+          "2": 0.3262,
+          "3": 0.462
+        },
+        "channel": {
+          "email": 0.6808,
+          "chat": 0.1786,
+          "phone": 0.1406
+        },
+        "owner": {
+          "success": 0.2326,
+          "finance": 0.5657,
+          "support": 0.2017
+        }
+      },
+      "answer_confidence": {
+        "department": 0.6976,
+        "urgency": 0.5069,
+        "churn_risk": 0.8255,
+        "tier": 0.462,
+        "channel": 0.6808,
+        "owner": 0.5657
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "billing",
+          "probabilities": {
+            "billing": 0.6976,
+            "technical": 0.136,
+            "account": 0.1663
+          },
+          "confidence": 0.2528,
+          "answer_confidence": 0.6976,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.7392,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.0707,
+            "1": 0.2709,
+            "2": 0.5069,
+            "3": 0.1515
+          },
+          "confidence": 0.1551,
+          "answer_confidence": 0.5069,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.8255,
+          "confidence": 0.8255,
+          "answer_confidence": 0.8255,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "3",
+          "probabilities": {
+            "1": 0.2119,
+            "2": 0.3262,
+            "3": 0.462
+          },
+          "confidence": 0.0434,
+          "answer_confidence": 0.462,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "email",
+          "probabilities": {
+            "email": 0.6808,
+            "chat": 0.1786,
+            "phone": 0.1406
+          },
+          "confidence": 0.2306,
+          "answer_confidence": 0.6808,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.2326,
+            "finance": 0.5657,
+            "support": 0.2017
+          },
+          "confidence": 0.104,
+          "answer_confidence": 0.5657,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 921,
+        "output_tokens": 0,
+        "state_tokens": 129,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": null,
+        "urgency": null,
+        "churn_risk": false,
+        "tier": null,
+        "channel": null,
+        "owner": null
+      },
+      "confidence": {
+        "department": 0.0223,
+        "urgency": 0.0362,
+        "churn_risk": 0.9597,
+        "tier": 0.0182,
+        "channel": 0.0393,
+        "owner": 0.0457
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.242,
+          "technical": 0.3368,
+          "account": 0.4212
+        },
+        "urgency": {
+          "0": 0.2221,
+          "1": 0.2035,
+          "2": 0.183,
+          "3": 0.3913
+        },
+        "churn_risk": {
+          "false": 0.9597,
+          "true": 0.0403
+        },
+        "tier": {
+          "1": 0.3029,
+          "2": 0.27,
+          "3": 0.4271
+        },
+        "channel": {
+          "email": 0.3055,
+          "chat": 0.466,
+          "phone": 0.2285
+        },
+        "owner": {
+          "success": 0.4421,
+          "finance": 0.1966,
+          "support": 0.3613
+        }
+      },
+      "answer_confidence": {
+        "department": 0.4212,
+        "urgency": 0.3913,
+        "churn_risk": 0.9597,
+        "tier": 0.4271,
+        "channel": 0.466,
+        "owner": 0.4421
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "account",
+          "probabilities": {
+            "billing": 0.242,
+            "technical": 0.3368,
+            "account": 0.4212
+          },
+          "confidence": 0.0223,
+          "answer_confidence": 0.4212,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.7436,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.2221,
+            "1": 0.2035,
+            "2": 0.183,
+            "3": 0.3913
+          },
+          "confidence": 0.0362,
+          "answer_confidence": 0.3913,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.0403,
+          "confidence": 0.9597,
+          "answer_confidence": 0.9597,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "3",
+          "probabilities": {
+            "1": 0.3029,
+            "2": 0.27,
+            "3": 0.4271
+          },
+          "confidence": 0.0182,
+          "answer_confidence": 0.4271,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "chat",
+          "probabilities": {
+            "email": 0.3055,
+            "chat": 0.466,
+            "phone": 0.2285
+          },
+          "confidence": 0.0393,
+          "answer_confidence": 0.466,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "success",
+          "probabilities": {
+            "success": 0.4421,
+            "finance": 0.1966,
+            "support": 0.3613
+          },
+          "confidence": 0.0457,
+          "answer_confidence": 0.4421,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 195,
+        "output_tokens": 0,
+        "state_tokens": 8,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": "account",
+        "urgency": null,
+        "churn_risk": true,
+        "tier": null,
+        "channel": null,
+        "owner": "finance"
+      },
+      "confidence": {
+        "department": 0.3069,
+        "urgency": 0.1023,
+        "churn_risk": 0.776,
+        "tier": 0.0353,
+        "channel": 0.031,
+        "owner": 0.3281
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.1513,
+          "technical": 0.1149,
+          "account": 0.7338
+        },
+        "urgency": {
+          "0": 0.4307,
+          "1": 0.3096,
+          "2": 0.168,
+          "3": 0.0917
+        },
+        "churn_risk": {
+          "false": 0.224,
+          "true": 0.776
+        },
+        "tier": {
+          "1": 0.4613,
+          "2": 0.301,
+          "3": 0.2377
+        },
+        "channel": {
+          "email": 0.4514,
+          "chat": 0.2408,
+          "phone": 0.3078
+        },
+        "owner": {
+          "success": 0.1137,
+          "finance": 0.7479,
+          "support": 0.1385
+        }
+      },
+      "answer_confidence": {
+        "department": 0.7338,
+        "urgency": 0.4307,
+        "churn_risk": 0.776,
+        "tier": 0.4613,
+        "channel": 0.4514,
+        "owner": 0.7479
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "account",
+          "probabilities": {
+            "billing": 0.1513,
+            "technical": 0.1149,
+            "account": 0.7338
+          },
+          "confidence": 0.3069,
+          "answer_confidence": 0.7338,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.9206,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.4307,
+            "1": 0.3096,
+            "2": 0.168,
+            "3": 0.0917
+          },
+          "confidence": 0.1023,
+          "answer_confidence": 0.4307,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.776,
+          "confidence": 0.776,
+          "answer_confidence": 0.776,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "1",
+          "probabilities": {
+            "1": 0.4613,
+            "2": 0.301,
+            "3": 0.2377
+          },
+          "confidence": 0.0353,
+          "answer_confidence": 0.4613,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "email",
+          "probabilities": {
+            "email": 0.4514,
+            "chat": 0.2408,
+            "phone": 0.3078
+          },
+          "confidence": 0.031,
+          "answer_confidence": 0.4514,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.1137,
+            "finance": 0.7479,
+            "support": 0.1385
+          },
+          "confidence": 0.3281,
+          "answer_confidence": 0.7479,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 531,
+        "output_tokens": 0,
+        "state_tokens": 64,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "department": null,
+        "urgency": null,
+        "churn_risk": false,
+        "tier": null,
+        "channel": null,
+        "owner": null
+      },
+      "confidence": {
+        "department": 0.038,
+        "urgency": 0.0928,
+        "churn_risk": 0.7052,
+        "tier": 0.0303,
+        "channel": 0.0322,
+        "owner": 0.0199
+      },
+      "probabilities": {
+        "department": {
+          "billing": 0.2755,
+          "technical": 0.2522,
+          "account": 0.4722
+        },
+        "urgency": {
+          "0": 0.2979,
+          "1": 0.4228,
+          "2": 0.1877,
+          "3": 0.0916
+        },
+        "churn_risk": {
+          "false": 0.7052,
+          "true": 0.2948
+        },
+        "tier": {
+          "1": 0.328,
+          "2": 0.4408,
+          "3": 0.2311
+        },
+        "channel": {
+          "email": 0.4589,
+          "chat": 0.2495,
+          "phone": 0.2917
+        },
+        "owner": {
+          "success": 0.2418,
+          "finance": 0.4063,
+          "support": 0.3519
+        }
+      },
+      "answer_confidence": {
+        "department": 0.4722,
+        "urgency": 0.4228,
+        "churn_risk": 0.7052,
+        "tier": 0.4408,
+        "channel": 0.4589,
+        "owner": 0.4063
+      },
+      "answers": {
+        "department": {
+          "type": "choice",
+          "choice": "account",
+          "probabilities": {
+            "billing": 0.2755,
+            "technical": 0.2522,
+            "account": 0.4722
+          },
+          "confidence": 0.038,
+          "answer_confidence": 0.4722,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.0729,
+          "legend": {
+            "0": "1",
+            "1": "2",
+            "2": "3",
+            "3": "4"
+          },
+          "probabilities": {
+            "0": 0.2979,
+            "1": 0.4228,
+            "2": 0.1877,
+            "3": 0.0916
+          },
+          "confidence": 0.0928,
+          "answer_confidence": 0.4228,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "churn_risk": {
+          "type": "noul",
+          "noul": 0.2948,
+          "confidence": 0.7052,
+          "answer_confidence": 0.7052,
+          "action": {
+            "act_probability": 1.0
+          },
+          "abstention": "passed",
+          "abstention_threshold": 0.7
+        },
+        "tier": {
+          "type": "choice",
+          "choice": "2",
+          "probabilities": {
+            "1": 0.328,
+            "2": 0.4408,
+            "3": 0.2311
+          },
+          "confidence": 0.0303,
+          "answer_confidence": 0.4408,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "channel": {
+          "type": "choice",
+          "choice": "email",
+          "probabilities": {
+            "email": 0.4589,
+            "chat": 0.2495,
+            "phone": 0.2917
+          },
+          "confidence": 0.0322,
+          "answer_confidence": 0.4589,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        },
+        "owner": {
+          "type": "choice",
+          "choice": "finance",
+          "probabilities": {
+            "success": 0.2418,
+            "finance": 0.4063,
+            "support": 0.3519
+          },
+          "confidence": 0.0199,
+          "answer_confidence": 0.4063,
+          "action": {
+            "act_probability": 1.0
+          },
+          "low_confidence": true,
+          "abstention": "abstained",
+          "abstention_threshold": 0.7
+        }
+      },
+      "usage": {
+        "input_tokens": 279,
+        "output_tokens": 0,
+        "state_tokens": 22,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    }
+  ]
+}

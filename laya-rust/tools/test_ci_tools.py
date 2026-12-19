@@ -336,6 +336,10 @@ class FamilyFilterTests(unittest.TestCase):
         self.assertTrue({e["name"] for e in full if e["expects_error"]} <= standard)
         self.assertTrue({e["name"] for e in full if "kind" not in e} <= standard)
         self.assertTrue(any(e.get("kind") in ("batch", "long") for e in parts["standard"]))
+        # A decide case is `standard`, in either kind.
+        self.assertTrue({"decide", "decide_batch"} <= {e.get("kind") for e in parts["standard"]})
+        for family in ("batch", "long"):
+            self.assertFalse({"decide", "decide_batch"} & {e.get("kind") for e in parts[family]})
         # Entries keep the order of the full recording.
         order = [e["name"] for e in full]
         for entries in parts.values():

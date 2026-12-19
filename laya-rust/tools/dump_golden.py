@@ -9,7 +9,8 @@ paraphrase of it. It also means no 1.3 GB safetensors checkpoint is needed: the 
 ONNX graph supplies the forward pass.
 
 Long cases run the genuine `ONNXAgent.predict_long`, sharing that same verified session. Batch cases
-run the genuine `ONNXAgent.predict_batch` the same way.
+run the genuine `ONNXAgent.predict_batch` the same way. Decide cases run the genuine `ONNXAgent.decide` /
+`decide_batch` the same way.
 
 Before writing anything the script checks option logits and unrounded action probabilities
 against the PyTorch reference vectors bundled in `fixtures.npz`. Raw action logits are
@@ -49,6 +50,10 @@ from golden_cases import (  # noqa: E402
     BUDGET_CASES,
     BUDGET_ERROR_CASES,
     CASES,
+    DECIDE_BATCH_CASES,
+    DECIDE_BATCH_ERROR_CASES,
+    DECIDE_CASES,
+    DECIDE_ERROR_CASES,
     ERROR_CASES,
     LANG_BATCH_CASES,
     LANG_BATCH_ERROR_CASES,
@@ -65,6 +70,7 @@ from repr_cases import build_repr_probe  # noqa: E402
 import hashing_embedder  # noqa: E402
 
 from laya.agent import Agent, _fix_tokenizer_config  # noqa: E402
+from laya.structured import DecisionResult, SchemaError  # noqa: E402
 from laya.common import (  # noqa: E402
     QTYPES,
     build_sequence,
@@ -584,6 +590,58 @@ def record_batch_case(agent: Agent, case: dict, expects_error: bool = False) -> 
     return rec
 
 
+def decision_payload(item):
+    """A `decide` result as JSON: the values or raw answers as they are, a DecisionResult as its fields."""
+    if isinstance(item, DecisionResult):
+        return {"values": item.values, "confidence": item.confidence, "probabilities": item.probabilities,
+                "answer_confidence": item.answer_confidence, "answers": item.answers, "usage": item.usage}
+    return item
+
+
+def record_decide_case(agent: Agent, case: dict, expects_error: bool = False) -> dict:
+    """Run the genuine ONNXAgent.decide / decide_batch, sharing the already verified session/tokenizer.
+
+    A case with `states` is a batch (`decide_batch`), one with `state` a single decision.
+    """
+    from laya.onnx_agent import ONNXAgent
+
+    onnx = ONNXAgent.__new__(ONNXAgent)
+    onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, agent.model.sess
+    onnx.temperature = agent.temperature
+    onnx.temperature_by_options = agent.temperature_by_options
+    onnx.hooks = []
+    onnx.model_id = "golden"
+    with_lang_temperatures(onnx, case)
+    batch = "states" in case
+    options = case.get("options") or {}
+    rec = {"name": case["name"], "kind": "decide_batch" if batch else "decide",
+           "options": options, "details": bool(options.get("return_details"))}
+    rec["states" if batch else "state"] = case["states" if batch else "state"]
+    for key in ("schema", "questions"):
+        if key in case:
+            rec[key] = case[key]
+
+    def run():
+        kwargs = dict(options, questions=case.get("questions"))
+        if batch:
+            return onnx.decide_batch(case["states"], case.get("schema"), **kwargs)
+        return onnx.decide(case["state"], case.get("schema"), **kwargs)
+
+    if expects_error:
+        expected = {"TypeError": TypeError, "ValueError": ValueError, "SchemaError": SchemaError}[case["error_type"]]
+        try:
+            run()
+        except expected as e:
+            if type(e).__name__ != case["error_type"]:
+                raise
+            rec.update(error_type=case["error_type"], error_message=str(e))
+            return rec
+        raise SystemExit("decide case %r was expected to raise %s but did not" % (case["name"], case["error_type"]))
+    result = run()
+    rec["result"] = [decision_payload(r) for r in result] if batch else decision_payload(result)
+    return rec
+
+
 def dump(obj, path: str):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2, sort_keys=False)
@@ -748,6 +806,16 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": False, "kind": "long"})
+
+    # Structured decisions, appended last for the same reason. Like every case that is neither a success batch
+    # nor a success long one they are `standard`, and the index `kind` is the recorded one.
+    for cases, expects_error in ((DECIDE_CASES, False), (DECIDE_ERROR_CASES, True),
+                                 (DECIDE_BATCH_CASES, False), (DECIDE_BATCH_ERROR_CASES, True)):
+        for case in cases if "standard" in families else ():
+            rec = record_decide_case(agent, case, expects_error)
+            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
+            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
+                          "expects_error": expects_error, "kind": "decide_batch" if "states" in case else "decide"})
 
     dump(index, os.path.join(out_dir, "index.json"))
     dump(build_repr_probe(), os.path.join(out_dir, "repr_probe.json"))

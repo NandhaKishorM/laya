@@ -793,3 +793,141 @@ CALIBRATION_LONG_CASES = [
                + QUICKSTART_STATE),
      "options": {"window": 96, "batch_size": 3, "lang": "de"}},
 ]
+
+
+# ---------------------------------------------------------------------------------------------
+# Structured decisions: `decide` / `decide_batch` over a JSON schema (or explicit questions), the values and,
+# with `return_details`, the `DecisionResult`. SDK-neutral: the Rust SDK keeps a verbatim copy.
+#
+# `schema` is a JSON schema (`questions` the explicit-questions mode, one of the two per case); `options` go to
+# `decide` / `decide_batch` verbatim (`min_confidence`, `return_details`, `max_len`, `head_max_len`, and for a batch
+# `batch_size` and `sort_by_length`). The schema covers each type: an enum with a description, a bounded
+# integer that does not start at 0, a boolean, an enum of integers, an Optional enum and a `$ref` enum whose
+# definition carries the docstring pydantic puts there (the sibling description wins).
+# ---------------------------------------------------------------------------------------------
+DECIDE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "department": {"enum": ["billing", "technical", "account"], "description": "Which department should handle this?"},
+        "urgency": {"type": "integer", "minimum": 1, "maximum": 4, "description": "How urgent is this request?"},
+        "churn_risk": {"type": "boolean", "description": "The customer threatens to cancel the account."},
+        "tier": {"enum": [1, 2, 3], "description": "Which support tier should take it?"},
+        "channel": {"$ref": "#/$defs/Channel", "description": "Which channel did this arrive on?"},
+        "owner": {"anyOf": [{"enum": ["success", "finance", "support"]}, {"type": "null"}],
+                  "description": "Who should own the follow-up?"},
+    },
+    "$defs": {"Channel": {"enum": ["email", "chat", "phone"], "description": "An enumeration."}},
+}
+
+# Scales that do not start at zero: a negative minimum and a far one. The levels are asked as "-1", "0", "1" and
+# "10", "11", "12"; the value is the minimum plus the most likely level.
+DECIDE_SCALES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "sentiment": {"type": "integer", "minimum": -1, "maximum": 1, "description": "How does the customer feel?"},
+        "priority": {"type": "integer", "minimum": 10, "maximum": 12, "description": "How high is the priority?"},
+        "angry": {"type": "boolean", "description": "The customer sounds angry."},
+    },
+}
+
+# Enums whose options are booleans or null: labelled by their JSON spelling (`true`, `false`, `null`), which is also what
+# the details report as probabilities keys.
+DECIDE_LABELS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"enum": [True, False, None], "description": "Is the request valid?"},
+        "answer": {"enum": [None, "yes", "no"], "description": "What should we reply?"},
+        "approved": {"enum": [True, False], "description": "Is it approved?"},
+    },
+}
+
+DECIDE_CASES = [
+    {"name": "decide_schema", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA},
+    {"name": "decide_schema_details", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_scales_details", "state": QUICKSTART_STATE, "schema": DECIDE_SCALES_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_labels_details", "state": QUICKSTART_STATE, "schema": DECIDE_LABELS_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_dict_state", "state": {"ticket": 4821, "message": QUICKSTART_STATE}, "schema": DECIDE_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_questions", "state": QUICKSTART_STATE, "questions": CASES[0]["questions"]},
+    {"name": "decide_questions_details", "state": QUICKSTART_STATE, "questions": CASES[0]["questions"],
+     "options": {"return_details": True}},
+    # The gate: forwarded to the prediction and applied to the result; abstained answers are null in the values and
+    # kept in the details.
+    {"name": "decide_min_confidence", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"min_confidence": 0.7, "return_details": True}},
+    {"name": "decide_min_confidence_values", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"min_confidence": 0.7}},
+    {"name": "decide_min_confidence_zero", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"min_confidence": 0.0, "return_details": True}},
+    {"name": "decide_min_confidence_map", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"min_confidence": {"choice:3-5": 0.8, "score:3-5": 0.6, "noul:2": 0.9}, "return_details": True}},
+    {"name": "decide_min_confidence_questions", "state": QUICKSTART_STATE, "questions": CASES[0]["questions"],
+     "options": {"min_confidence": 0.7}},
+    {"name": "decide_budget", "state": LONG_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"max_len": 256, "head_max_len": 96, "return_details": True}},
+]
+
+# Refusals, in the order `decide` makes them.
+DECIDE_ERROR_CASES = [
+    {"name": "decide_both", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA, "questions": CASES[0]["questions"],
+     "error_type": "ValueError"},
+    {"name": "decide_neither", "state": QUICKSTART_STATE, "error_type": "ValueError"},
+    {"name": "decide_schema_error", "state": QUICKSTART_STATE,
+     "schema": {"type": "object", "properties": {"note": {"type": "string"}}}, "error_type": "SchemaError"},
+    {"name": "decide_min_confidence_invalid", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"min_confidence": 1.5}, "error_type": "ValueError"},
+    # The threshold is validated before the schema is planned.
+    {"name": "decide_min_confidence_before_schema", "state": QUICKSTART_STATE,
+     "schema": {"type": "object", "properties": {"note": {"type": "string"}}},
+     "options": {"min_confidence": -0.5}, "error_type": "ValueError"},
+    # The schema is planned before the state is looked at.
+    {"name": "decide_schema_before_state", "state": None,
+     "schema": {"type": "object", "properties": {"note": {"type": "string"}}}, "error_type": "SchemaError"},
+    {"name": "decide_none_state", "state": None, "schema": DECIDE_SCHEMA, "error_type": "TypeError"},
+    {"name": "decide_options_exceed_head", "state": QUICKSTART_STATE, "schema": DECIDE_SCHEMA,
+     "options": {"max_len": 12}, "error_type": "ValueError"},
+]
+
+DECIDE_BATCH_CASES = [
+    {"name": "decide_batch_schema", "states": BATCH_STATES, "schema": DECIDE_SCHEMA, "options": {"batch_size": 3}},
+    {"name": "decide_batch_details", "states": BATCH_STATES[:4], "schema": DECIDE_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_batch_scales_details", "states": BATCH_MIXED_STATES, "schema": DECIDE_SCALES_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_batch_labels_details", "states": BATCH_STATES[:3], "schema": DECIDE_LABELS_SCHEMA,
+     "options": {"return_details": True}},
+    {"name": "decide_batch_questions", "states": BATCH_STATES[:4], "questions": CASES[0]["questions"]},
+    {"name": "decide_batch_questions_details", "states": BATCH_STATES[:3], "questions": CASES[0]["questions"],
+     "options": {"return_details": True}},
+    {"name": "decide_batch_sorted", "states": BATCH_SORT_STATES[:8], "schema": DECIDE_SCHEMA,
+     "options": {"batch_size": 3, "sort_by_length": True, "return_details": True}},
+    # The gate is applied to the results afterwards, not passed to predict_batch.
+    {"name": "decide_batch_min_confidence", "states": BATCH_MIXED_STATES, "schema": DECIDE_SCHEMA,
+     "options": {"batch_size": 3, "min_confidence": 0.7, "return_details": True}},
+    {"name": "decide_batch_min_confidence_values", "states": BATCH_MIXED_STATES, "schema": DECIDE_SCHEMA,
+     "options": {"batch_size": 3, "min_confidence": 0.7}},
+    {"name": "decide_batch_min_confidence_map", "states": BATCH_STATES[:5], "schema": DECIDE_SCHEMA,
+     "options": {"batch_size": 2, "min_confidence": {"default": 0.75}, "return_details": True}},
+    {"name": "decide_batch_budget", "states": BATCH_TRUNCATED_STATES, "schema": DECIDE_SCHEMA,
+     "options": {"max_len": 200, "head_max_len": 96, "return_details": True}},
+    {"name": "decide_batch_empty", "states": [], "schema": DECIDE_SCHEMA},
+    {"name": "decide_batch_empty_details", "states": [], "schema": DECIDE_SCHEMA,
+     "options": {"return_details": True, "min_confidence": 0.5}},
+]
+
+DECIDE_BATCH_ERROR_CASES = [
+    {"name": "decide_batch_both", "states": [QUICKSTART_STATE], "schema": DECIDE_SCHEMA,
+     "questions": CASES[0]["questions"], "error_type": "ValueError"},
+    {"name": "decide_batch_neither", "states": [QUICKSTART_STATE], "error_type": "ValueError"},
+    {"name": "decide_batch_schema_error", "states": [QUICKSTART_STATE],
+     "schema": {"type": "object", "properties": {"note": {"type": "string"}}}, "error_type": "SchemaError"},
+    {"name": "decide_batch_min_confidence_invalid", "states": [QUICKSTART_STATE], "schema": DECIDE_SCHEMA,
+     "options": {"min_confidence": 1.5}, "error_type": "ValueError"},
+    {"name": "decide_batch_none_state", "states": [QUICKSTART_STATE, None], "schema": DECIDE_SCHEMA,
+     "error_type": "TypeError"},
+    {"name": "decide_batch_options_exceed_head", "states": [QUICKSTART_STATE], "schema": DECIDE_SCHEMA,
+     "options": {"max_len": 12}, "error_type": "ValueError"},
+]

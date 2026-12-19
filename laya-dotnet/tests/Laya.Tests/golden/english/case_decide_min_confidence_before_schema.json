@@ -1,0 +1,19 @@
+{
+  "name": "decide_min_confidence_before_schema",
+  "kind": "decide",
+  "options": {
+    "min_confidence": -0.5
+  },
+  "details": false,
+  "state": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "note": {
+        "type": "string"
+      }
+    }
+  },
+  "error_type": "ValueError",
+  "error_message": "min_confidence must be a float in [0.0, 1.0], got -0.5"
+}

@@ -34,6 +34,7 @@ hallucinate.
 - [Long prediction](#long-prediction)
 - [Batch prediction](#batch-prediction)
 - [Hooks](#hooks)
+- [Structured decisions](#structured-decisions)
 - [Reading results](#reading-results)
 - [Confidence gating](#confidence-gating)
 - [Built-in presets](#built-in-presets)
@@ -609,6 +610,67 @@ and then `OnPredictEnd` with the group's exception. If only end hooks fail, ever
 lock is released so a hook may call the router: `OnEvict` for each checkpoint it pushed out, then `OnLoad` with `ctx.Agent`.
 `Unload` fires `OnEvict` for what it freed, and so does `Dispose` (Python's `with Router()` ends in `unload()`); `Attach` fires nothing.
 They run the defaults and the router's installed hooks only, never a call's own, with an empty `States` and `Questions`.
+## Structured decisions
+
+Python's `laya.decide` / `decide_batch`: describe the decision as a JSON schema and get the schema's values back, with no
+`QuestionSet` to write. Each property of an object schema becomes one question: an `enum` (or `const`) a choice, a
+`boolean` a noul, and a bounded `integer` (`minimum` and `maximum`, at most 10 levels) a score. `Optional` fields
+(`anyOf` / `oneOf` with a `null` branch, or `"type": ["string", "null"]`), a one-item `allOf` and local `$ref`s into
+`$defs` / `definitions` are unwrapped, so a schema exported by a typed-model library works as it is.
+
+```csharp
+var schema = JsonNode.Parse("""
+{
+  "type": "object",
+  "properties": {
+    "department":  { "enum": ["billing", "support", "sales"] },
+    "urgency":     { "type": "integer", "minimum": 1, "maximum": 3 },
+    "needs_human": { "type": "boolean" }
+  }
+}
+""")!;
+
+JsonObject values = engine.Decide(state, schema);            // {"department":"billing","urgency":2,"needs_human":true}
+DecisionResult result = engine.DecideDetailed(state, schema, questions: null);
+IReadOnlyList<JsonObject> many = engine.DecideBatch(states, schema);          // one batched call, input order
+```
+
+- **Values.** A choice comes back as the enum's own JSON value (`1`, `true`, `null` or an object, not its label), a score as
+  the integer level (the most likely level, first on a tie, plus the schema's `minimum`), a noul as `true` when its
+  probability is at least 0.5. An answer below a `MinConfidence` (see [Abstention](#abstention-minconfidence)) is `null`,
+  and a field with no usable answer is left out: an answer that names none of the field's options, a score level outside
+  the field's levels, or an answer of another type than the field's. Values are in property order, and each call returns
+  fresh nodes.
+- **Labels.** The labels a choice is asked with are the value's JSON spelling (Python's `_choice_label`): `true`, `false`
+  and `null`, and `str(v)` of any other parsed value: `1.0`, `1e+16`, `[1, 2]`. A schema is read as `json.loads` reads it,
+  so `1` is an integer and `1.0` a float; a bound written `3.0` is refused. Two values that render to one label (`1` and
+  `"1"`, or a repeated `true`) are refused too, a two-valued boolean enum included. A local `$ref` token is unescaped as
+  RFC 6901 says (`~1` is `/`, `~0` is `~`), and an `anyOf` / `oneOf` with a member that is not a schema is not an
+  `Optional` wrapper.
+- **Questions instead of a schema.** `engine.Decide(state, questions)` answers explicit questions and returns the raw
+  answers by question id (Python's `dict(answers)`). `DecideDetailed` and `DecideBatchDetailed` take either a schema or
+  questions, and exactly one of them: both or neither throws `ArgumentException` ("pass exactly one of schema= or
+  questions="). With questions `DecisionResult.Values` holds the raw answers as JSON objects (Python's `values =
+  dict(answers)`); the typed answers are in `Answers`.
+- **Details.** `DecisionResult` carries `Values`, `Confidence` (the answer's entropy-based `Confidence`), `Probabilities`
+  (a choice by label, a score by level index `"0"`, `"1"`, ..., a noul as `false` / `true`, each rounded to 4 decimals),
+  `Answers`, `Usage`, `Routing` and `AnswerConfidence` (`max(p)`, the number the gate compares; `null` where an answer
+  reports no finite one, with no fallback to `Confidence`).
+- **Options.** `Decide` takes `LayaPredictOptions` (`MinConfidence`, `Lang`, `MaxLen`, `HeadMaxLen`), `DecideBatch` takes
+  `LayaBatchOptions`. The threshold is validated first, then the schema is planned, then the state is looked at, as in
+  Python; `Decide` hands the threshold to the prediction and gates the result, and `DecideBatch` does not pass it to
+  `PredictBatch` but gates the results after.
+  The per-call hooks (`Hooks`, `OnPredictStart`, `OnPredictEnd`, `HooksRaise`, `HooksTimeout`) go to `Predict` /
+  `PredictBatch` as well, as Python forwards `hooks=` and the rest of `**predict_kwargs`; a router batch gives each state its own context.
+- **Router.** `LayaRouter.Decide` / `DecideBatch` take the routing pins (`model`, `task`, `lang`, `langGuess`) and route
+  as `Predict` / `PredictBatch` do. A batch becomes one `LayaBatchRequest` per state, each carrying the shared questions,
+  the pins and the token budgets, so states may reach different checkpoints; `BatchSize` and `SortByLength` stay
+  call-level. A schema that cannot be answered throws `LayaSchemaException` (an `ArgumentException`, Python's
+  `SchemaError`) naming the property, before anything is routed or loaded.
+- **Not ported.** `questions_from_pydantic` and `answer_to_pydantic` are Python-only: there is no pydantic here, so pass
+  the JSON schema yourself (`LayaStructured.QuestionsFromJsonSchema(schema)` returns the `QuestionSet`,
+  `LayaStructured.AnswersToJson(answers, schema)` projects answers onto the schema's values).
+  An empty property name is refused, because a `QuestionSet` id cannot be empty.
 
 ---
 
@@ -874,6 +936,8 @@ Python's `laya.Agent`.
 | `IReadOnlyList<LayaResult> PredictBatch(IReadOnlyList<object?> states, QuestionSet questions, LayaBatchOptions? options = null)` | Answers the same questions over many states in shared passes. See [Batch prediction](#batch-prediction). |
 | `LayaEngine AddHook(ILayaHook)` / `AddHooks(IEnumerable<ILayaHook>)` / `bool RemoveHook(ILayaHook)` / `IDisposable HooksInstalled(params ILayaHook[])` | Install, remove by reference, or install for a block. See [Hooks](#hooks). |
 | `IReadOnlyList<ILayaHook> Hooks`, `bool HooksRaise { get; set; }`, `bool HooksConcurrent { get; }`, `double? HooksTimeout { get; set; }` | The installed hooks and their policy. |
+| `JsonObject Decide(object? state, JsonNode schema, LayaPredictOptions? options = null)` | Answers `state` against a JSON schema and returns the schema's values. Overloads take a `QuestionSet` (raw answers); `DecideDetailed` returns a `DecisionResult`. See [Structured decisions](#structured-decisions). |
+| `IReadOnlyList<JsonObject> DecideBatch(IReadOnlyList<object?> states, JsonNode schema, LayaBatchOptions? options = null)` | The batched form, in input order; `DecideBatchDetailed` returns `DecisionResult`s. |
 | `LayaConfig Config { get; }` | The loaded checkpoint's `rl_agent_config.json`. |
 | `ModelArtifacts Artifacts { get; }` | The paths the artifacts were loaded from. |
 | `void Dispose()` | Releases the session and tokenizer. Safe to call more than once. |
@@ -1090,6 +1154,8 @@ foreach (var line in SequenceBuilder.RenderOptions(Question.Noul("Is this spam?"
 | `InvalidOperationException` | `Create` | `tokenizer.json` belongs to a different checkpoint (special-token id mismatch). |
 | `OnnxRuntimeException` | `Create` | ORT couldn't load the graph, or the requested execution provider isn't installed. |
 | `ArgumentException` | `Predict` | Empty `QuestionSet`, or a question whose options can't fit in `HeadMaxLen`. |
+| `LayaSchemaException` (an `ArgumentException`) | `LayaStructured.*`, `Decide*` | The JSON schema is outside the supported subset (a free string, an array, a nested object, an unbounded integer, a duplicate label, more than 32 properties or options, a `$ref` cycle, ...); the message names the property. |
+| `ArgumentException` | `Decide*` | Both or neither of a schema and questions were passed, or the threshold is invalid. |
 | `ArgumentException` | `Question.*`, `QuestionSet` | Duplicate choice label or question id, no options or levels, empty id. |
 | `System.Text.Json.JsonException` | `Predict` | State contains a value with no JSON equivalent (a POCO, for example), or a circular reference. |
 | `ObjectDisposedException` | `Predict` | The engine has been disposed. |
@@ -1240,9 +1306,12 @@ disclaimer, signature and reply-header rules, including Portuguese, Spanish and 
   (`lang_temperatures`, with per-call `lang`) are ported (see "Abstention" and "Per-language temperatures" above).
   Calibration files and histogram binning (`calibration=` / `load_calibration`) are ported too (see "Calibration files and
   histogram binning" above); fitting and saving one (`fit_binning`, `save_calibration`) is not.
-- **Other Python-only APIs are not ported:** question option ordering and digest controls, `OptionStabilityHook`, and hooks on
-  `Decide`. Engine and router hooks are ported (see [Hooks](#hooks)). Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` /
-  `RouteBatch`), and so are the router `diagnostics` sink (`LayaBatchDiagnostics`) and the language `explain` diagnostics.
+- **Structured decisions (Python 0.5.12)** are ported for JSON schemas: `Decide`, `DecideBatch`, `LayaStructured` and
+  `DecisionResult` (see "Structured decisions"). The typed-model helpers are Python-only.
+- **Other Python-only APIs are not ported:** question option ordering and digest controls, and `OptionStabilityHook`. Engine and
+  router hooks are ported (see [Hooks](#hooks)), and `Decide` / `DecideBatch` forward the per-call hooks to `Predict` / `PredictBatch`
+  as Python's `decide` forwards `hooks=`. Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` / `RouteBatch`), and so are the
+  router `diagnostics` sink (`LayaBatchDiagnostics`) and the language `explain` diagnostics.
 - **Usage diagnostics:** Python's `state_tokens`, `truncated`, `state_tokens_dropped`, `truncated_questions`
   and `options` are reported by `Predict`, `PredictBatch` and `PredictLong`, as Python's `system_one` is
   `predict_batch([state])`.
@@ -1258,6 +1327,12 @@ Where this SDK deliberately does not match the Python reference, so nobody has t
   Python then slices from the end, which this port does not support. Python loads such a checkpoint and fails later. The
   related corner: a small *fractional* `head_max_len` that Python happens to survive (roughly up to 8 plus 4 per option)
   is refused here too.
+- **Structured decisions take a JSON schema only.** `questions_from_pydantic` and `answer_to_pydantic` are Python-only (no
+  pydantic here). A pydantic model is not accepted, so the "expected a JSON schema dict or a pydantic model" text of
+  `decide` is kept for a schema that is not an object. Python's `dict(answers)` for `decide(questions=...)` is
+  `IReadOnlyDictionary<string, Answer>`, and `DecisionResult.Values` holds each answer as a JSON object in Python's answer
+  shape for a questions-mode result. An empty property name cannot become a question id. A non-array `anyOf` / `oneOf` is
+  a `LayaSchemaException` ("unsupported schema"), as in Python.
 - **`LangTemperatures` is a typed table.** Python also refuses a key that is not a string, an entry or
   `temperature_by_options` that is not a mapping, and a `temperature` that is not a list; a typed table cannot hold
   those, so only the three-value check (and the inherited-list check) remains. A warning prints a float the way Python

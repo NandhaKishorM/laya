@@ -49,6 +49,10 @@ from golden_cases import (  # noqa: E402
     CALIBRATION_CASES,
     CALIBRATION_LONG_CASES,
     CASES,
+    DECIDE_BATCH_CASES,
+    DECIDE_BATCH_ERROR_CASES,
+    DECIDE_CASES,
+    DECIDE_ERROR_CASES,
     ERROR_CASES,
     LANG_BATCH_CASES,
     LANG_BATCH_ERROR_CASES,
@@ -64,6 +68,7 @@ from golden_cases import (  # noqa: E402
 import hashing_embedder  # noqa: E402
 
 from laya.agent import Agent, _fix_tokenizer_config  # noqa: E402
+from laya.structured import DecisionResult, SchemaError  # noqa: E402
 from laya.common import (  # noqa: E402
     QTYPES,
     build_sequence,
@@ -588,6 +593,59 @@ def record_batch_case(agent: Agent, case: dict, expects_error: bool = False) -> 
     return rec
 
 
+def decision_payload(item):
+    """A `decide` result as JSON: the values or raw answers as they are, a DecisionResult as its fields."""
+    if isinstance(item, DecisionResult):
+        return {"values": item.values, "confidence": item.confidence, "probabilities": item.probabilities,
+                "answer_confidence": item.answer_confidence, "answers": item.answers, "usage": item.usage}
+    return item
+
+
+def record_decide_case(agent: Agent, case: dict, expects_error: bool = False) -> dict:
+    """Run the genuine ONNXAgent.decide / decide_batch, sharing the already verified session/tokenizer.
+
+    A case with `states` is a batch (`decide_batch`), one with `state` a single decision.
+    """
+    from laya.onnx_agent import ONNXAgent
+
+    onnx = ONNXAgent.__new__(ONNXAgent)
+    onnx.cfg, onnx.tok, onnx.session = agent.cfg, agent.tok, agent.model.sess
+    onnx.temperature = agent.temperature
+    onnx.temperature_by_options = agent.temperature_by_options
+    onnx.hooks = []
+    onnx.model_id = "golden"
+    with_lang_temperatures(onnx, case)
+    with_calibration(onnx, case)
+    batch = "states" in case
+    options = case.get("options") or {}
+    rec = {"name": case["name"], "kind": "decide_batch" if batch else "decide",
+           "options": options, "details": bool(options.get("return_details"))}
+    rec["states" if batch else "state"] = case["states" if batch else "state"]
+    for key in ("schema", "questions"):
+        if key in case:
+            rec[key] = case[key]
+
+    def run():
+        kwargs = dict(options, questions=case.get("questions"))
+        if batch:
+            return onnx.decide_batch(case["states"], case.get("schema"), **kwargs)
+        return onnx.decide(case["state"], case.get("schema"), **kwargs)
+
+    if expects_error:
+        expected = {"TypeError": TypeError, "ValueError": ValueError, "SchemaError": SchemaError}[case["error_type"]]
+        try:
+            run()
+        except expected as e:
+            if type(e).__name__ != case["error_type"]:
+                raise
+            rec.update(error_type=case["error_type"], error_message=str(e))
+            return rec
+        raise SystemExit("decide case %r was expected to raise %s but did not" % (case["name"], case["error_type"]))
+    result = run()
+    rec["result"] = [decision_payload(r) for r in result] if batch else decision_payload(result)
+    return rec
+
+
 def dump(obj, path: str):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2, sort_keys=False)
@@ -747,9 +805,19 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": False, "kind": "long"})
+    # Structured decisions (`decide`, `decide_batch`) through the real agent, appended last for the same reason.
+    # The `kind` is the record's own: decide or decide_batch.
+    for cases, expects_error in ((DECIDE_CASES, False), (DECIDE_ERROR_CASES, True),
+                                 (DECIDE_BATCH_CASES, False), (DECIDE_BATCH_ERROR_CASES, True)):
+        for case in cases:
+            rec = record_decide_case(agent, case, expects_error)
+            dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
+            index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
+                          "expects_error": expects_error, "kind": rec["kind"]})
     with_calibration(agent, {})
 
     dump(index, os.path.join(out_dir, "index.json"))
+
     print("done: %d cases -> %s" % (len(index), out_dir))
     return 0
 

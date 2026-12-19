@@ -21,7 +21,7 @@ goldens: 0.5.12).
   reaches the caller or warns under `HooksRaise = false` (the original error carries the hook's own in
   `Data["laya.hook_error"]`), `HooksTimeout` runs each hook on its own thread, and `PredictLong` fires the hooks once with every
   window as a state, answers a document from a start hook's `Skip` with `Usage.Windows == 0`, and refuses a start hook that shrinks
-  the room after the windows were sized. `Decide` hooks and `OptionStabilityHook` are not ported yet. The hook cases Python recorded in
+  the room after the windows were sized. `OptionStabilityHook` is not ported yet; `Decide` and `DecideBatch` hand the per-call hooks to `Predict` / `PredictBatch`, as Python's `decide` does. The hook cases Python recorded in
   `laya-java/fixtures/hooks.json` are replayed without a checkpoint.
 - Hooks on the router, ported from Python `Router.route`, `load`, `unload`, `predict`, `predict_long`, `route_batch` and
   `predict_batch` (0.5.12, including the router hooks closed on failure of #1558): `LayaRouterOptions.Hooks`, `OnPredictStart`,
@@ -37,6 +37,19 @@ goldens: 0.5.12).
   the router already ran. `LayaRouterOptions.EngineOptions` refuses hooks, as Python refuses them in `agent_kwargs`. The route and
   route-batch hook cases Python recorded in `laya-go/fixtures/go_extra.json` are replayed without a checkpoint. Existing
   signatures are unchanged.
+- Structured decisions, ported from Python 0.5.12 `laya.structured` (`decide`, `decide_batch`, `questions_from_json_schema`,
+  `answers_to_json`) for JSON schemas: `LayaEngine` and `LayaRouter` `Decide`, `DecideBatch`, `DecideDetailed` and
+  `DecideBatchDetailed` (a schema, or explicit questions, and exactly one of them), `LayaStructured.QuestionsFromJsonSchema` /
+  `AnswersToJson` (with `MaxProperties`, `MaxOptions`, `MaxScoreLevels`), `DecisionResult` (values, confidence, probabilities,
+  answers, usage, routing and `AnswerConfidence`, which is `null` for a non-finite one and never falls back to `Confidence`) and
+  `LayaSchemaException` (Python's `SchemaError`, an `ArgumentException`). The subset, the choice labels (the value's JSON
+  spelling: `true`, `false`, `null`, else `str(v)` of the parsed value), the error texts, the `min_confidence` gate (forwarded by `Decide`, applied after by `DecideBatch`) and the
+  router's one-request-per-state batch follow Python. `questions_from_pydantic` and `answer_to_pydantic` are Python-only.
+  Additive: no existing signature changes.
+  Follows Python 0.6.0 (b01d0a13): a score field is projected from the level indices the answer reports (the keys that are
+  canonical integers; first greatest wins), so a choice answer whose labels are not integers on a score field projects nothing.
+  Follows Python 0.6.0 (#1697): a non-finite noul, score or probability weight leaves its field out of `AnswersToJson`
+  (any non-finite weight omits the whole score field), and `DecisionResult` reports a non-finite confidence or noul as `0.0`.
 - `LayaEngine.PredictBatch` (`ILayaBatchPredictor`), `LayaBatchOptions` (`BatchSize`, `SortByLength`),
   `LayaRouter.PredictBatch` and `LayaRouter.RouteBatch` over `LayaBatchRequest`, ported from Python
   `ONNXAgent.predict_batch` and `Router.predict_batch` / `route_batch`: shared forward passes, `batch_size`

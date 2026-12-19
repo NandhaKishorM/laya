@@ -1,0 +1,780 @@
+{
+  "name": "decide_batch_scales_details",
+  "kind": "decide_batch",
+  "options": {
+    "return_details": true
+  },
+  "details": true,
+  "states": [
+    "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    {
+      "subject": "Double charged on invoice 88213",
+      "body": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+    },
+    [
+      {
+        "role": "user",
+        "content": "Hi, I need help with my invoice."
+      },
+      {
+        "role": "assistant",
+        "content": "Of course, what is wrong?"
+      },
+      {
+        "role": "user",
+        "content": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+      }
+    ],
+    "",
+    "Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    "Thanks, that is all sorted now.",
+    {
+      "notes": "Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. ",
+      "message": "Please cancel my account today."
+    },
+    "Mein Konto wurde zweimal belastet. Bitte erstatten Sie den Betrag."
+  ],
+  "schema": {
+    "type": "object",
+    "properties": {
+      "sentiment": {
+        "type": "integer",
+        "minimum": -1,
+        "maximum": 1,
+        "description": "How does the customer feel?"
+      },
+      "priority": {
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 12,
+        "description": "How high is the priority?"
+      },
+      "angry": {
+        "type": "boolean",
+        "description": "The customer sounds angry."
+      }
+    }
+  },
+  "result": [
+    {
+      "values": {
+        "sentiment": -1,
+        "priority": 12,
+        "angry": true
+      },
+      "confidence": {
+        "sentiment": 0.2156,
+        "priority": 0.2005,
+        "angry": 0.7896
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.5513,
+          "1": 0.0586,
+          "2": 0.3901
+        },
+        "priority": {
+          "0": 0.0787,
+          "1": 0.3329,
+          "2": 0.5884
+        },
+        "angry": {
+          "false": 0.2104,
+          "true": 0.7896
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.5513,
+        "priority": 0.5884,
+        "angry": 0.7896
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 0.8389,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.5513,
+            "1": 0.0586,
+            "2": 0.3901
+          },
+          "confidence": 0.2156,
+          "answer_confidence": 0.5513,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 1.5097,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.0787,
+            "1": 0.3329,
+            "2": 0.5884
+          },
+          "confidence": 0.2005,
+          "answer_confidence": 0.5884,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.7896,
+          "confidence": 0.7896,
+          "answer_confidence": 0.7896,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 259,
+        "output_tokens": 0,
+        "state_tokens": 57,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": 1,
+        "priority": 12,
+        "angry": true
+      },
+      "confidence": {
+        "sentiment": 0.2943,
+        "priority": 0.2727,
+        "angry": 0.7489
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.2751,
+          "1": 0.052,
+          "2": 0.6729
+        },
+        "priority": {
+          "0": 0.0717,
+          "1": 0.2502,
+          "2": 0.6781
+        },
+        "angry": {
+          "false": 0.2511,
+          "true": 0.7489
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.6729,
+        "priority": 0.6781,
+        "angry": 0.7489
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 1.3977,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.2751,
+            "1": 0.052,
+            "2": 0.6729
+          },
+          "confidence": 0.2943,
+          "answer_confidence": 0.6729,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 1.6064,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.0717,
+            "1": 0.2502,
+            "2": 0.6781
+          },
+          "confidence": 0.2727,
+          "answer_confidence": 0.6781,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.7489,
+          "confidence": 0.7489,
+          "answer_confidence": 0.7489,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 316,
+        "output_tokens": 0,
+        "state_tokens": 76,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": 1,
+        "priority": 12,
+        "angry": true
+      },
+      "confidence": {
+        "sentiment": 0.3835,
+        "priority": 0.3304,
+        "angry": 0.7174
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.2014,
+          "1": 0.0456,
+          "2": 0.753
+        },
+        "priority": {
+          "0": 0.0587,
+          "1": 0.2203,
+          "2": 0.721
+        },
+        "angry": {
+          "false": 0.2826,
+          "true": 0.7174
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.753,
+        "priority": 0.721,
+        "angry": 0.7174
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 1.5516,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.2014,
+            "1": 0.0456,
+            "2": 0.753
+          },
+          "confidence": 0.3835,
+          "answer_confidence": 0.753,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 1.6622,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.0587,
+            "1": 0.2203,
+            "2": 0.721
+          },
+          "confidence": 0.3304,
+          "answer_confidence": 0.721,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.7174,
+          "confidence": 0.7174,
+          "answer_confidence": 0.7174,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 418,
+        "output_tokens": 0,
+        "state_tokens": 110,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": 0,
+        "priority": 11,
+        "angry": false
+      },
+      "confidence": {
+        "sentiment": 0.0555,
+        "priority": 0.0115,
+        "angry": 0.6503
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.1792,
+          "1": 0.4349,
+          "2": 0.3858
+        },
+        "priority": {
+          "0": 0.3394,
+          "1": 0.3945,
+          "2": 0.266
+        },
+        "angry": {
+          "false": 0.6503,
+          "true": 0.3497
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.4349,
+        "priority": 0.3945,
+        "angry": 0.6503
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 1.2066,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.1792,
+            "1": 0.4349,
+            "2": 0.3858
+          },
+          "confidence": 0.0555,
+          "answer_confidence": 0.4349,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 0.9266,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.3394,
+            "1": 0.3945,
+            "2": 0.266
+          },
+          "confidence": 0.0115,
+          "answer_confidence": 0.3945,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.3497,
+          "confidence": 0.6503,
+          "answer_confidence": 0.6503,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 88,
+        "output_tokens": 0,
+        "state_tokens": 0,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": -1,
+        "priority": 12,
+        "angry": true
+      },
+      "confidence": {
+        "sentiment": 0.334,
+        "priority": 0.2631,
+        "angry": 0.779
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.7168,
+          "1": 0.0525,
+          "2": 0.2307
+        },
+        "priority": {
+          "0": 0.0967,
+          "1": 0.2116,
+          "2": 0.6917
+        },
+        "angry": {
+          "false": 0.221,
+          "true": 0.779
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.7168,
+        "priority": 0.6917,
+        "angry": 0.779
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 0.5138,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.7168,
+            "1": 0.0525,
+            "2": 0.2307
+          },
+          "confidence": 0.334,
+          "answer_confidence": 0.7168,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 1.595,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.0967,
+            "1": 0.2116,
+            "2": 0.6917
+          },
+          "confidence": 0.2631,
+          "answer_confidence": 0.6917,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.779,
+          "confidence": 0.779,
+          "answer_confidence": 0.779,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 475,
+        "output_tokens": 0,
+        "state_tokens": 129,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": 1,
+        "priority": 12,
+        "angry": false
+      },
+      "confidence": {
+        "sentiment": 0.3013,
+        "priority": 0.0282,
+        "angry": 0.9593
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.0368,
+          "1": 0.3167,
+          "2": 0.6465
+        },
+        "priority": {
+          "0": 0.296,
+          "1": 0.2539,
+          "2": 0.4502
+        },
+        "angry": {
+          "false": 0.9593,
+          "true": 0.0407
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.6465,
+        "priority": 0.4502,
+        "angry": 0.9593
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 1.6097,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.0368,
+            "1": 0.3167,
+            "2": 0.6465
+          },
+          "confidence": 0.3013,
+          "answer_confidence": 0.6465,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 1.1542,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.296,
+            "1": 0.2539,
+            "2": 0.4502
+          },
+          "confidence": 0.0282,
+          "answer_confidence": 0.4502,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.0407,
+          "confidence": 0.9593,
+          "answer_confidence": 0.9593,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 112,
+        "output_tokens": 0,
+        "state_tokens": 8,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": -1,
+        "priority": 10,
+        "angry": false
+      },
+      "confidence": {
+        "sentiment": 0.3563,
+        "priority": 0.0021,
+        "angry": 0.535
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.765,
+          "1": 0.1077,
+          "2": 0.1273
+        },
+        "priority": {
+          "0": 0.3602,
+          "1": 0.3349,
+          "2": 0.3049
+        },
+        "angry": {
+          "false": 0.535,
+          "true": 0.465
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.765,
+        "priority": 0.3602,
+        "angry": 0.535
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 0.3622,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.765,
+            "1": 0.1077,
+            "2": 0.1273
+          },
+          "confidence": 0.3563,
+          "answer_confidence": 0.765,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 0.9447,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.3602,
+            "1": 0.3349,
+            "2": 0.3049
+          },
+          "confidence": 0.0021,
+          "answer_confidence": 0.3602,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.465,
+          "confidence": 0.535,
+          "answer_confidence": 0.535,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 280,
+        "output_tokens": 0,
+        "state_tokens": 64,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "sentiment": 1,
+        "priority": 11,
+        "angry": false
+      },
+      "confidence": {
+        "sentiment": 0.1389,
+        "priority": 0.0013,
+        "angry": 0.6771
+      },
+      "probabilities": {
+        "sentiment": {
+          "0": 0.1441,
+          "1": 0.2702,
+          "2": 0.5857
+        },
+        "priority": {
+          "0": 0.3444,
+          "1": 0.347,
+          "2": 0.3086
+        },
+        "angry": {
+          "false": 0.6771,
+          "true": 0.3229
+        }
+      },
+      "answer_confidence": {
+        "sentiment": 0.5857,
+        "priority": 0.347,
+        "angry": 0.6771
+      },
+      "answers": {
+        "sentiment": {
+          "type": "score",
+          "score": 1.4416,
+          "legend": {
+            "0": "-1",
+            "1": "0",
+            "2": "1"
+          },
+          "probabilities": {
+            "0": 0.1441,
+            "1": 0.2702,
+            "2": 0.5857
+          },
+          "confidence": 0.1389,
+          "answer_confidence": 0.5857,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "priority": {
+          "type": "score",
+          "score": 0.9642,
+          "legend": {
+            "0": "10",
+            "1": "11",
+            "2": "12"
+          },
+          "probabilities": {
+            "0": 0.3444,
+            "1": 0.347,
+            "2": 0.3086
+          },
+          "confidence": 0.0013,
+          "answer_confidence": 0.347,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "angry": {
+          "type": "noul",
+          "noul": 0.3229,
+          "confidence": 0.6771,
+          "answer_confidence": 0.6771,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 154,
+        "output_tokens": 0,
+        "state_tokens": 22,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    }
+  ]
+}

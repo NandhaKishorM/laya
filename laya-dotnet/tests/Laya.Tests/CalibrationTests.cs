@@ -106,6 +106,25 @@ public sealed class CalibrationTests
         Assert.Equal(0.465, Calibration.AnswerConfidence(urgency, 4), 12);
     }
 
+    [Theory]
+    [InlineData(new[] { double.NaN, double.NaN, double.NaN }, 3)]
+    [InlineData(new[] { double.NaN, 0.2, 0.7 }, 3)]
+    [InlineData(new[] { 0.2, double.NaN, 0.7 }, 3)]
+    [InlineData(new[] { 0.2, 0.7, double.NaN }, 3)]
+    [InlineData(new[] { double.NaN }, 1)]
+    public void AnswerConfidenceIsNaNWhenAnyOfTheFirstKIsNaN(double[] p, int k) =>
+        Assert.True(double.IsNaN(Calibration.AnswerConfidence(p, k)));
+
+    [Fact]
+    public void AnswerConfidenceIgnoresANaNBeyondTheOptionCount() =>
+        Assert.Equal(0.7, Calibration.AnswerConfidence([0.2, 0.7, double.NaN], 2));
+
+    [Theory]
+    [InlineData(-0.5, 0.0)]
+    [InlineData(1.5, 1.0)]
+    public void AnswerConfidenceStillClampsToUnitInterval(double value, double expected) =>
+        Assert.Equal(expected, Calibration.AnswerConfidence([value, value], 2));
+
     [Fact]
     public void AnswerConfidenceIgnoresPaddingBeyondTheOptionCount()
     {

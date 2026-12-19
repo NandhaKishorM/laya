@@ -84,7 +84,7 @@ goldens: 0.5.12).
   `ValueError` text. `PredictLong` takes none, as in Python. Existing signatures are unchanged.
 - Behaviour change, to match Python (`system_one` is `predict_batch([state])`): `LayaEngine.Predict` and
   `LayaRouter.Predict` / `PredictLong` refuse a null state with `ArgumentNullException` carrying Python's
-  text (`state must not be None; pass a string, dict, or list`) instead of answering the text `"null"`,
+  text (`state must not be None; pass a string, dict, or list`; the router's ends `(or image=, audio=, video=)`) instead of answering the text `"null"`,
   and `LayaEngine.Predict` with an empty `QuestionSet` returns an empty answer set with zero usage instead
   of throwing. `LayaEngine.Predict` now reports the usage diagnostics too, as `PredictBatch([state])[0]` does. An unknown model name now carries Python's exact message.
 - `LangGuess` (a language code or a callback of the state), Python's `lang_guess`: per call through new
@@ -111,6 +111,7 @@ goldens: 0.5.12).
 
 ### Fixed
 
+- `Calibration.AnswerConfidence` returns NaN when any of the first `k` probabilities is NaN, like numpy's `max` in Python `answer_confidence`, instead of skipping it.
 - Language detection: a line or state written in capitals is no longer named a language on acronym-shaped
   evidence (`MON DES EST LA`, `STORES LOS ANGELES LAS VEGAS`), as Python's `_shouted` rules; combining
   marks count with their script only when they have a combining class, so Devanagari matras read as the
@@ -132,10 +133,11 @@ goldens: 0.5.12).
   Windows install it would use the ANSI code page; the two agree on ASCII files).
 - Config and detection follow Python's loader for the cases the review found: JSON errors carry Python's exact text
   (`Expecting value: line L column C (char P)`, the integer-digit limit text), nesting up to CPython's limit loads,
-  config files are read in text mode so CRLF and a lone CR count as one newline; `temperature` is iterated as Python
-  does (a string yields its characters, a dict its keys, a number or null raises `TypeError`), `temperature_by_options`
-  must be a mapping (`AttributeError`), `option_layout` other than `sequential` is refused, a `temperature` list shorter
-  than three fails at the first prediction that needs the missing entry (`IndexError`), and a wrong-typed `max_len` /
+  config files are read in text mode so CRLF and a lone CR count as one newline; `temperature` must be a list of
+  three (`ValueError: Incompatible model: ... temperature must be a list of 3 floats, got ...`, naming the checkpoint
+  directory), `temperature_by_options` must be a mapping (`AttributeError`), `option_layout` other than
+  `sequential` is refused (`parallel` as unsupported by the ONNX runtime, any other value as not one of `sequential,
+  parallel`, as Python 0.6.0 does; `LayaConfig.Parse(json, model)` names the model), and a wrong-typed `max_len` /
   `head_max_len` is refused when the config is loaded, with the `TypeError` text Python raises at the first prediction
   (a float, string, null, list or object; a negative integer is refused with its own message); integers `>= 0` and
   booleans are accepted. See "Differences from Python" in the README. `str.lower()` is exact (final sigma,

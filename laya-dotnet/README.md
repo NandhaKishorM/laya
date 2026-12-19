@@ -363,7 +363,7 @@ IReadOnlyList<LayaResult> results = engine.PredictBatch(
 - An empty `states` list returns an empty list and never looks at the questions. An empty
   `QuestionSet` gives each state an empty answer set with zero usage. A null state throws
   `ArgumentNullException` (`state must not be None; pass a string, dict, or list`, the text Python's `TypeError`
-  carries, as `Predict` and `PredictLong` now do too); a question whose options
+  carries, as `Predict` and `PredictLong` now do too; the router's text ends `(or image=, audio=, video=)`, as Python's router does); a question whose options
   cannot fit the head budget throws `ArgumentException`, as `Predict` does. States are encoded and run a
   window at a time, so an unanswerable state fails after the earlier windows have run, as in Python.
 - Each result carries the usage diagnostics Python's ONNX path reports (`StateTokens`,
@@ -958,7 +958,7 @@ The contents of `rl_agent_config.json`. Missing keys fall back to the same defau
 | `string? Encoder` | The encoder the checkpoint was trained on. For information only. |
 | `int MaxLen` | Total sequence budget, in tokens (1024 on multilingual). |
 | `int HeadMaxLen` | Budget for instructions plus all option fragments (256 on multilingual). |
-| `IReadOnlyList<double> Temperature` | Per-question-type temperature `[choice, score, noul]`, clamped; the entries of the config as written (a list shorter than three fails at the prediction that needs the missing one, as Python does). |
+| `IReadOnlyList<double> Temperature` | Per-question-type temperature `[choice, score, noul]`, clamped; the three entries of the config (a `temperature` that is not a list of three is refused at load, as Python does). |
 | `IReadOnlyDictionary<string, double> TemperatureByOptions` | Per-bucket temperature, clamped. Keys look like `choice:3-5` (buckets `2`, `3-5`, `6-10`, `11+`). |
 | `IReadOnlyList<double> TemperatureRaw` / `TemperatureByOptionsRaw` | What the checkpoint shipped, before clamping, as numbers (a value that is not a number reads `NaN`). |
 | `IReadOnlyList<object?> TemperatureRawValues` / `IReadOnlyDictionary<string, object?> TemperatureByOptionsRawValues` | The same entries as the JSON held them (`long`, `double`, `string`, `bool`, `null`, list). |

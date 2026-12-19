@@ -117,7 +117,8 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
         // onnx_agent.py:249: resolved against the checkpoint's own temperature list, between reading it and warning about it.
         IReadOnlyDictionary<string, ResolvedLangTemperature> langTemperatures = new Dictionary<string, ResolvedLangTemperature>();
         var config = LayaConfig.Load(artifacts.ConfigPath, loaded =>
-            langTemperatures = LangTemperatures.Resolve(options.LangTemperatures, loaded.TemperatureSource, loaded.Temperature));
+            langTemperatures = LangTemperatures.Resolve(options.LangTemperatures, loaded.TemperatureSource, loaded.Temperature),
+            artifacts.Directory);
 
         // When the checkpoint was resolved via a checkpoint-aware path (LAYA_ONNX_ROOT, cache,
         // or download), validate that the artifact's encoder agrees. A mismatch here means the

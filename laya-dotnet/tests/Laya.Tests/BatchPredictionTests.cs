@@ -418,7 +418,7 @@ public sealed class BatchPredictionTests
 
     // ── Python's refusals and texts ───────────────────────────────────────────
 
-    private const string NullStateText = "state must not be None; pass a string, dict, or list";
+    private const string NullStateText = "state must not be None; pass a string, dict, or list (or image=, audio=, video=)";
 
     [Fact]
     public void RouterPredictRefusesANullStateBeforeAnythingElse()

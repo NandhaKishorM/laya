@@ -224,8 +224,8 @@ jobs:
             families: standard
             layout: fused
             layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only --filter-not-trait Family=batch --filter-not-trait Family=long
-            min-passed: 220
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
+            min-passed: 300
             timeout: 45
           - name: typed-decisions-split
             cache: typed-decisions
@@ -260,8 +260,8 @@ jobs:
             families: standard
             layout: fused
             layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-trait Layout=split-only --filter-not-trait Family=batch --filter-not-trait Family=long
-            min-passed: 250
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-trait Layout=split-only --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
+            min-passed: 320
             timeout: 45
           - name: english-split
             cache: english

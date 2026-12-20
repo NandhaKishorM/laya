@@ -204,8 +204,8 @@ jobs:
             cache: typed-decisions
             checkpoints: typed-decisions
             families: batch
-            layout: fused
-            layouts: fused
+            layout: all
+            layouts: ""
             filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=batch
             min-passed: 80
             timeout: 45
@@ -213,35 +213,26 @@ jobs:
             cache: typed-decisions
             checkpoints: typed-decisions
             families: long
-            layout: fused
-            layouts: fused
+            layout: all
+            layouts: ""
             filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=long
-            min-passed: 16
+            min-passed: 18
             timeout: 45
           - name: typed-decisions-rest
             cache: typed-decisions
             checkpoints: typed-decisions
             families: standard
-            layout: fused
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
-            min-passed: 300
-            timeout: 45
-          - name: typed-decisions-split
-            cache: typed-decisions
-            checkpoints: typed-decisions
-            families: split
             layout: all
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 30
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
+            min-passed: 320
+            timeout: 45
           - name: english-batch
             cache: english
             checkpoints: english
             families: batch
-            layout: fused
-            layouts: fused
+            layout: all
+            layouts: ""
             filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=batch
             min-passed: 80
             timeout: 45
@@ -249,28 +240,46 @@ jobs:
             cache: english
             checkpoints: english
             families: long
-            layout: fused
-            layouts: fused
+            layout: all
+            layouts: ""
             filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=long
-            min-passed: 16
+            min-passed: 18
             timeout: 45
           - name: english-rest
             cache: english
             checkpoints: english
             families: standard
-            layout: fused
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-trait Layout=split-only --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
-            min-passed: 320
-            timeout: 45
-          - name: english-split
-            cache: english
-            checkpoints: english
-            families: split
             layout: all
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
+            min-passed: 340
+            timeout: 45
+          - name: multilingual-batch
+            cache: multilingual
+            checkpoints: multilingual
+            families: batch
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=batch
+            min-passed: 80
+            timeout: 30
+          - name: multilingual-long
+            cache: multilingual
+            checkpoints: multilingual
+            families: long
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=long
+            min-passed: 18
+            timeout: 30
+          - name: multilingual-rest
+            cache: multilingual
+            checkpoints: multilingual
+            families: standard
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
+            min-passed: 400
             timeout: 30
           # The router end-to-end tests load english and multilingual side by side (fused only,
           # reading only the two sample_app cases).
@@ -282,24 +291,6 @@ jobs:
             layouts: ""
             filter: --filter-class Laya.Tests.RouterEndToEndTests
             min-passed: 1
-            timeout: 30
-          - name: multilingual-fused
-            cache: multilingual
-            checkpoints: multilingual
-            families: ""
-            layout: fused
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 430
-            timeout: 40
-          - name: multilingual-split
-            cache: multilingual
-            checkpoints: multilingual
-            families: split
-            layout: all
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
             timeout: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

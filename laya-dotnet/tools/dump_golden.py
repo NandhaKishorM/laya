@@ -114,21 +114,9 @@ CHECKPOINTS = {
 # Case families, selectable with --family. `batch` and `long` are the SUCCESS cases that replay
 # predict_batch / predict_long, the two slow replays; `standard` is everything else, every error
 # case included (batch and long errors are refused before any forward pass, so they are cheap).
-# `split` records only the 10-case SplitLayoutSubset; `router` records only the 2 sample_app cases.
+# `router` records only the 2 sample_app cases read by RouterEndToEndTests.
 FAMILIES = ("standard", "batch", "long")
-SELECTABLE_FAMILIES = FAMILIES + ("split", "router")
-SPLIT_SUBSET_NAMES = frozenset({
-    "quickstart",
-    "dict_state",
-    "list_state",
-    "single_option",
-    "many_options",
-    "batch_one_state",
-    "batch_sort_partial_window",
-    "batch_sorted",
-    "long_punctuation",
-    "long_list",
-})
+SELECTABLE_FAMILIES = FAMILIES + ("router",)
 ROUTER_CASE_NAMES = frozenset({"sample_app_english", "sample_app_hindi"})
 
 
@@ -912,12 +900,10 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
     index = []
 
     def wanted_case(family, expects_error, name):
-        """Errors are always `standard`; success cases belong to their family, plus `split`/`router` subsets."""
+        """Errors are always `standard`; success cases belong to their family, plus `router` subset."""
         if expects_error:
             return "standard" in families
         if family in families:
-            return True
-        if "split" in families and name in SPLIT_SUBSET_NAMES:
             return True
         if "router" in families and name in ROUTER_CASE_NAMES:
             return True
@@ -1169,8 +1155,8 @@ def main() -> int:
         help=(
             "Record only these families of cases (repeatable; default: all). batch and long are the "
             "success cases that replay predict_batch / predict_long; standard is everything else, "
-            "every error case included; split records only the SplitLayoutSubset; router records "
-            "only the two sample_app cases. Case files of unrecorded families are removed."
+            "every error case included; router records only the two sample_app cases. Case files of "
+            "unrecorded families are removed."
         ),
     )
     args = ap.parse_args()

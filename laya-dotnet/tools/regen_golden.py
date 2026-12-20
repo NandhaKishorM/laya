@@ -88,7 +88,8 @@ FUSED_FILES = [
     "fixtures.npz",
 ]
 SPLIT_FILES = ["encoder.onnx", "head.onnx", "rl_agent_config.json", "tokenizer.json"]
-FAMILIES = ["standard", "batch", "long", "split", "router"]
+FAMILIES = ["standard", "batch", "long"]
+SELECTABLE_FAMILIES = FAMILIES + ["router"]
 LAYOUTS = ["all", "fused", "split"]
 
 
@@ -249,7 +250,7 @@ def export_split(name: str, root: str, model_dir: str, stamp: str, env: dict):
 
 def family_args(families) -> list:
     """The dump_golden.py arguments that select `families` (none: record all of them)."""
-    return [a for family in FAMILIES if family in (families or ()) for a in ("--family", family)]
+    return [a for family in SELECTABLE_FAMILIES if family in (families or ()) for a in ("--family", family)]
 
 
 def regen_checkpoint(name: str, root: str, revision: str, force: bool, families=None, layout: str = "all"):
@@ -311,7 +312,7 @@ def main() -> int:
     ap.add_argument(
         "--family",
         action="append",
-        choices=FAMILIES,
+        choices=SELECTABLE_FAMILIES,
         help="Record only these families of golden cases (repeatable; default: all).",
     )
     ap.add_argument(

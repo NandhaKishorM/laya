@@ -684,6 +684,24 @@ with torch.inference_mode():
     a = _cast_agent()
     check("cast/a model loaded under inference_mode runs itself", a._forward_model(True) is a.model, True)
 
+# Another agent's OOM can clear this agent's copy while its own OOM fallback is reading it.
+twin = torch.nn.Linear(2, 2)
+
+
+def _racy_cast(agent):
+    if agent.cpu_fallback_count and not agent.__dict__.get("_seen"):
+        agent.__dict__["_seen"] = True
+        return (None, twin)
+    return None
+
+
+racy = _bare_agent(ImmovableModel(), dtype=torch.float16)
+racy.__class__ = type("RacyAgent", (Agent,), {"_cast": property(_racy_cast, lambda agent, value: None)})
+racy.device = torch.device("cuda")
+check("cast/an OOM fallback survives a concurrent drop", isinstance(racy._infer(oom_batch), tuple), True)
+check("cast/the fallback empties the copy it read", list(twin.parameters()), [])
+Agent._keep_cast = True
+
 if _amp_runs:
     model = _cast_agent().model
     inputs = (torch.tensor([[1, 2, 3, 4, 5]]), torch.ones((1, 5), dtype=torch.long), torch.tensor([[1, 3]]),

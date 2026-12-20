@@ -1494,10 +1494,12 @@ class Agent(HookRegistry):
                     # the model first without that replacement, or the retry would still
                     # execute on the failed CUDA fast path.
                     self.deaccelerate()
-                    if self._cast is not None:
+                    # Read once: another agent's OOM can run _drop_casts and clear it meanwhile.
+                    cast = self._cast
+                    if cast is not None:
                         # The failed forward's traceback still references the copy; no request of
                         # this agent is in flight here, so empty it rather than only drop it.
-                        for module in self._cast[1].modules():
+                        for module in cast[1].modules():
                             module._parameters.clear()
                     _drop_casts()
                     self.device = torch.device("cpu")

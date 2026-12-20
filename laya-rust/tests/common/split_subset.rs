@@ -43,30 +43,6 @@ pub fn expected() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The extra standard cases each checkpoint records for the router end-to-end tests, as (checkpoint,
-/// case name). They are not part of the subset the parity replays run.
-pub fn router() -> Vec<(String, String)> {
-    let doc: Value = serde_json::from_str(include_str!("../real_weights_subset.json"))
-        .expect("real_weights_subset.json is valid JSON");
-    doc["router"]
-        .as_object()
-        .expect("real_weights_subset.json holds a `router` object")
-        .iter()
-        .flat_map(|(checkpoint, names)| {
-            names
-                .as_array()
-                .expect("a list of case names")
-                .iter()
-                .map(|name| {
-                    (
-                        checkpoint.clone(),
-                        name.as_str().expect("a name").to_string(),
-                    )
-                })
-        })
-        .collect()
-}
-
 /// The subset's case names.
 pub fn names() -> Vec<String> {
     expected().into_iter().map(|(_, name)| name).collect()

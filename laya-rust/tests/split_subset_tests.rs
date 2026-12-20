@@ -12,7 +12,7 @@ use common::split_subset;
 /// paired with the golden family it is recorded in (`--family` of tools/dump_golden.py). The
 /// file `real_weights_subset.json` is the source the replays and the regeneration read; this
 /// literal is the check that an edit of it is deliberate.
-const EXPECTED: [(&str, &str); 10] = [
+const EXPECTED: [(&str, &str); 12] = [
     ("standard", "quickstart"),
     ("standard", "dict_state"),
     ("standard", "list_state"),
@@ -23,6 +23,8 @@ const EXPECTED: [(&str, &str); 10] = [
     ("batch", "batch_sorted"),
     ("long", "long_punctuation"),
     ("long", "long_list"),
+    ("standard", "sample_app_english"),
+    ("standard", "sample_app_hindi"),
 ];
 
 #[test]
@@ -63,28 +65,6 @@ fn every_subset_name_is_a_success_case_in_the_committed_goldens() {
             missing.is_empty(),
             "{}: not a success case in index.json: {missing:?}",
             checkpoint.subdir()
-        );
-    }
-}
-
-/// The router end-to-end tests compare a real engine with these cases (`router_end_to_end_tests`),
-/// which no other replay reads, so their absence would only show there.
-#[test]
-fn the_router_cases_are_recorded_in_the_committed_goldens() {
-    let router = split_subset::router();
-    assert!(!router.is_empty());
-    for (checkpoint, name) in router {
-        let golden = CheckpointGoldenData::for_checkpoint(&checkpoint);
-        assert!(
-            golden.available(),
-            "no committed golden index for '{checkpoint}'"
-        );
-        assert!(
-            golden
-                .index()
-                .iter()
-                .any(|case| case.name == name && !case.expects_error),
-            "{checkpoint}: router case {name} is not a success case in index.json"
         );
     }
 }

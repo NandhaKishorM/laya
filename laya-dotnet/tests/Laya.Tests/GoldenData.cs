@@ -28,15 +28,17 @@ public sealed record GoldenCaseInfo(string Name, string File, bool ExpectsError,
 public sealed class CheckpointGoldenData
 {
     private readonly LayaCheckpoint _checkpoint;
+    private readonly string _root;
     private readonly Lazy<string?> _directoryLazy;
     private readonly Lazy<IReadOnlyList<GoldenCaseInfo>> _indexLazy;
     // The document is intentionally never disposed: it backs the Meta property's JsonElement for
     // the process lifetime, matching the same pattern used by the original GoldenData static class.
     private readonly Lazy<JsonDocument> _metaDoc;
 
-    internal CheckpointGoldenData(LayaCheckpoint checkpoint)
+    internal CheckpointGoldenData(LayaCheckpoint checkpoint, string root = "golden")
     {
         _checkpoint = checkpoint;
+        _root = root;
         _directoryLazy = new(Locate);
         _indexLazy = new(LoadIndex);
         _metaDoc = new(() => Load("meta.json"));
@@ -123,8 +125,8 @@ public sealed class CheckpointGoldenData
         var subfolder = LayaOptions.CheckpointSubfolder(_checkpoint);
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            // Layout: golden/<checkpoint>/index.json
-            var candidate = Path.Combine(dir.FullName, "golden", subfolder);
+            // Layout: <root>/<checkpoint>/index.json, with root "golden" or "golden-stub"
+            var candidate = Path.Combine(dir.FullName, _root, subfolder);
             if (File.Exists(Path.Combine(candidate, "index.json"))) return candidate;
         }
         return null;
@@ -145,9 +147,17 @@ public static class GoldenData
     private static readonly CheckpointGoldenData[] ByCheckpoint =
         Enum.GetValues<LayaCheckpoint>().Select(c => new CheckpointGoldenData(c)).ToArray();
 
+    // The batch cases recorded on the parity stub (golden-stub/), indexed the same way.
+    private static readonly CheckpointGoldenData[] StubByCheckpoint =
+        Enum.GetValues<LayaCheckpoint>().Select(c => new CheckpointGoldenData(c, "golden-stub")).ToArray();
+
     /// <summary>Returns per-checkpoint golden data for <paramref name="checkpoint"/>.</summary>
     public static CheckpointGoldenData For(LayaCheckpoint checkpoint) =>
         ByCheckpoint[(int)checkpoint];
+
+    /// <summary>Returns the stub-recorded batch cases for <paramref name="checkpoint"/> (<c>golden-stub/&lt;checkpoint&gt;</c>).</summary>
+    internal static CheckpointGoldenData StubFor(LayaCheckpoint checkpoint) =>
+        StubByCheckpoint[(int)checkpoint];
 
     // ── backward-compat shims pointing at the multilingual checkpoint ─────────
 

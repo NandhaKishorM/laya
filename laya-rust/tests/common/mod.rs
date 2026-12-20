@@ -2,6 +2,7 @@
 //! analysis is turned off for the whole module rather than annotating individual functions.
 #![allow(dead_code)]
 
+pub mod batch_replay;
 pub mod engines;
 pub mod explain_golden;
 pub mod golden_data;

@@ -251,3 +251,47 @@ pub fn load_with_hooks_result(
         ..options_for(checkpoint, &dir)
     }))
 }
+
+/// Loads the model-free stub engine for `checkpoint`: its `rl_agent_config.json` and tokenizer
+/// only, no graph. Prints a skip line and returns `None` when either is not available locally, so
+/// the CI guard rejects a stub run that found no checkpoint files.
+#[cfg(feature = "parity-stub")]
+pub fn load_stub(checkpoint: LayaCheckpoint) -> Option<LayaEngine> {
+    load_stub_with(checkpoint, false)
+}
+
+/// [`load_stub`], with the calibration fixture when `calibrated` (the cases recorded with a
+/// calibration file cannot share the plain engine, as for the real weights).
+#[cfg(feature = "parity-stub")]
+pub fn load_stub_with(checkpoint: LayaCheckpoint, calibrated: bool) -> Option<LayaEngine> {
+    if !test_artifacts::has_tokenizer(checkpoint) {
+        eprintln!(
+            "skip: no rl_agent_config.json + tokenizer for '{}'; set LAYA_ONNX_ROOT to the parent of all checkpoints, or LAYA_ONNX_DIR for multilingual",
+            checkpoint.subdir()
+        );
+        return None;
+    }
+    let dir = test_artifacts::locate(checkpoint).unwrap_or_else(|| {
+        panic!(
+            "has_tokenizer was true but locate() found nothing for '{}'",
+            checkpoint.subdir()
+        )
+    });
+    Some(
+        LayaEngine::with_parity_stub(LayaOptions {
+            model_directory: Some(dir.clone()),
+            // The table the stub goldens were recorded with, as `options_for` does for the real ones.
+            lang_temperatures: CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir())
+                .lang_table(),
+            calibration: calibrated.then(calibration_fixture),
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| {
+            panic!(
+                "failed to load the stub engine for '{}' at {}: {e}",
+                checkpoint.subdir(),
+                dir.display()
+            )
+        }),
+    )
+}

@@ -5,11 +5,13 @@ mod common;
 
 use common::engines::CHECKPOINTS;
 use common::golden_data::CheckpointGoldenData;
-use common::split_subset::NAMES;
+use common::split_subset;
 
 /// The list both SDKs must carry. `laya-dotnet/tests/Laya.Tests/SplitLayoutSubsetTests.cs` asserts
 /// the same literal set, so the two lists cannot drift apart without a test failing. Each name is
-/// paired with the golden family it is recorded in (`--family` of tools/dump_golden.py).
+/// paired with the golden family it is recorded in (`--family` of tools/dump_golden.py). The
+/// file `real_weights_subset.json` is the source the replays and the regeneration read; this
+/// literal is the check that an edit of it is deliberate.
 const EXPECTED: [(&str, &str); 10] = [
     ("standard", "quickstart"),
     ("standard", "dict_state"),
@@ -25,8 +27,11 @@ const EXPECTED: [(&str, &str); 10] = [
 
 #[test]
 fn subset_is_the_shared_list() {
-    let mut want: Vec<&str> = EXPECTED.iter().map(|(_, name)| *name).collect();
-    let mut got = NAMES.to_vec();
+    let mut want: Vec<(String, String)> = EXPECTED
+        .iter()
+        .map(|(family, name)| (family.to_string(), name.to_string()))
+        .collect();
+    let mut got = split_subset::expected();
     want.sort_unstable();
     got.sort_unstable();
     assert_eq!(want, got);

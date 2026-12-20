@@ -130,6 +130,94 @@ pub enum LayaError {
     /// bucket. The text is Python's, with `%r` rendered as Python's `repr`.
     #[error("{0}")]
     InvalidMinConfidence(String),
+
+    /// A JSON schema cannot be expressed as Laya questions: Python's `SchemaError` (a
+    /// `ValueError`) from `laya/structured.py`. The text is Python's and names the path, with
+    /// `%r` and `type(x).__name__` rendered as Python renders them.
+    #[error("{0}")]
+    SchemaError(String),
+    /// A hook constructor argument Python refuses with `ValueError` (for
+    /// [`crate::OptionStabilityHook`]: probes, shuffles, variants or thresholds out of range). The
+    /// text is Python's.
+    #[error("{0}")]
+    InvalidHookArgument(String),
+
+    /// A revision pin that Python's `resolve_revision` would refuse with a `ValueError`: the word
+    /// `reviewed` for a repository that has no reviewed SHA. The text is Python's.
+    #[error("{0}")]
+    InvalidRevision(String),
+
+    /// A digest check that Python's `verify_digests` (or the router's `LAYA_SHA256_DIGESTS`
+    /// reading) would refuse with a `ValueError`: a SHA-256 mismatch, an unsafe path, a malformed
+    /// or mixed-shape map. The text is Python's.
+    #[error("{0}")]
+    InvalidDigests(String),
+
+    /// A file named in the expected digests is not there (Python's `FileNotFoundError` from
+    /// `verify_digests`). The text is Python's.
+    #[error("{0}")]
+    DigestFileNotFound(String),
+
+    /// A hook returned `Err` and `hooks_raise` is on (Python: the hook's own exception reaches the
+    /// caller). Displays as the hook's message; [`std::error::Error::source`] is the hook's error.
+    #[error(transparent)]
+    HookFailed(#[from] crate::hooks::HookError),
+
+    /// A hook ran past `hooks_timeout`. The text is Python's `TimeoutError`:
+    /// `laya: hook <Name>.<event> exceeded <n>s`. The hook's thread is abandoned, not stopped.
+    #[error("{0}")]
+    HookTimeout(String),
+
+    /// A `hooks_timeout` Python's `validate_timeout` refuses (not positive, or not finite).
+    #[error("{0}")]
+    InvalidHooksTimeout(String),
+
+    /// The call failed with `error` and a hook that ran for that failure (`on_error` or
+    /// `on_predict_end`) failed too, with `hook_error`. Python sets the hook's exception as the
+    /// original's `__context__` and raises the original; here the original is the wrapped error
+    /// (this variant displays as it does and [`LayaError::original`] returns it) and the hook error
+    /// is its [`std::error::Error::source`]. Call [`LayaError::original`] to see through it.
+    #[error("{error}")]
+    HookErrorChained {
+        /// The error the call failed with.
+        error: Box<LayaError>,
+        /// The hook's failure, Python's `__context__`.
+        #[source]
+        hook_error: Box<LayaError>,
+    },
+}
+
+impl LayaError {
+    /// The error the call itself failed with: this error, or the one a
+    /// [`LayaError::HookErrorChained`] wraps.
+    pub fn original(&self) -> &LayaError {
+        match self {
+            LayaError::HookErrorChained { error, .. } => error.original(),
+            other => other,
+        }
+    }
+
+    /// The failure of a hook that ran after the call had already failed (Python's `__context__`
+    /// on the original error), if there was one.
+    pub fn hook_error(&self) -> Option<&LayaError> {
+        match self {
+            LayaError::HookErrorChained { hook_error, .. } => Some(hook_error),
+            _ => None,
+        }
+    }
+
+    /// `self` with `hook_error` as its context; a context already there is replaced, as assigning
+    /// `__context__` again does.
+    pub(crate) fn with_hook_error(self, hook_error: LayaError) -> LayaError {
+        let error = match self {
+            LayaError::HookErrorChained { error, .. } => error,
+            other => Box::new(other),
+        };
+        LayaError::HookErrorChained {
+            error,
+            hook_error: Box::new(hook_error),
+        }
+    }
 }
 
 #[cfg(test)]

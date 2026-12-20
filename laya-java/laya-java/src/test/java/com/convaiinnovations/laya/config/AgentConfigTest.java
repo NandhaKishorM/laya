@@ -1,13 +1,24 @@
 package com.convaiinnovations.laya.config;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.convaiinnovations.laya.Fixtures;
 import com.convaiinnovations.laya.Question;
+import com.convaiinnovations.laya.json.PythonJson;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
 /** Budgets, temperature clamping, bucket selection and the language override. */
 final class AgentConfigTest {
@@ -159,5 +170,95 @@ final class AgentConfigTest {
         AgentConfig config = AgentConfig.fromJson("{\"temperature\": [1.5, 1.5, 1.5]}");
         config.temperature()[0] = 99.0;
         assertEquals(1.5, config.temperatureFor(Question.Type.CHOICE, 7, null), 0.0);
+    }
+
+    @TestFactory
+    @DisplayName("lang_temperatures resolution matches Python for falsy and non-mapping tbo")
+    @SuppressWarnings("unchecked")
+    List<DynamicTest> langTemperaturesMatchesPython() {
+        Map<String, Object> fixture = Fixtures.load("lang_temperatures.json");
+        List<Object> cases = (List<Object>) fixture.get("cases");
+        assertTrue(cases != null && cases.size() >= 10,
+                "expected lang_temperatures fixture cases, got " + (cases == null ? 0 : cases.size()));
+        List<DynamicTest> tests = new ArrayList<>();
+        for (Object item : cases) {
+            Map<String, Object> c = (Map<String, Object>) item;
+            String id = (String) c.get("id");
+            tests.add(DynamicTest.dynamicTest(id, () -> checkLangTemperaturesCase(c)));
+        }
+        return tests;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void checkLangTemperaturesCase(Map<String, Object> c) {
+        List<Object> baseList = (List<Object>) c.get("base_temperature");
+        double[] base = new double[baseList.size()];
+        for (int i = 0; i < base.length; i++) {
+            base[i] = ((Number) baseList.get(i)).doubleValue();
+        }
+        Object raw = c.get("raw");
+        boolean accepted = Boolean.TRUE.equals(c.get("accepted"));
+
+        Map<String, Object> document = new LinkedHashMap<>();
+        document.put("temperature", baseList);
+        document.put("lang_temperatures", raw);
+        String json = PythonJson.dumps(document);
+
+        if (!accepted) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> AgentConfig.resolveLangTemperatures(raw, base));
+            assertThrows(IllegalArgumentException.class,
+                    () -> AgentConfig.fromJson(json));
+            return;
+        }
+
+        Map<String, AgentConfig.LangTemperatures> got =
+                AgentConfig.resolveLangTemperatures(raw, base);
+        Map<String, Object> want = (Map<String, Object>) c.get("resolved");
+        assertEquals(want.keySet(), got.keySet(), "resolved language keys");
+        for (Map.Entry<String, Object> entry : want.entrySet()) {
+            Map<String, Object> expectedLang = (Map<String, Object>) entry.getValue();
+            AgentConfig.LangTemperatures actualLang = got.get(entry.getKey());
+            List<Object> expectedTemps = (List<Object>) expectedLang.get("temperature");
+            double[] expectedArray = new double[expectedTemps.size()];
+            for (int i = 0; i < expectedArray.length; i++) {
+                expectedArray[i] = ((Number) expectedTemps.get(i)).doubleValue();
+            }
+            assertArrayEquals(expectedArray, actualLang.temperature(), 0.0, "temperature");
+            Map<String, Object> expectedTbo =
+                    (Map<String, Object>) expectedLang.get("temperature_by_options");
+            assertEquals(expectedTbo.keySet(), actualLang.byOptions().keySet(),
+                    "temperature_by_options keys");
+            for (Map.Entry<String, Object> opt : expectedTbo.entrySet()) {
+                assertEquals(((Number) opt.getValue()).doubleValue(),
+                        actualLang.byOptions().get(opt.getKey()), 0.0, opt.getKey());
+            }
+        }
+        // Also verify round-tripping through AgentConfig.fromJson accepts the same document.
+        AgentConfig config = AgentConfig.fromJson(json);
+        for (String lang : want.keySet()) {
+            assertTrue(config.hasLanguageOverride(lang), "override loaded for " + lang);
+        }
+    }
+
+    @Test
+    @DisplayName("resolveLangTemperatures handles BigInteger, BigDecimal, and NaN truthiness")
+    void langTemperaturesNumericTruthiness() {
+        double[] base = {1.5, 2.0, 2.5};
+        for (Object falsy : new Object[] {
+                BigInteger.ZERO, BigDecimal.ZERO, new BigDecimal("0.00"), -0.0d, -0.0f}) {
+            Map<String, Object> raw = Map.of("de", Map.of("temperature_by_options", falsy));
+            Map<String, AgentConfig.LangTemperatures> resolved =
+                    AgentConfig.resolveLangTemperatures(raw, base);
+            assertTrue(resolved.get("de").byOptions().isEmpty(),
+                    "expected empty map for falsy " + falsy + " (" + falsy.getClass().getSimpleName() + ")");
+        }
+        for (Object truthy : new Object[] {
+                BigInteger.ONE, new BigDecimal("1e-400"), Double.NaN, Float.NaN}) {
+            Map<String, Object> raw = Map.of("de", Map.of("temperature_by_options", truthy));
+            assertThrows(IllegalArgumentException.class,
+                    () -> AgentConfig.resolveLangTemperatures(raw, base),
+                    "expected refusal for truthy " + truthy);
+        }
     }
 }

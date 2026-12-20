@@ -7,16 +7,121 @@ All notable changes to the `Laya.Onnx` NuGet package are documented here. The fo
 ## [0.1.0] - unreleased
 
 First release: a port of the Laya Python SDK, tested against laya (Python) 0.4.11 (routing
-goldens: 0.4.12).
+goldens: 0.5.12).
 
 ### Added
 
+- `OptionStabilityHook` (Python `laya.hooks.OptionStabilityHook`, 0.6.0): an opt-in reliability signal that scores reordered and
+  relabelled copies of every choice question in the same batch and sets `ChoiceAnswer.Reliability` (`ReliabilityInfo`: probes,
+  layout, decision, soft stability, stability, rename and reorder stability, variant choices and support). The variants come from an
+  exact port of CPython's `random.Random(zlib.crc32(...))`, a non-text state is seeded with its Python `repr()`, and the
+  constructor refuses with Python's texts in Python's order. Also `OptionStabilityHook.MakeVariants`, `DecideReliability` and
+  `CalibrateReliability`. Recorded from Python in `golden/routing/option_stability_probe.json` (`tools/option_stability_cases.py`)
+  and replayed without a checkpoint, directly and through the engine's hook dispatch.
+- Checkpoints of your own on `LayaRouter`, ported from Python's `Router.register`, `unregister` and `registered`: `Register`,
+  `Unregister`, `Resolve`, `Registered`, `CheckpointSource` (repo id, `(repo, subfolder)` pair or local directory),
+  `LayaRouterOptions.Models`, `DefaultName` and `StandaloneRepos` (Python's `standalone_repos`), `LoadedNames`,
+  `LoadedRevisionsByName` and `RouteDecision.Name`. Names are canonical lowercase strings (`auto` and `vega` refused, a near-typo of a
+  built-in warns once); a registered name works through `model`, `task`, the default, `Load`, `Preload`, `Unload`, revisions and
+  digests (a nested `LAYA_SHA256_DIGESTS` entry is picked up), and automatic routing never picks one. `Attach` of an unknown name
+  registers it with no source. A refused call leaves the router unchanged, a changed source unloads the resident engine, and
+  `Unregister` waits for a build in flight (builds now run outside the router lock, one at a time, like Python's `_loading`).
+  `OnEvict` fires as in Python. Texts are Python's. `RouteDecision` is now a record with a `Name`; `Model` still works for the
+  built-in checkpoints (throws for a registered name), as does the `LayaCheckpoint` constructor and `Deconstruct`. `Preload` sizes
+  `MaxLoaded` by the union of the names and the resident ones, as Python does.
+- Hooks on the engine, ported from Python `laya.hooks` and the `predict_batch` / `predict_long` dispatch of `ONNXAgent`
+  (0.5.12): `ILayaHook` (six events with empty defaults), `BaseHook`, `PredictContext` (with `Skip`), `AsyncHook` over
+  `IAsyncLayaHook`, the process-wide defaults (`LayaHooks.SetDefaultHooks`, `AddDefaultHook`, `ClearDefaultHooks`),
+  `LayaHooks.ValidateTimeout` and `AggregateUsage`; `LayaOptions.Hooks`, `OnPredictStart`, `OnPredictEnd`, `HooksRaise`,
+  `HooksConcurrent` and `HooksTimeout`; `LayaEngine.AddHook`, `RemoveHook`, `HooksInstalled`; and per-call `Hooks`,
+  `OnPredictStart`, `OnPredictEnd`, `HooksRaise` and `HooksTimeout` on `LayaPredictOptions`, `LayaBatchOptions` and
+  `LayaLongOptions`. `OnPredictStart` runs before the input checks, the abstention gate runs before `OnPredictEnd`, a hook failure
+  reaches the caller or warns under `HooksRaise = false` (the original error carries the hook's own in
+  `Data["laya.hook_error"]`), `HooksTimeout` runs each hook on its own thread, and `PredictLong` fires the hooks once with every
+  window as a state, answers a document from a start hook's `Skip` with `Usage.Windows == 0`, and refuses a start hook that shrinks
+  the room after the windows were sized. `Decide` and `DecideBatch` hand the per-call hooks to `Predict` / `PredictBatch`, as Python's `decide` does. The hook cases Python recorded in
+  `laya-java/fixtures/hooks.json` are replayed without a checkpoint.
+- Hooks on the router, ported from Python `Router.route`, `load`, `unload`, `predict`, `predict_long`, `route_batch` and
+  `predict_batch` (0.5.12, including the router hooks closed on failure of #1558): `LayaRouterOptions.Hooks`, `OnPredictStart`,
+  `OnPredictEnd`, `HooksRaise`, `HooksConcurrent` and `HooksTimeout`; `LayaRouter.AddHook`, `AddHooks`, `RemoveHook`,
+  `HooksInstalled` and the matching properties; `LayaRouteOptions`, `Route(..., LayaRouteOptions?)` (and
+  `Route(..., LayaRouteOptions?, bool explain)`),
+  `RouteBatch(requests, LayaRouteOptions?)` (and `RouteBatch(requests, LayaRouteOptions?, bool explain)`) and `PredictLong(..., LayaLongOptions?)` overloads; and the per-call hooks of
+  `LayaPredictOptions`, `LayaLongOptions` and `LayaBatchOptions` now reach `LayaRouter.Predict`, `PredictLong` and
+  `PredictBatch`. `OnRoute` fires only for a hook that implements it (a replaced decision is honoured), `OnLoad` / `OnEvict`
+  fire on `Load`, `Preload`, `Unload`, `Dispose` and the load of a prediction (not on `Attach`), a failure in route, load, a hook or
+  inference fires `OnError` then `OnPredictEnd`, `PredictBatch` gives each request its own context, ends them in reverse and
+  raises the first end-hook failure only after all ran, and the checkpoint a router calls skips the process-wide defaults, which
+  the router already ran. `LayaRouterOptions.EngineOptions` refuses hooks, as Python refuses them in `agent_kwargs`. The route and
+  route-batch hook cases Python recorded in `laya-go/fixtures/go_extra.json` are replayed without a checkpoint. Existing
+  signatures are unchanged.
+- Structured decisions, ported from Python 0.5.12 `laya.structured` (`decide`, `decide_batch`, `questions_from_json_schema`,
+  `answers_to_json`) for JSON schemas: `LayaEngine` and `LayaRouter` `Decide`, `DecideBatch`, `DecideDetailed` and
+  `DecideBatchDetailed` (a schema, or explicit questions, and exactly one of them), `LayaStructured.QuestionsFromJsonSchema` /
+  `AnswersToJson` (with `MaxProperties`, `MaxOptions`, `MaxScoreLevels`), `DecisionResult` (values, confidence, probabilities,
+  answers, usage, routing and `AnswerConfidence`, which is `null` for a non-finite one and never falls back to `Confidence`) and
+  `LayaSchemaException` (Python's `SchemaError`, an `ArgumentException`). The subset, the choice labels (the value's JSON
+  spelling: `true`, `false`, `null`, else `str(v)` of the parsed value), the error texts, the `min_confidence` gate (forwarded by `Decide`, applied after by `DecideBatch`) and the
+  router's one-request-per-state batch follow Python. `questions_from_pydantic` and `answer_to_pydantic` are Python-only.
+  Additive: no existing signature changes.
+  Follows Python 0.6.0 (b01d0a13): a score field is projected from the level indices the answer reports (the keys that are
+  canonical integers; first greatest wins), so a choice answer whose labels are not integers on a score field projects nothing.
+  Follows Python 0.6.0 (#1697): a non-finite noul, score or probability weight leaves its field out of `AnswersToJson`
+  (any non-finite weight omits the whole score field), and `DecisionResult` reports a non-finite confidence or noul as `0.0`.
+- `LayaShortlist.PredictTournament` (Python's `predict_tournament`, shortlist.py:139-227): elimination rounds
+  over the decision model for choices with more than `groupSize` (default 16) labels, then one final call;
+  `LayaResult.Tournament` (`TournamentInfo`: `Labels`, `N`, `Rounds`, choice questions only). An overload takes a
+  predict function so per-call options reach every round, as Python's `**predict_kwargs`. `CachedEmbedFunction`,
+  `EmbedCacheInfo` (Python's `cached_embed_fn`, shortlist.py:287-400): LRU cache of an embedder per exact text.
+  Both are recorded against Python's own functions (`tournament_probe.json`, `cached_embed_probe.json`, model
+  cases `tournament_*` in `dump_golden.py`). Existing signatures are unchanged.
+- Question-level option ordering, Python's `option_order` (agent.py `_check_question`, common.py
+  `build_sequence` / `unpermute_probs`): `ChoiceQuestion`, `ScoreQuestion` and `NoulQuestion` gain
+  `WithOptionOrder(...)` (a copy of the question) and `Question.OptionOrder`. Slot `s` shows option
+  `order[s]`; the softmax runs over the row in slot order and is scattered back to option order before the
+  answer, the temperature bucket and the abstention gate are computed. An order that is not a permutation of
+  the option indices is rejected by `Predict`, `PredictBatch` and `PredictLong` with Python's text, naming
+  the question. `LayaRouter` batch grouping includes the order, and `LayaShortlist.Predict` drops the order of a
+  choice it narrows with Python's warning. Existing signatures are unchanged.
+- Custom noul labels, Python's `labels` key (agent.py `_check_question`, common.py `_resolve_noul_labels` /
+  `render_options`): `NoulQuestion.WithLabels(falseLabel, trueLabel)`, `WithoutLabels()` and
+  `NoulQuestion.Labels` (`NoulLabels`). The model reads `<label>: <wording>` in place of `false: ...` /
+  `true: ...`; the labels are stripped, must be distinct and non-empty, and are checked when the question is
+  answered (`Predict`, `PredictBatch`, `PredictLong`) with Python's text, naming the question. The answer is
+  still P(true), and the temperature and `min_confidence` buckets and `OptionOrder` do not depend on them.
+  `LayaRouter` batch grouping includes the labels. Existing signatures are unchanged.
+- Revision pinning and SHA-256 digest checks, ported from Python `laya/revisions.py`, `onnx_agent.py` and
+  `router.py`: `LayaOptions.Revision` (else `LAYA_REVISION`; `reviewed` selects the reviewed SHA of the
+  repository, matched case-insensitively, via `LayaRevisions.PinnedRevisions`) downloads from
+  `resolve/<revision>/` and caches a pinned load under `<cache>/<revision>/<checkpoint>` (unpinned loads keep
+  the `resolve/main/` URL and today's layout); `LayaOptions.ExpectedSha256` (else `LAYA_SHA256_DIGESTS`; an
+  empty map masks the variable) is verified after the artifact directory is resolved, local directories
+  included, and before the config, tokenizer or session is loaded. `LayaRouterOptions.Revision`, `Revisions`
+  and `Sha256Digests` (flat or nested `LAYA_SHA256_DIGESTS`, merged per file with the per-checkpoint entry
+  winning) and `LayaRouter.LoadedRevisions` follow the Python router. Errors carry Python's texts
+  (`ValueError` is `ArgumentException`, `FileNotFoundError` is `FileNotFoundException`). The digest key
+  `onnx` / `onnx_path` means the fused `model.onnx` and is refused on a split checkpoint. Additive: no
+  existing signature changes. A model-free probe recorded from Python (`revision_probe.json`, corpus
+  `tools/revision_cases.py`, fixtures `tools/revision_fixtures/`) pins the behaviour, the `PINNED_REVISIONS`
+  table included. `ModelArtifacts.Revision`, `LayaEngine.Revision` and `LayaRouter.LoadedRevisions` report the
+  commit downloaded (the Hub's `X-Repo-Commit`, kept in a `.laya_revision` stamp so a cache hit agrees), falling
+  back to the pinned value, else `null`, when the header is missing or inconsistent.
 - `LayaEngine.PredictBatch` (`ILayaBatchPredictor`), `LayaBatchOptions` (`BatchSize`, `SortByLength`),
   `LayaRouter.PredictBatch` and `LayaRouter.RouteBatch` over `LayaBatchRequest`, ported from Python
   `ONNXAgent.predict_batch` and `Router.predict_batch` / `route_batch`: shared forward passes, `batch_size`
   chunking, `sort_by_length` inside windows of eight batches (effective only for `1 < batch_size < len(states)`),
   routing grouped by checkpoint then question schema with input order restored, and per-request `lang_guess`.
-  Hooks and the router `diagnostics` dictionary are not ported yet. Existing signatures are unchanged.
+  Existing signatures are unchanged.
+- Language-detection diagnostics, ported from Python `analyse(explain=True)`, `route(explain=True)` and
+  `route_batch(explain=True)`: `LanguageDetection.Analyse(state, explain)` fills `LanguageAnalysis.Diagnostic`
+  (`LanguageDiagnostic`: `Stage`, `Reason`, `Source`) with the stage that decided, its reason and, for a segment or value
+  override, the leaf index, path and 1-based line. Path keys keep integers and strings distinct (`string` or `long`) and
+  are `null` past a 128-code-point key or a 63-bit integer key. `LayaRouter.Route` and `RouteBatch` gain overloads that take `explain` (the existing ones are unchanged); the
+  diagnostic appears only when built-in detection ran, and an explicit model, task, language, hint or workflow still skips
+  it. With `explain` off the output is unchanged.
+- `LayaRouter.PredictBatch(requests, options, diagnostics)` with `LayaBatchDiagnostics`, ported from Python
+  `Router.predict_batch(diagnostics=...)`: the `sort_by_length` report (`SortByLengthReport`: groups, reordered, smallest,
+  largest), written only after every group has answered and only when `SortByLength` is on.
 - Per-language temperatures and per-call overrides, ported from Python `lang_temperatures` /
   `resolve_lang_temperatures` and the `lang`, `max_len` and `head_max_len` arguments: `LayaOptions.LangTemperatures`
   (a table of `LayaLangTemperature`, resolved when the engine is created, with Python's key normalisation, clamping,
@@ -48,7 +153,7 @@ goldens: 0.4.12).
   `ValueError` text. `PredictLong` takes none, as in Python. Existing signatures are unchanged.
 - Behaviour change, to match Python (`system_one` is `predict_batch([state])`): `LayaEngine.Predict` and
   `LayaRouter.Predict` / `PredictLong` refuse a null state with `ArgumentNullException` carrying Python's
-  text (`state must not be None; pass a string, dict, or list`) instead of answering the text `"null"`,
+  text (`state must not be None; pass a string, dict, or list`; the router's ends `(or image=, audio=, video=)`) instead of answering the text `"null"`,
   and `LayaEngine.Predict` with an empty `QuestionSet` returns an empty answer set with zero usage instead
   of throwing. `LayaEngine.Predict` now reports the usage diagnostics too, as `PredictBatch([state])[0]` does. An unknown model name now carries Python's exact message.
 - `LangGuess` (a language code or a callback of the state), Python's `lang_guess`: per call through new
@@ -75,6 +180,7 @@ goldens: 0.4.12).
 
 ### Fixed
 
+- `Calibration.AnswerConfidence` returns NaN when any of the first `k` probabilities is NaN, like numpy's `max` in Python `answer_confidence`, instead of skipping it.
 - Language detection: a line or state written in capitals is no longer named a language on acronym-shaped
   evidence (`MON DES EST LA`, `STORES LOS ANGELES LAS VEGAS`), as Python's `_shouted` rules; combining
   marks count with their script only when they have a combining class, so Devanagari matras read as the
@@ -96,10 +202,11 @@ goldens: 0.4.12).
   Windows install it would use the ANSI code page; the two agree on ASCII files).
 - Config and detection follow Python's loader for the cases the review found: JSON errors carry Python's exact text
   (`Expecting value: line L column C (char P)`, the integer-digit limit text), nesting up to CPython's limit loads,
-  config files are read in text mode so CRLF and a lone CR count as one newline; `temperature` is iterated as Python
-  does (a string yields its characters, a dict its keys, a number or null raises `TypeError`), `temperature_by_options`
-  must be a mapping (`AttributeError`), `option_layout` other than `sequential` is refused, a `temperature` list shorter
-  than three fails at the first prediction that needs the missing entry (`IndexError`), and a wrong-typed `max_len` /
+  config files are read in text mode so CRLF and a lone CR count as one newline; `temperature` must be a list of
+  three (`ValueError: Incompatible model: ... temperature must be a list of 3 floats, got ...`, naming the checkpoint
+  directory), `temperature_by_options` must be a mapping (`AttributeError`), `option_layout` other than
+  `sequential` is refused (`parallel` as unsupported by the ONNX runtime, any other value as not one of `sequential,
+  parallel`, as Python 0.6.0 does; `LayaConfig.Parse(json, model)` names the model), and a wrong-typed `max_len` /
   `head_max_len` is refused when the config is loaded, with the `TypeError` text Python raises at the first prediction
   (a float, string, null, list or object; a negative integer is refused with its own message); integers `>= 0` and
   booleans are accepted. See "Differences from Python" in the README. `str.lower()` is exact (final sigma,
@@ -147,5 +254,5 @@ goldens: 0.4.12).
 
 ### Known gaps
 
-- Python-only opt-in features are not yet ported: hooks, question option ordering, digest controls and
-  calibration binning (`load_calibration`). Batching is ported without hooks.
+- Python-only opt-in features are not yet ported: the router's hooks and
+  calibration binning (`load_calibration`). Batching and engine hooks are ported.

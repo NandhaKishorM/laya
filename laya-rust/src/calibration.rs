@@ -89,6 +89,29 @@ impl Calibration {
         p
     }
 
+    /// Puts a slot-ordered probability row back into the caller's option order. Ports
+    /// `unpermute_probs` (`laya/common.py`): the model scores option `order[s]` in slot `s`, so
+    /// `canonical[order[s]] = p[s]`. A missing order, or one whose length differs from `p`,
+    /// returns `p` untouched, as does one that is not a permutation (the engine refuses those
+    /// before a prediction).
+    pub fn unpermute_probs(p: Vec<f64>, option_order: Option<&[i64]>) -> Vec<f64> {
+        let Some(order) = option_order.filter(|order| order.len() == p.len()) else {
+            return p;
+        };
+        let mut canonical = vec![f64::NAN; p.len()];
+        let mut filled = vec![false; p.len()];
+        for (&slot, &value) in order.iter().zip(&p) {
+            match usize::try_from(slot) {
+                Ok(i) if i < p.len() && !filled[i] => {
+                    canonical[i] = value;
+                    filled[i] = true;
+                }
+                _ => return p,
+            }
+        }
+        canonical
+    }
+
     /// Softmax over a whole row, used for the action head. No temperature scaling.
     pub fn softmax(logits: &[f32]) -> Vec<f64> {
         if logits.is_empty() {
@@ -123,13 +146,23 @@ impl Calibration {
     /// repository is computed on, unlike [`Self::confidence_from_probs`], which reports a
     /// differently-scaled quantity with no such calibration guarantee. Ports `answer_confidence`
     /// from `laya/common.py` (laya 0.3.21). Returns `1.0` when `option_count < 1`, matching
-    /// Python's `k < 1` guard.
+    /// Python's `k < 1` guard, and NaN when any of the first `option_count` values is NaN.
     pub fn answer_confidence(p: &[f64], option_count: usize) -> f64 {
         if option_count < 1 {
             return 1.0;
         }
         let k = option_count.min(p.len());
-        let max = p[..k].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        // numpy's `max` propagates NaN: one NaN among the first `k` makes the result NaN, so the
+        // clamp below only ever sees a number.
+        let mut max = f64::NEG_INFINITY;
+        for &value in &p[..k] {
+            if value.is_nan() {
+                return f64::NAN;
+            }
+            if value > max {
+                max = value;
+            }
+        }
         max.clamp(0.0, 1.0)
     }
 

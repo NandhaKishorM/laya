@@ -72,6 +72,17 @@ check_true("head/eager output matches the explicit reference",
 check_true("head/eager output matches the stock module",
            torch.allclose(stock_out, dynamic_out, atol=1e-6), "max diff %.2e" % (stock_out - dynamic_out).abs().max())
 
+# Self-attention projects q, k and v with one GEMM, not three: the identity check has to run before
+# the batch_first transposes, which return new tensors.
+rows, linear = [], F.linear
+F.linear = lambda x, w, b=None: rows.append(w.shape[0]) or linear(x, w, b)
+try:
+    with torch.no_grad():
+        DYNAMIC(X, X, X, need_weights=False)
+finally:
+    F.linear = linear
+check("head/self-attention projects q, k and v in one call", rows, [3 * D_MODEL, D_MODEL])
+
 # The encoder layer canonicalises a bool padding mask to 0 / -inf before attention sees it.
 padded = torch.zeros(2, 53)
 padded[:, 40:] = float("-inf")
@@ -83,9 +94,14 @@ check_true("head/padded output matches the stock module",
            "max diff %.2e" % (stock_padded - dynamic_padded).abs().max())
 
 # Trace at a short length, then run at a longer one -- the regression this guards.
-traced = torch.jit.trace(Wrapped(DYNAMIC).eval(), (torch.randn(2, 5, D_MODEL),), strict=False)
-out = traced(torch.randn(2, 53, D_MODEL))
-check("head/traced at 5 tokens still runs at 53", tuple(out.shape), (2, 53, D_MODEL))
+# torch 2.16 removed torch.jit.trace (TorchScript); where it is gone there is no trace to bake a
+# length into, so the check runs only where tracing still exists.
+if hasattr(torch.jit, "trace"):
+    traced = torch.jit.trace(Wrapped(DYNAMIC).eval(), (torch.randn(2, 5, D_MODEL),), strict=False)
+    out = traced(torch.randn(2, 53, D_MODEL))
+    check("head/traced at 5 tokens still runs at 53", tuple(out.shape), (2, 53, D_MODEL))
+else:
+    print("   SKIP head/traced at 5 tokens still runs at 53: torch %s has no torch.jit.trace" % torch.__version__)
 
 encoder = BertModel(BertConfig(vocab_size=8, hidden_size=D_MODEL, num_hidden_layers=1,
                                num_attention_heads=HEADS, intermediate_size=128))

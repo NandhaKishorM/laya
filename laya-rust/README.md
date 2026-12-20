@@ -35,12 +35,16 @@ Mirrors the [Laya Python SDK](https://github.com/NandhaKishorM/laya/blob/main/RE
 - [Reading results](#reading-results)
 - [Long prediction](#long-prediction)
 - [Batch prediction](#batch-prediction)
+- [Prediction hooks](#prediction-hooks)
 - [Per-language temperatures and per-call overrides](#per-language-temperatures-and-per-call-overrides)
+- [Calibration files and histogram binning](#calibration-files-and-histogram-binning)
 - [Abstention (`min_confidence`)](#abstention-min_confidence)
+- [Structured decisions (`decide`)](#structured-decisions-decide)
 - [Thread safety](#thread-safety)
 - [Execution providers and cargo features](#execution-providers-and-cargo-features)
 - [Async usage](#async-usage)
 - [Configuration reference](#configuration-reference-layaoptions)
+- [Pinning and verifying a download](#pinning-and-verifying-a-download)
 - [Routing, language detection, email and shortlist](#routing-language-detection-email-and-shortlist)
 - [Samples](#samples)
 - [Testing](#testing)
@@ -231,6 +235,55 @@ Question::noul("Is this email a phishing or scam attempt?", "a legitimate email"
 - All options share a fixed head budget (`head_max_len`: 256 tokens on `multilingual` and
   `typed-decisions`, 192 on `english`). If the options cannot fit even after truncation,
   `predict` returns `LayaError::NoMarkers` instead of silently answering a truncated question.
+
+### Option order
+
+Any question can show its options to the model in another order, with
+`Question::with_option_order`. Slot `s` shows option `order[s]`; `order` must be a permutation of
+`0..n`, where `n` is the number of options of a choice, the number of levels of a score, and 2 for a
+noul (slot 0 shows `false`, slot 1 `true`). Probabilities and the chosen label are still reported by
+option, never by slot, so the answer reads the same however the question was laid out. This is
+Python's question-level `option_order`, a way to average out position bias by asking the same
+question under several orders.
+
+```rust,no_run
+use laya::Question;
+
+let q = Question::choice_labels("Which team?", ["sales", "billing", "technical"])?
+    .with_option_order([2, 0, 1]); // slot 0 shows `technical`, slot 1 `sales`, slot 2 `billing`
+assert_eq!(Some(&[2, 0, 1][..]), q.option_order());
+# Ok::<(), laya::LayaError>(())
+```
+
+As in Python, an order that is not a permutation is not refused when the question is built but
+when it is predicted (`predict`, `predict_batch`, `predict_long`), with
+`LayaError::InvalidQuestion` and Python's text, naming the question. The router groups batch
+requests by their orders as well. `LayaShortlist::predict` drops the order of a choice it narrows,
+with a warning, because the order no longer fits the kept labels; a choice it forwards whole keeps
+its order.
+
+### Noul labels
+
+A noul question names its two options "false" and "true" by default. `Question::with_noul_labels`
+(or `Question::with_labels` with the JSON object `{"false": ..., "true": ...}`) renames them, so
+the model reads `"<label>: <criterion or default text>"` instead. This is Python's `labels`. The
+answer is unchanged: a noul still returns the probability of true, and temperature, `min_confidence`
+and `option_order` do not depend on the labels (a label moves with its slot).
+
+```rust,no_run
+use laya::Question;
+use serde_json::Value;
+
+let q = Question::noul("Is the service down?", Value::Null, Value::Null)
+    .with_noul_labels("healthy", "outage"); // "healthy: no, the statement does not hold", ...
+# Ok::<(), laya::LayaError>(())
+```
+
+As in Python, the labels must be exactly the keys `false` and `true`, each a distinct non-empty
+string once stripped of whitespace (the stripped text is what the model reads), and `labels` is only
+allowed on a noul. Nothing is refused when the question is built: `predict`, `predict_batch` and
+`predict_long` refuse it with `LayaError::InvalidQuestion`, Python's text, naming the question.
+The router includes the labels in its batch grouping key.
 
 ### QuestionSet
 
@@ -462,6 +515,10 @@ The same pattern applies to `ModelArtifacts::resolve` / `LayaEngine::create` wit
 | `hugging_face_token` | `Option<String>` | `None` → `HF_TOKEN` | Bearer token for gated or private repos. `Some(String::new())` disables auth. |
 | `cache_directory` | `Option<PathBuf>` | per-user cache | Root that downloads (and cache lookups) land under. |
 | `download_progress` | `Option<Arc<dyn Fn(ArtifactDownloadProgress) + Send + Sync>>` | `None` | Per-file progress sink. |
+| `lang_temperatures` | `LangTemperatureTable` | empty | Per-language temperature overrides; see [Per-language temperatures](#per-language-temperatures-and-per-call-overrides). |
+| `calibration` | `Option<PathBuf>` | `None` | A calibration file read onto the engine at construction (`set_calibration` sets it); see [Calibration files and histogram binning](#calibration-files-and-histogram-binning). |
+| `revision` | `Option<String>` | `None` → `LAYA_REVISION` | Hub commit, branch or tag to download, or `reviewed` for the pinned commit of `hugging_face_repo`. See [Pinning and verifying a download](#pinning-and-verifying-a-download). |
+| `expected_sha256` | `Option<IndexMap<String, String>>` | `None` → `LAYA_SHA256_DIGESTS` | `{path: SHA-256}` checked before anything is parsed. `Some` of an empty map masks the variable. |
 
 Every field is `pub`, including `hugging_face_subfolder`, so `LayaOptions` can be built with
 ordinary struct-update syntax as well as `LayaOptions::new()` plus field assignment:
@@ -525,9 +582,15 @@ if let Some(window) = answer.window() {    // None for a single-pass state
   stride are sent, with Python's exact text, to the [`log`](https://docs.rs/log) facade at `warn`
   level with target `laya`. Install any `log` backend (for example `env_logger`) to see them; with
   none installed they are dropped.
-- **Not ported.** Per-call hooks are not part of `predict_long` here. As in Python, it takes no
+- **Hooks.** `LongOptions::hooks` takes per-call [hooks](#prediction-hooks). They see the windows
+  as the states, once for the whole scan, and an answering start hook (`ctx.skip`) is passed
+  through with Python's warning and a `windows` count of `0`. As in Python, it takes no
   `min_confidence`, `max_len` or `head_max_len`; `LongOptions::lang` selects the per-language
   temperatures, see [Per-language temperatures](#per-language-temperatures-and-per-call-overrides).
+  An end hook's results keep the window each answer came from, even reordered; a cloned result
+  names no window, as after Python's `copy.deepcopy`. Python tracks the answer objects themselves,
+  so there an answer moved as-is into a new result keeps its window; a Rust answer copied into a
+  new result names none.
 
 ---
 
@@ -567,8 +630,109 @@ let results = engine.predict_batch(&states, &questions, &options)?;   // results
 - **Per-call `lang`, `max_len`, `head_max_len`.** On `BatchOptions` for the engine, and per request
   on `BatchRequest` for the router; see
   [Per-language temperatures](#per-language-temperatures-and-per-call-overrides).
-- **Not ported.** Per-call hooks and the router's `diagnostics` report. `BatchOptions` and
-  `BatchRequest` are `#[non_exhaustive]` so those can be added without breaking callers.
+- **Sort report.** `LayaRouter::predict_batch_with_diagnostics(&requests, &options, &mut sink)` is
+  `predict_batch` plus Python's `diagnostics=` dict. With `sort_by_length` set, `sink.sort_by_length`
+  receives a `SortByLengthReport` once every request is answered: how many question groups reached
+  a predictor (`groups`), how many of them could reorder (`reordered`, the engine's own
+  `1 < batch_size < group size` test) and the `smallest` and `largest` group size. The sink is left
+  alone when `sort_by_length` is off, when there are no requests and when the call fails.
+- **Hooks.** `BatchOptions::hooks` takes per-call [hooks](#prediction-hooks), for the engine and for
+  the router, where they wrap each request. `BatchOptions` and `BatchRequest` are
+  `#[non_exhaustive]` so more can be added without breaking callers.
+
+---
+
+## Prediction hooks
+
+Hooks observe or change a call. They port Python's `laya/hooks.py` for `LayaEngine::predict`,
+`predict_batch` and `predict_long` and for `LayaRouter`'s `route`, `route_batch`, `predict`,
+`predict_batch` and `predict_long` and its `load` and `unload`. `decide` and `decide_batch` fire the
+hooks of the `predict` and `predict_batch` they make, as Python's do, and take per-call hooks in
+their `PredictOptions` / `BatchOptions`; they have no events of their own.
+
+- **The trait.** `Hook` has six methods, all default no-ops returning `Result<(), HookError>`:
+  `on_predict_start`, `on_predict_end`, `on_error`, and the router's `on_route`, `on_load` and
+  `on_evict`. They take `&mut PredictContext` (`states`, `questions`, `results`, `decision`,
+  `model`, `usage`, `elapsed`, `error`, `max_len`, `head_max_len`, ...). `start_hook` and
+  `end_hook` wrap a closure. `ctx.skip(results)` answers the call without the model. A hook that
+  has no `on_route` should say so with `Hook::handles`, so the router skips the context it would
+  build for it.
+- **Where they go.** `LayaOptions::hooks` and `LayaRouterOptions::hooks` (a `HookSettings` with
+  `hooks_raise`, `hooks_concurrent` and `hooks_timeout`), `LayaEngine::add_hook` and
+  `LayaRouter::add_hook` (and `remove_hook`, by `Arc::ptr_eq`), the process-wide defaults
+  (`set_default_hooks`, `add_default_hook`, `clear_default_hooks`) and per-call `CallHooks` on
+  `PredictOptions`, `BatchOptions` and `LongOptions`, and on `LayaRouter::route_with_hooks` and
+  `route_batch_with_hooks` (`route_with_options_and_hooks` and `route_batch_with_options_and_hooks`
+  take `explain` as well). They run in that order: defaults, installed, per-call.
+- **The router.** `route` fires `on_route` only when a hook handles it, and a hook may replace
+  `ctx.decision` (the replacement is returned and used; it cannot be removed). `predict` routes,
+  loads (`on_evict` for each checkpoint pushed out, then `on_load`, to the defaults and the
+  router's installed hooks only), then runs `on_predict_start`, the checkpoint, `on_error` on a
+  failure and `on_predict_end`. Routing and loading are inside the call: a failure of either
+  fires `on_error` and `on_predict_end`. `predict_long` runs the scan after the start hooks, so a
+  start hook that answers wins and the router's hooks see one state. `predict_batch` builds one
+  context per request, starts them all, runs the checkpoint, then ends them in reverse order; a
+  failure of the group gives every request `on_error`, and with none every end runs before the
+  first hook failure is raised. The load of a group is outside that, so a failing load raises
+  with nothing started. `unload` fires `on_evict` for each checkpoint it freed. The engines a
+  router serves run their own installed hooks for the nested call, with the process-wide defaults
+  left out, since the router already ran them.
+- **Router differences.** A hook's `states` are JSON values, so a `route_bytes` state reaches
+  `on_route` as its text. `PredictContext` has no `agent` or `router`. An `on_route` hook cannot
+  leave `ctx.decision` unset: the call fails with a `HookFailed` error where Python would fail on
+  the next line. `register` (a changed source), `unregister`, `load` and `unload` fire `on_evict`
+  and `on_load` for the name they act on, a registered one included.
+- **Failures.** A hook that returns `Err` raises `LayaError::HookFailed` when `hooks_raise` is on
+  (the default). With it off, the failure is logged once through the `log` facade with Python's text
+  and the call goes on. A hook that fails while a call is already failing leaves the original error
+  as the result: `LayaError::HookErrorChained` carries both (`original()`, `hook_error()`). A
+  panic in a hook propagates.
+- **Timeouts.** `hooks_timeout` (seconds, per hook call) runs the hook on its own thread. On an
+  overrun the call fails with `LayaError::HookTimeout` and the thread is abandoned, so its later
+  changes to the context are lost. `LayaError::InvalidHooksTimeout` is Python's `ValueError`.
+- **No `AsyncHook`.** Python's `AsyncHook` adapts coroutine hooks to a sync call. A Rust `Hook` is
+  already a plain call, so the adapter is Python-only.
+- **`OptionStabilityHook`.** An opt-in reliability signal (Python's hook of the same name). At
+  `on_predict_start` it adds reordered (reversed, shuffled) and renamed (`A`, `B`, ...) copies of
+  each choice question to the same batch, so no extra forward pass runs; at `on_predict_end` it
+  reads their answers back into `ChoiceAnswer::reliability()` (`stability`, `soft_stability`, the
+  `ACCEPT` / `VERIFY` / `ESCALATE` decision, per-variant choices and support) and removes the extra
+  rows. Build it with `OptionStabilityOptions::new(accept, escalate)` (both required; `None` for
+  both gives the metrics without a decision) and `OptionStabilityHook::new`, which refuses bad
+  arguments with Python's texts as `LayaError::InvalidHookArgument`. The shuffles are CPython's
+  `random.Random` seeded by the CRC32 of `"{seed}|{id}"` (`PythonRandom`), so the variants and the
+  numbers match Python's; a state that is not text seeds with Python's `repr()`. `make_variants`,
+  `decide_reliability` and `calibrate_reliability` (thresholds from labelled scores) are exported.
+  The layout is sequential, the only one the ONNX runtime loads, unless
+  `OptionStabilityOptions::option_layout` says `Parallel` (rename probes only).
+
+---
+
+## Registered checkpoints
+
+`LayaRouter::register(name, source, description)` serves a checkpoint of your own beside the
+built-in three; it ports Python's `Router.register`, `unregister` and `registered`.
+
+- **Sources.** A `CheckpointSource`: `repo("org/name")`, `subfolder("org/name", "folder")` or
+  `directory(path)`. Nothing loads at registration; the checkpoint loads on first use, counts toward
+  `max_loaded` and is evicted like a built-in. The revision stays per router (`revisions`).
+- **Names.** Letters, digits, `.`, `_` and `-`, starting with a letter or digit, trimmed and
+  lowercased (`" Papers "` is `papers`); `auto` and `vega` are refused, and a name one edit from a
+  built-in registers with a warning (`log` target `laya`). A built-in name or alias re-points that
+  checkpoint for this router.
+- **Use.** A registered name works in `model=`, `task=`, `LayaRouterOptions::default_name`,
+  `load`, `preload` and `unload`; automatic routing never picks one. `RouteDecision::name` carries
+  it (`model` is only meaningful for a built-in). `loaded_names()` and `loaded_revisions_by_name()`
+  list registered names too; `loaded()` and `loaded_revisions()` list the built-ins.
+- **Changes.** Registering a name again with another source unloads the resident engine and fires
+  `on_evict`; the same source keeps it. `unregister` refuses a built-in and the default, drops the
+  name's source, description, revision, digests and engine, and waits for a build in flight. A
+  refused call leaves the router unchanged.
+- **At construction.** `LayaRouterOptions::models` (Python's `Router(models=)`) and
+  `standalone_repos` (the built-ins from `laya`, `laya-multilingual` and `laya-typed-decisions`).
+- **Not ported.** Python's `TypeError`s for a source of the wrong type or a malformed pair: no such
+  `CheckpointSource` exists. A waiter whose build failed builds for itself; Python re-raises the
+  builder's error.
 
 ---
 
@@ -589,8 +753,8 @@ Ports `lang_temperatures`, `lang`, `max_len` and `head_max_len` from Python's `O
 - **Per-call `lang`.** `PredictOptions::lang`, `BatchOptions::lang` and `LongOptions::lang` select
   an entry for that call. A language in the table replaces both the checkpoint's bucket map and its
   per-type temperature (there is no fallback to the checkpoint's bucket); an unknown or empty code
-  changes nothing. This port has no histogram-binning calibration, which Python skips under an
-  override. On `LayaRouter`, the explicit `lang` argument is the language (it also routes), else
+  changes nothing. Under an override the calibration file's histogram binning is skipped, as in
+  Python (see [Calibration files](#calibration-files-and-histogram-binning)). On `LayaRouter`, the explicit `lang` argument is the language (it also routes), else
   the language the routing detection found; the fields on the options are not read there (batch-wide ones are refused by `predict_batch`). In
   `predict_batch` a request's `lang` (else the detected one) joins the grouping key, raw and
   unnormalised, only when the engine has a table, so a table-less group still shares one pass.
@@ -609,6 +773,55 @@ Ports `lang_temperatures`, `lang`, `max_len` and `head_max_len` from Python's `O
   defaults, so existing implementors compile. The default drops `lang` and refuses a token-budget
   override with `LayaError::NotSupported`; Python passes the budget on and the agent raises a
   `TypeError`.
+
+---
+
+## Calibration files and histogram binning
+
+Ports `ONNXAgent(calibration=...)` / `load_calibration`, `calibrate.apply_calibration_payload` and
+`calibrate.apply_binning_map`. This crate only reads and applies a calibration file; Python's
+fitters and `save_calibration` write it.
+
+- **`LayaOptions::calibration`.** The path of a JSON file (also `LayaOptions::set_calibration`),
+  read when the engine is built, after the checkpoint's own temperatures and the `lang_temperatures`
+  table, as Python reads it. It is construction-time only: there is no per-call form. A router
+  passes it to every engine it builds. `None`, like an empty path, loads nothing. The file is read
+  with the crate's Python-json reader (what `json.load` accepts, including `NaN` and `Infinity`),
+  as strict UTF-8 like the checkpoint's config; Python opens it with the locale encoding.
+- **What it installs.** `temperature` (exactly three entries) and `temperature_by_options` replace
+  both of the checkpoint's maps; each value is clamped to `[0.5, 5]` as the checkpoint's are, and
+  what the clamp replaced is named in one warning, sent with Python's text to the `log` facade
+  (`warn`, target `laya`, once per text). `LayaEngine::config()` then shows the file's values, as
+  Python's `agent.temperature` does. A missing or `null` `temperature_by_options` is `{}`, and a
+  missing or `null` `binning_map` clears any map (the file is the whole calibration state, not a
+  patch). A `version` that is missing or `null` is 1; a `version` that is not an integer is refused.
+- **Shape checks.** A payload that is not an object, a `version` that is not an integer, a
+  `temperature` that is not a list of three, a `temperature_by_options` that is not an object, or a
+  `binning_map` that is not an object of `{bins, values}` (an integer `bins` of at least 1, `values`
+  of exactly that length, each a finite number in `[0, 1]`) is `LayaError::InvalidConfig` with
+  Python's `ValueError` text. A bad temperature is forgiven and clamped (an integer too wide for a
+  double, like `10**400`, is the neutral 1.0 and is named digit for digit in the warning, as Python
+  0.4.20 does); a bad binning value is refused, a huge integer too (`values must be numbers`, as
+  Python 0.4.21 does). An error Python raises as another type (an infinite confidence reaching a bin
+  is an `OverflowError`) carries the type's name in front. The checks are `CalibrationFile::parse`,
+  checked against `routing/calibration_probe.json`, which Python's own `apply_calibration_payload` and
+  `apply_binning_map` write over 152 payloads and 62 lookups.
+- **Histogram binning.** After the temperature softmax the unrounded
+  `answer_confidence = max(p)` is looked up in its bucket's histogram:
+  `values[min(bins - 1, max(0, int(confidence * bins)))]`, then rounded to four places. A bucket
+  with no entry keeps the temperature-scaled value. Only `answer_confidence` is recalibrated;
+  `confidence`, the probabilities, `noul` and `score` are not. It is skipped for a call whose `lang`
+  selects a `lang_temperatures` entry, since the map was fitted for the checkpoint's temperatures,
+  and an empty `binning_map` (`{}`) does nothing. The `min_confidence` gate and `predict_long`'s
+  window choice read `answer_confidence`, so they see the binned value.
+  `LayaEngine::binning_map()` returns the map.
+- **Not ported: the checkpoint-identity warning.** Python warns when a version 2 file records a
+  `model_id_or_path`, `subfolder` or `config` other than the agent's. An ONNX agent's
+  `model_id_or_path` is the string its caller passed to name the PyTorch checkpoint (a Hub id or a
+  path); this crate loads an exported artifact directory and has no such string, so there is
+  nothing faithful to compare. A version 2 file loads exactly as Python loads it, with the same
+  temperatures, binning, errors and clamp warning, but never warns about the checkpoint it was
+  fitted for. Check that the file matches the checkpoint yourself.
 
 ---
 
@@ -657,6 +870,76 @@ for (_id, answer) in result.iter() {
 
 ---
 
+## Structured decisions (`decide`)
+
+`decide` and `decide_batch` turn a JSON schema into questions, answer them, and project the answers
+back onto the schema's shape. They port `laya.decide` / `decide_batch` (`laya/structured.py`,
+laya 0.6.0) on `LayaEngine` and `LayaRouter`.
+
+```rust,no_run
+# use laya::{LayaEngine, PredictOptions};
+# use serde_json::json;
+# let engine = LayaEngine::from_directory("x")?;
+let schema = json!({
+    "type": "object",
+    "properties": {
+        "department": {"enum": ["billing", "support", "sales"]},
+        "urgency": {"type": "integer", "minimum": 0, "maximum": 2},
+        "needs_human": {"type": "boolean"}
+    }
+});
+let values = engine.decide("My card was charged twice", &schema, &PredictOptions::new())?;
+println!("{}", serde_json::Value::Object(values));                    // {"department": "billing", ...}
+let detailed = engine.decide_detailed("My card was charged twice", Some(&schema), None, &PredictOptions::new())?;
+println!("{:?}", detailed.answer_confidence);                         // per field, None when unreported
+# Ok::<(), laya::LayaError>(())
+```
+
+- **Schema only.** The input is a `serde_json::Value`. Python's pydantic helpers
+  (`questions_from_pydantic`, `answer_to_pydantic`) are Python-only: there is no typed-model mapping
+  in this crate.
+- **The accepted subset** is Python's: an object of properties, each an `enum` or `const` (a choice),
+  a boolean (or a two-boolean enum), or an integer or number with integer `minimum` and `maximum`
+  (a score, at most `MAX_SCORE_LEVELS` = 10 levels). Nullable type lists, `Optional` as `anyOf` or
+  `oneOf`, a one-item `allOf` and local `$ref`s to `$defs` or `definitions` are unwrapped. At most
+  `MAX_PROPERTIES` = 32 properties and `MAX_OPTIONS` = 32 options. Anything else is a
+  `LayaError::SchemaError` with Python's text, which names the path.
+- **Three forms.** `decide(state, &schema, ..)` returns the values (a `serde_json::Map`),
+  `decide_questions(state, &questions, ..)` the raw answers (an `IndexMap<String, Answer>`), and
+  `decide_detailed(state, schema?, questions?, ..)` a `DecisionResult` (Python's
+  `return_details=True`). `decide_batch`, `decide_batch_questions` and `decide_batch_detailed` are
+  the batch forms, on `LayaEngine` and `LayaRouter`.
+- **Values.** `DecisionResult::values` is a `serde_json::Map` in property order: a choice's own
+  enum value, an integer level plus the schema's `minimum`, a boolean (`noul >= 0.5`), and `null`
+  for an answer the `min_confidence` gate flagged. A property with no usable answer is omitted: an
+  answer that names none of the field's options, a score level outside the field's levels, or an
+  answer of another type than the field's. A score field's level is the highest-weighted of the
+  reported level indices (laya 0.6.0): a score answer's are `0..n`, a choice answer's are the labels
+  that are canonical integers (`int(label)` succeeds and spells back as the label), the lowest index
+  first on a tie; with none the field is omitted. A `noul`, a `score` (when there are no probabilities)
+  or a probability weight that is NaN or infinite is no usable answer and omits the field (laya
+  0.6.0, #1697); one such weight among a score field's candidate level indices omits the whole field.
+  Python's `null`, list, string and non-dict payloads cannot occur: the answers are typed. With questions
+  `values` holds the raw answers as Python's answer dicts (`values = dict(answers)`).
+  `questions_from_json_schema` and `answers_to_json` expose the two halves.
+- **Labels.** The labels a choice is asked with are the value's JSON spelling (Python's
+  `_choice_label`): `true`, `false` and `null`, and `str(v)` of any other value. Two values that
+  render to one label (`1` and `"1"`, or a repeated `true`) are refused, a two-valued boolean enum
+  included. A local `$ref` token is unescaped as RFC 6901 says (`~1` is `/`, `~0` is `~`), and an
+  `anyOf` or `oneOf` that is not an array of schemas is not an `Optional` wrapper.
+- **Details.** `confidence` (0.0 when it is NaN or infinite), `probabilities` (a noul is
+  `{"false", "true"}` rounded to four places; a NaN or infinite `noul` reports `{"false": 1.0, "true": 0.0}`),
+  `answer_confidence` (`max(p)`, no fallback to `confidence`, `None` when not usable), the raw
+  `answers` (by field), `usage` and `routing`.
+- **Arguments.** `decide_detailed` takes exactly one of `schema` and `questions` (both or neither is
+  `LayaError::InvalidQuestion`). `min_confidence` is validated before the schema is planned; `decide` hands
+  it to `predict_with_options` and gates the result, `decide_batch` gates after `predict_batch`.
+  `LayaRouter::decide_batch` copies `model`, `task`, `lang_guess` and the `lang`, `max_len` and
+  `head_max_len` of its `BatchOptions` onto every request; `batch_size` and `sort_by_length` stay
+  call-level.
+
+---
+
 ## Routing, language detection, email and shortlist
 
 Runnable end-to-end example: [`samples/laya-routing`](https://github.com/NandhaKishorM/laya/tree/main/laya-rust/samples/laya-routing).
@@ -692,6 +975,17 @@ println!("{}", result.routing().unwrap().reason);   // "English Latin text"
 
 `router.route(state, Some(&questions), None, None, None)` decides without loading or running
 anything. `router.preload(None)` builds every checkpoint up front for a server or demo.
+
+**Why a state was routed that way.** `LanguageDetection::analyse_explained(&state)` is `analyse`
+plus Python's `explain=True`: `analysis.diagnostic` names the stage that decided (`whole_state`,
+`segment` or `value`), the reason (`language_evidence`, `non_latin_script`, `named_segment`,
+`diacritic_value`, ...) and, for a segment or value, its source: leaf index, path
+(`PathKey::Key` or `PathKey::Index` elements, `None` past a 128-character key) and 1-based line.
+It carries no input text. On the router, pass `RouteOptions::new().explain(true)` to
+`route_with_options` or `route_batch_with_options`; the diagnostic is then in
+`decision.detection`. A request that names a model or task, names a usable language (a blank
+value, or a code that names no language such as `C`, `POSIX` or `und`, falls through to detection), has a hint that answers, or matches a
+typed-decisions workflow with `auto_task_detection` on runs no detection and has none.
 
 A state that reads English as a whole is still checked line by line and field by field, so a
 Portuguese message under an English stack trace goes to the multilingual checkpoint
@@ -742,6 +1036,32 @@ let result = LayaShortlist::predict(router, state, &questions, embed, 20)?;
 let kept = &result.shortlist().unwrap()["banking_intent"]; // kept.labels, kept.scores, kept.k, kept.n
 # Ok::<(), laya::LayaError>(())
 ```
+
+`LayaShortlist::cached_embed_fn(embed, 4096)` (or `CachedEmbed::new`) wraps the embedder in an LRU
+cache keyed by exact text, so a fixed label set is embedded once; call it as
+`|texts| cache.embed(texts)`. Misses go to one `embed` call, rows are stored as `f32`, non-finite
+values become `0.0` (and stay cached), and `cache_info()` / `cache_clear()` report and reset it.
+
+**Tournament** narrows a choice with more than `group_size` labels without any embedder: the model
+answers the labels in contiguous groups, and the group winners meet in one more call.
+
+```rust,no_run
+use laya::laya_shortlist::LayaShortlist;
+# use laya::{laya_router::LayaPredictor, QuestionSet}; use serde_json::json;
+# let router: &dyn LayaPredictor = todo!(); let state = json!(""); let questions = QuestionSet::new();
+
+let result = LayaShortlist::predict_tournament(router, state.clone(), &questions, 16)?;
+let meta = &result.tournament().unwrap()["banking_intent"]; // meta.labels (finalists), meta.n, meta.rounds
+// Per-call options go to every round and the final call through a closure:
+let again = LayaShortlist::predict_tournament_with(
+    |state, questions| router.predict(state, questions), // or predict_with_options(.., &options)
+    state, &questions, 16)?;
+# Ok::<(), laya::LayaError>(())
+```
+
+The result is the final call's, with its usage; `tournament()` has an entry per choice question
+only. A choice that played a round loses its `option_order`, with Python's warning (`log`, target
+`laya`).
 
 ---
 
@@ -865,6 +1185,33 @@ invocation that has the `download` feature enabled (the default) with no externa
 
 ---
 
+## Pinning and verifying a download
+
+Ports `laya/revisions.py`. Both controls are opt-in and work the same way: an option, else an
+environment variable, else nothing.
+
+- **Revision.** `LayaOptions::revision` (else `LAYA_REVISION`) names a commit, branch or tag; the
+  word `reviewed` means the commit this SDK's reviewed table holds for `hugging_face_repo`
+  (`laya::revisions::PINNED_REVISIONS`), and is refused for a repository without one. Both are
+  stripped, the option wins, and a blank option suppresses the variable. A pinned download is
+  fetched from `resolve/<revision>/` and cached under `<cache>/<revision>/<checkpoint>`, so two
+  revisions never share files; unpinned loads keep `<cache>/<checkpoint>` and `resolve/main/`.
+- **Digests.** `LayaOptions::expected_sha256` (else `LAYA_SHA256_DIGESTS`, a JSON object) maps paths
+  relative to the checkpoint directory to SHA-256 digests. It is checked in `ModelArtifacts::resolve` (so in `LayaEngine::create`),
+  for downloaded and local directories alike, before the config, tokenizer or model is looked for.
+  Absolute and `..` paths, missing files and mismatches are refused; case and surrounding
+  whitespace in a digest do not matter. The key `onnx` (or `onnx_path`) means the fused
+  `model.onnx`; a split checkpoint is refused for that key, so list `encoder.onnx` and `head.onnx`.
+- **Router.** `LayaRouterOptions::revisions` and `sha256_digests` pin each checkpoint;
+  `engine_options.revision` / `expected_sha256` apply to all. The two digest maps merge file by
+  file, the per-checkpoint entry winning. `LAYA_SHA256_DIGESTS` may be flat (the same files on
+  every checkpoint) or model-keyed (`{"english": {...}, ...}`); mixing the two is refused.
+- **What was loaded.** `LayaRouter::loaded_revisions()` and `LayaEngine::revision()` report the
+  commit the Hub sent (`X-Repo-Commit`, kept in a `.laya_revision` file beside the downloaded
+  files), else the pin, else `None`. Local directories report `None`.
+
+---
+
 ## Module map
 
 | Rust module | Purpose | Rust type(s) |
@@ -875,8 +1222,10 @@ invocation that has the `download` feature enabled (the default) with no externa
 | `src/calibration.rs` | Temperature scaling and confidence math | `Calibration` |
 | `src/laya_config.rs` | Parsed `rl_agent_config.json` | `LayaConfig` |
 | `src/lang_temperatures.rs` | Per-language temperature table and its parser | `LangTemperature`, `TemperatureValue`, `LangTemperatures`, `resolve_lang_temperatures` |
+| `src/calibration_file.rs` | Calibration file loader and histogram binning | `CalibrationFile`, `BinningMap`, `BinningEntry` |
 | `src/laya_options.rs` | Engine construction options | `LayaOptions`, `LayaCheckpoint`, `LayaExecutionProvider`, `ArtifactDownloadProgress` |
 | `src/model_artifacts.rs` | Locating/downloading model files | `ModelArtifacts`, `ModelLayout`, `ModelPaths` (the fused/split layout enum and its resolved paths — see [Getting the model](#getting-the-model)) |
+| `src/revisions.rs` | Revision pins and SHA-256 digest checks | `resolve_revision`, `verify_digests`, `PINNED_REVISIONS`, `DigestGraph` |
 | `src/laya_presets.rs` | Built-in question presets | `LayaPresets` |
 | `src/sequence_builder.rs` | Token sequence construction | `SequenceBuilder` |
 | `src/collator.rs` | Batches sequences for one forward pass | `Collator`, `CollatedBatch`, `SequenceItem` |
@@ -887,6 +1236,7 @@ invocation that has the `download` feature enabled (the default) with no externa
 | `src/batch_prediction.rs` | Chunking, sort windows and order restoration for `predict_batch` | `BatchOptions` |
 | `src/confidence.rs` | The abstention gate and Jev's `confidence` | `MinConfidence`, `GATE_STATES`, `bucket_keys` |
 | `src/predict_options.rs` | Per-call options for `predict_with_options` | `PredictOptions` |
+| `src/structured.rs` | JSON-schema planning, projection and details for `decide` | `DecisionResult`, `questions_from_json_schema`, `answers_to_json`, `MAX_PROPERTIES`, `MAX_OPTIONS`, `MAX_SCORE_LEVELS` |
 | `src/error.rs` | Error type | `LayaError`, `Result<T>` — every fallible call in this crate returns `Result<T, LayaError>` |
 
 Where the equivalent Python code is a module of related functions (`common.py`, `agent.py`), the
@@ -917,6 +1267,12 @@ Rust port groups the corresponding functions into a unit struct with associated 
 - **Warnings use the `log` facade.** The clamped-temperature warning (`LayaConfig::parse`) and the
   two `predict_long` window warnings are sent, with Python's text, to `log` at `warn` level with
   target `laya`. `LayaConfig::clamped_temperatures` still records the clamped entries.
+- **`option_order` is a builder, not a dictionary key.** `Question::with_option_order` takes
+  integers, so Python's refusal of a bool, a float or a non-list order has nothing to refuse; the
+  permutation rule and its text are the same, and so is the timing (at prediction).
+- **`labels` is a builder, not a dictionary key.** `Question::with_labels` takes any JSON value
+  (`with_noul_labels` is the two-string shortcut), so Python's refusal of a non-dict, a missing or
+  extra key and a non-string is reproduced at prediction with the same text and timing.
 - **`QuestionType` carries no methods.** The Python type name lives on
   `SequenceBuilder::type_name` rather than on the enum, and the `qtype` tensor's integer encoding
   is a plain `qtype as i64` cast (the enum's discriminants already match `QTYPES`). The reverse
@@ -932,6 +1288,15 @@ Rust port groups the corresponding functions into a unit struct with associated 
   `max_len=-5: must be a non-negative integer`, since Python slices from the end for it. Python
   also tolerates a small fractional `head_max_len` (roughly up to 8 plus 4 per option); that is
   refused here too.
+- **`decide` takes a JSON schema only, and returns one result type.** Python's pydantic helpers
+  are Python-only. `return_details` is split into `decide` / `decide_questions` / `decide_detailed`, and in
+  questions mode `DecisionResult::values` holds the raw answers as JSON. A `serde_json::Value`
+  cannot hold an integer beyond 64 bits (this crate does not turn on `arbitrary_precision`), so it
+  is the nearest double: such a score bound or enum value is read as a float, and refused or
+  labelled as one. Python keeps it as an `int`; pass the schema as text to
+  `questions_from_json_schema_text` and `answers_to_json_text`, which read it as `json.loads`
+  does and keep it exact. A decided integer beyond 64 bits is still the nearest double.
+- **Revision reporting.** Python's `snapshot_revision` (the commit a Hub snapshot directory points at) has no equivalent; the reported revision is the `X-Repo-Commit` the Hub sent, else the pin, else `None`. A pinned download is cached per revision, and the `onnx` digest key means the fused `model.onnx` and is refused on a split checkpoint.
 - **Lone surrogate escapes in config JSON are refused.** `"\ud800"` loads in Python and is an error
   here, because a Rust `String` cannot hold a lone surrogate.
 - **JSON nesting is cut off at 1000 levels.** Python's limit depends on the interpreter's
@@ -947,8 +1312,8 @@ Rust port groups the corresponding functions into a unit struct with associated 
 - **Language detection, routing and email cleaning follow Python 0.4.14** and are checked against
   routing probes and a seeded differential corpus regenerated at that version
   (`tools/regen_golden.py --checkpoint routing`). A later Python change needs them regenerated.
-
-- **Opt-in features are not ported yet:** histogram-binning calibration and per-call hooks.
-  `predict_long`, `predict_batch`, the `min_confidence` gate, `lang_temperatures` and the per-call
-  `lang`, `max_len` and `head_max_len` are ported, without hooks. They are off by default in
-  Python, so default predictions are unaffected. They are planned as follow-ups.
+- **Opt-in features are ported.** Language diagnostics (`explain`), the router's `diagnostics` sort report, `predict_long`,
+  `predict_batch`, the `min_confidence` gate, `lang_temperatures`, the per-call `lang`, `max_len`
+  and `head_max_len`, calibration files with histogram binning, and engine and router
+  [hooks](#prediction-hooks), including hooks on `decide`, are ported. They are off by default in
+  Python, so default predictions are unaffected.

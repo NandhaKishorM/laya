@@ -367,14 +367,14 @@ fn check_long_case(engine: &LayaEngine, where_case: &str, root: &Value) {
 }
 
 fn run_success_cases(
-    load: fn(LayaCheckpoint) -> Option<LayaEngine>,
+    load: fn(LayaCheckpoint) -> Option<engines::CaseEngines>,
     only: fn(&common::golden_data::GoldenCaseInfo) -> bool,
     label: &str,
     unavailable: &str,
 ) {
     let mut checked_any = false;
     for checkpoint in engines::checkpoints() {
-        let Some(engine) = load(checkpoint) else {
+        let Some(mut engines) = load(checkpoint) else {
             continue;
         };
         let golden = CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
@@ -386,7 +386,7 @@ fn run_success_cases(
             checked_any = true;
             let root = golden.load_case(&case);
             check_long_case(
-                &engine,
+                engines.for_case(&root),
                 &format!("{}/{case}{label}", checkpoint.subdir()),
                 &root,
             );
@@ -400,7 +400,7 @@ fn run_success_cases(
 #[test]
 fn reproduces_the_recorded_long_predictions() {
     run_success_cases(
-        engines::load,
+        engines::CaseEngines::fused,
         common::split_subset::all,
         "",
         "no long golden data + artifacts found for any checkpoint",
@@ -411,7 +411,7 @@ fn reproduces_the_recorded_long_predictions() {
 fn reproduces_the_recorded_long_predictions_for_the_split_layout() {
     // Only the subset (see `common::split_subset`); the fused test above replays every case.
     run_success_cases(
-        engines::load_split,
+        engines::CaseEngines::split,
         common::split_subset::contains,
         " (split layout)",
         "no split-layout ONNX artifacts + long golden data found for any checkpoint",
@@ -454,6 +454,16 @@ fn rejects_the_same_long_requests_python_rejects() {
             let name = root["name"].as_str().unwrap();
             let right_variant = match name {
                 "long_invalid_aggregate" => matches!(error, LayaError::UnsupportedAggregate(_)),
+                // Python's ValueError text, whole, raised before the window budget is planned.
+                _ if golden_data::is_question_check_error(expected_message) => {
+                    assert_eq!(
+                        expected_message,
+                        actual_message,
+                        "{}/{case}: error message",
+                        checkpoint.subdir()
+                    );
+                    matches!(error, LayaError::InvalidQuestion(_))
+                }
                 _ => matches!(error, LayaError::InvalidWindow(_)),
             };
             assert!(
@@ -501,9 +511,9 @@ impl Drop for ScratchDir {
 
 /// Checkpoint configs whose `max_len` / `head_max_len` / `temperature` Python reads loosely. A
 /// wrongly typed or negative length is refused when the engine is created, with the `TypeError`
-/// text Python raises at the first prediction; a `temperature` list shorter than three loads and
-/// fails with Python's `IndexError` for a question type whose index it lacks; a longer one is
-/// fine. The messages were produced by Python's `common.build_sequence` and `_decode_answers`.
+/// text Python raises at the first prediction; a `temperature` that is not three values is refused
+/// there too (see `config_numbers_tests`). The messages were produced by Python's
+/// `common.build_sequence`.
 #[test]
 fn config_lengths_and_temperatures_are_refused_or_deferred_as_agreed() {
     if !common::test_artifacts::is_selected(LayaCheckpoint::English) {
@@ -562,38 +572,23 @@ fn config_lengths_and_temperatures_are_refused_or_deferred_as_agreed() {
         }
     }
 
-    // Loads; the short temperature list fails predict and predict_long (a noul question needs
-    // index 2); a longer list and the shipped config predict normally.
-    let cases = [
-        (
-            Some(("temperature", serde_json::json!([1.0]))),
-            Some("IndexError: list index out of range"),
+    // A temperature that is not three values is refused too, naming the checkpoint directory.
+    match make(Some(("temperature", serde_json::json!([1.0])))) {
+        Err(LayaError::InvalidConfig(got)) => assert!(
+            got.starts_with("Incompatible model: '")
+                && got.ends_with("' temperature must be a list of 3 floats, got [1.0]"),
+            "{got}"
         ),
-        (
-            Some(("temperature", serde_json::json!([1.0, 1.0, 1.0, 9.0]))),
-            None,
-        ),
-        (None, None),
-    ];
-    for (change, expected) in cases {
-        let engine = make(change).expect("these configs load");
-        let predicted = engine.predict("Please refund my order.", &questions);
-        let scanned =
-            engine.predict_long("Please refund my order.", &questions, &LongOptions::new());
-        match expected {
-            Some(message) => {
-                for outcome in [predicted, scanned] {
-                    match outcome {
-                        Err(LayaError::InvalidConfig(got)) => assert_eq!(message, got),
-                        other => panic!("expected InvalidConfig({message}), got {other:?}"),
-                    }
-                }
-            }
-            None => {
-                predicted.expect("predicts normally");
-                scanned.expect("scans normally");
-            }
-        }
-        drop(engine);
+        Err(other) => panic!("expected InvalidConfig, got {other:?}"),
+        Ok(_) => panic!("expected InvalidConfig, but the engine loaded"),
     }
+
+    // The shipped config predicts normally.
+    let engine = make(None).expect("the shipped config loads");
+    engine
+        .predict("Please refund my order.", &questions)
+        .expect("predicts normally");
+    engine
+        .predict_long("Please refund my order.", &questions, &LongOptions::new())
+        .expect("scans normally");
 }

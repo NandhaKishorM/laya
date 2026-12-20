@@ -60,6 +60,32 @@ public static class Calibration
         return $"{SequenceBuilder.TypeName(type)}:{size}";
     }
 
+    private static readonly HashSet<string> TempBucketNames = new(
+        Enum.GetValues<QuestionType>()
+            .SelectMany(type => new[] { 2, 3, 6, 11 }.Select(count => TempBucket(type, count))),
+        StringComparer.Ordinal);
+
+    /// <summary>
+    /// Python's <c>warn_unreachable_temperature_buckets</c>: name, once per table, the
+    /// <c>temperature_by_options</c> keys <c>temp_bucket</c> can never build. Warning rather than
+    /// refusing keeps every artifact that loaded before loading now; the entries were inert.
+    /// </summary>
+    internal static void WarnUnreachableTemperatureBuckets(
+        IEnumerable<string> keys, string where, Action<string> warn)
+    {
+        var unreachable = keys
+            .Where(key => !TempBucketNames.Contains(key))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(key => key, StringComparer.Ordinal)
+            .ToList();
+        if (unreachable.Count == 0) return;
+        warn(
+            $"laya: {where} has temperature_by_options key(s) no question can ask for: "
+            + string.Join(", ", unreachable.Select(PythonStr.Repr))
+            + "; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' "
+            + "(see common.temp_bucket).");
+    }
+
     /// <summary>The temperature to divide logits by for one question.</summary>
     public static double ResolveTemperature(LayaConfig config, QuestionType type, int optionCount)
     {
@@ -71,10 +97,6 @@ public static class Calibration
     internal static double ResolveTemperature(
         IReadOnlyList<double> temperatures, IReadOnlyDictionary<string, double> byOptions, QuestionType type, int optionCount)
     {
-        // `self.temperature_by_options.get(bucket, self.temperature[qt])` evaluates the default first, so a
-        // list too short for the question's type fails even when the bucket is present (onnx_agent.py:727).
-        if ((int)type >= temperatures.Count)
-            throw new InvalidOperationException("IndexError: list index out of range");
         return byOptions.TryGetValue(TempBucket(type, optionCount), out var t)
             ? t
             : temperatures[(int)type];
@@ -162,7 +184,12 @@ public static class Calibration
         if (optionCount < 1) return 1.0;
 
         var max = double.NegativeInfinity;
-        for (var i = 0; i < optionCount; i++) if (p[i] > max) max = p[i];
+        for (var i = 0; i < optionCount; i++)
+        {
+            // numpy's max propagates a NaN, and the clamp below must not hide it.
+            if (double.IsNaN(p[i])) return double.NaN;
+            if (p[i] > max) max = p[i];
+        }
         return Math.Clamp(max, 0.0, 1.0);
     }
 

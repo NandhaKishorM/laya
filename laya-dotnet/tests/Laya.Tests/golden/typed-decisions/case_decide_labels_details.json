@@ -1,0 +1,117 @@
+{
+  "name": "decide_labels_details",
+  "kind": "decide",
+  "options": {
+    "return_details": true
+  },
+  "details": true,
+  "state": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "verdict": {
+        "enum": [
+          true,
+          false,
+          null
+        ],
+        "description": "Is the request valid?"
+      },
+      "answer": {
+        "enum": [
+          null,
+          "yes",
+          "no"
+        ],
+        "description": "What should we reply?"
+      },
+      "approved": {
+        "enum": [
+          true,
+          false
+        ],
+        "description": "Is it approved?"
+      }
+    }
+  },
+  "result": {
+    "values": {
+      "verdict": false,
+      "answer": "yes",
+      "approved": false
+    },
+    "confidence": {
+      "verdict": 0.2111,
+      "answer": 0.1831,
+      "approved": 0.863
+    },
+    "probabilities": {
+      "verdict": {
+        "true": 0.2237,
+        "false": 0.6558,
+        "null": 0.1205
+      },
+      "answer": {
+        "null": 0.1544,
+        "yes": 0.6416,
+        "no": 0.2041
+      },
+      "approved": {
+        "false": 0.863,
+        "true": 0.137
+      }
+    },
+    "answer_confidence": {
+      "verdict": 0.6558,
+      "answer": 0.6416,
+      "approved": 0.863
+    },
+    "answers": {
+      "verdict": {
+        "type": "choice",
+        "choice": "false",
+        "probabilities": {
+          "true": 0.2237,
+          "false": 0.6558,
+          "null": 0.1205
+        },
+        "confidence": 0.2111,
+        "answer_confidence": 0.6558,
+        "action": {
+          "act_probability": 1.0
+        }
+      },
+      "answer": {
+        "type": "choice",
+        "choice": "yes",
+        "probabilities": {
+          "null": 0.1544,
+          "yes": 0.6416,
+          "no": 0.2041
+        },
+        "confidence": 0.1831,
+        "answer_confidence": 0.6416,
+        "action": {
+          "act_probability": 1.0
+        }
+      },
+      "approved": {
+        "type": "noul",
+        "noul": 0.137,
+        "confidence": 0.863,
+        "answer_confidence": 0.863,
+        "action": {
+          "act_probability": 1.0
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 237,
+      "output_tokens": 0,
+      "state_tokens": 57,
+      "state_tokens_dropped": 0,
+      "truncated": false,
+      "truncated_questions": []
+    }
+  }
+}

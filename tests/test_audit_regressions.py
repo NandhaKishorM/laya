@@ -1,4 +1,5 @@
 """Regression tests for fixes found during the cross-runtime audit."""
+import copy
 import io
 import json
 from contextlib import redirect_stdout
@@ -260,3 +261,120 @@ def test_fast_top_two_handles_one_option():
     values = _top_two(torch.tensor([[0.75]]))
     assert values.shape == (1, 2)
     assert torch.allclose(values, torch.tensor([[0.75, 0.0]]))
+
+
+def test_a_temperature_bucket_no_question_can_ask_for_is_reported():
+    """#1622: inference builds its lookup key with `common.temp_bucket`, so a
+    `temperature_by_options` entry under any other name is never read -- and no path that
+    fills the table said so."""
+    import warnings
+    from types import SimpleNamespace
+
+    import pytest
+
+    from laya import common
+    from laya.calibrate import apply_calibration_payload
+
+    reachable = {common.temp_bucket(qtype, k)
+                 for qtype in common.QTYPES.values() for k in (1, 2, 3, 5, 6, 10, 11, 20)}
+    assert len(reachable) == 12
+
+    typo = {"en": {"temperature_by_options": {"choise:3-5": 2.5, "choice:3-5": 1.75}}}
+    with pytest.warns(RuntimeWarning, match="choise:3-5"):
+        resolved = common.resolve_lang_temperatures(typo, [1.0, 1.0, 1.0])
+    # The table still loads unchanged; the warning is about the name that cannot be looked up,
+    # and the reachable entry beside it still applies.
+    assert resolved["en"]["temperature_by_options"] == {"choise:3-5": 2.5, "choice:3-5": 1.75}
+
+    payload = {"temperature": [1.0, 1.0, 1.0],
+               "temperature_by_options": {"score:3_5": 2.0, "score:3-5": 1.5}}
+    with pytest.warns(RuntimeWarning, match="score:3_5"):
+        apply_calibration_payload(
+            SimpleNamespace(model_id_or_path=None, subfolder=None, cfg=None), payload)
+
+    # A table that names only reachable buckets stays silent, so the warning is not new noise
+    # on every load.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        common.resolve_lang_temperatures(
+            {"en": {"temperature_by_options": {"choice:3-5": 1.75}}}, [1.0, 1.0, 1.0])
+    assert not [w for w in caught if w.category is RuntimeWarning]
+
+
+def test_fitted_head_matches_option_labels_with_case_and_spacing_changed():
+    """laya.fitted promises case- and spacing-insensitive options; a restyled choice must
+    still route to its shipped head and keep the head columns in the caller's order."""
+    import pytest
+
+    from laya import fitted as lf
+
+    name = qid = None
+    for candidate in lf.names():
+        for question_id, question in lf.questions(candidate).items():
+            if (question.get("type") == "choice"
+                    and question_id in lf._index()["policies"][candidate]["heads"]):
+                name, qid = candidate, question_id
+                break
+        if name:
+            break
+    if not name:
+        pytest.skip("this build ships no fitted choice head")
+
+    original = lf.questions(name)[qid]
+    restyled = copy.deepcopy(original)
+    restyled["criteria"] = {"  %s  " % k.upper(): v for k, v in original["criteria"].items()}
+
+    assert lf.fingerprint(restyled) == lf.fingerprint(original)
+    assert lf.match({qid: restyled}) == {qid: {"policy": name, "question": qid}}
+
+    want = lf.FittedQuestion(name, qid, list(original["criteria"]))
+    got = lf.FittedQuestion(name, qid, list(restyled["criteria"]))
+    assert got.labels == list(restyled["criteria"])
+    assert got.A.tolist() == want.A.tolist()
+    assert got.a0.tolist() == want.a0.tolist()
+
+
+def test_restyled_choice_labels_survive_fitted_calibration_and_fold():
+    """A head answer arrives in the caller's spelling, and vegaml's calibration matches its
+    probability keys against the calibration's own labels. A restyled option must therefore be
+    re-keyed there too, or applying the shipped calibration raises, and the folded answer must
+    come back in the caller's spelling."""
+    import pytest
+
+    from laya import fitted as lf
+    from laya.vega import _apply_fitted, _fold
+
+    name = qid = None
+    for candidate in lf.names():
+        heads = lf._index()["policies"][candidate]["heads"]
+        for question_id, question in lf.questions(candidate).items():
+            if (question.get("type") == "choice"
+                    and (heads.get(question_id) or {}).get("calibration")):
+                name, qid = candidate, question_id
+                break
+        if name:
+            break
+    if not name:
+        pytest.skip("this build ships no fitted, calibrated choice head")
+
+    original = lf.questions(name)[qid]
+    labels = list(original["criteria"])
+    restyled = ["  %s  " % k.upper() for k in labels]
+    question = copy.deepcopy(original)
+    question["criteria"] = dict(zip(restyled, original["criteria"].values()))
+
+    fq = lf.FittedQuestion(name, qid, restyled)
+
+    probs = {lab: (0.8 if i == 0 else 0.2 / (len(restyled) - 1)) for i, lab in enumerate(restyled)}
+    result = {"answers": {qid: {"readout": "head", "probs": probs}}}
+    done, read = _apply_fitted(result, {qid: fq})
+    assert fq.calibration["labels"] == restyled
+    assert read == {qid}
+    answer = done["answers"][qid]
+    assert answer["calibrated"] is True
+    assert set(answer["probs"]) == set(restyled)
+
+    folded = _fold(answer, question)
+    assert folded["choice"] == restyled[0]
+    assert set(folded["probabilities"]) == set(restyled)
+    assert folded["prediction_set"] and set(folded["prediction_set"]) <= set(restyled)

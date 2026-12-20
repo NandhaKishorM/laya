@@ -2193,6 +2193,140 @@ _rr.register("fresh", "/z")
 check("register/a new name unloads nothing", _log.evicts, ["papers"])
 
 
+def _test_replace_during_build(source, *, attach=False, unregister=True):
+    """A finished build and a delayed cleanup both belong to the old registration."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    started, release = threading.Event(), threading.Event()
+    waiting, resume = threading.Event(), threading.Event()
+    events = []
+
+    class Agent:
+        def __init__(self, repo, **kwargs):
+            self.repo, self.revision = repo, kwargs.get("revision")
+            if self.revision == "old":
+                started.set()
+                assert release.wait(10)
+
+        def system_one(self, state, questions):
+            return {"answers": {}, "actual": (self.repo, self.revision)}
+
+    class Hook:
+        def on_load(self, ctx):
+            events.append(("load", ctx.agent.repo))
+
+        def on_evict(self, ctx):
+            events.append(("evict", ctx.model))
+
+    r = Router(models={"tone": "acme/v1"}, revisions={"tone": "old"}, hooks=[Hook()], vega=False)
+    with patch("laya.agent.Agent", Agent), ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(r.load, "tone")
+        try:
+            assert started.wait(10)
+            done = r._loading["tone"].done
+            wait = done.wait
+
+            # Let the build finish before the thread waiting for it gets to run again.
+            def delayed_wait():
+                waiting.set()
+                assert wait(10) and resume.wait(10)
+
+            with patch.object(done, "wait", delayed_wait):
+                if unregister:
+                    change = pool.submit(r.unregister, "tone")
+                else:
+                    change = pool.submit(r.register, "tone", source, "new")
+                assert waiting.wait(10)
+                if unregister:
+                    r.register("tone", source, description="new")
+                r.revisions["tone"] = "new"
+                if attach:
+                    hot = r.attach("tone", Agent(source, revision="new"))
+                release.set()
+                first.result(timeout=10)
+                result = r.predict("hello", {}, model="tone")
+                current = r.load("tone")
+        finally:
+            release.set()
+            resume.set()
+        change.result(timeout=10)
+    check("replacement/actual checkpoint matches new route",
+          (result["routing"]["repo"], result["actual"]), (source, (source, "new")))
+    check("replacement/retains the new registration",
+          (r.registered["tone"]["description"], r.loaded_revisions), ("new", {"tone": "new"}))
+    check("replacement/old cleanup leaves the replacement resident",
+          (r.loaded, r._agents.get("tone") is (hot if attach else current)), (["tone"], True))
+    check("replacement/only a newly cached build fires on_load", events, [] if attach else [("load", source)])
+
+
+_test_replace_during_build("acme/v2")
+_test_replace_during_build("acme/v1")  # same source, new revision
+_test_replace_during_build("acme/v2", attach=True)
+_test_replace_during_build("acme/v2", unregister=False)
+
+
+def _test_queued_replacements():
+    """Only callers of v1 inherit its failure. A queued v2 keeps its own source and pins."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    started, release = threading.Event(), threading.Event()
+    builds = []
+
+    class Agent:
+        def __init__(self, repo, **kwargs):
+            builds.append(repo)
+            if repo == "acme/v1":
+                started.set()
+                assert release.wait(10)
+                raise RuntimeError("v1 failed")
+            self.config = (repo, kwargs.get("revision"), kwargs.get("expected_sha256"))
+
+    r = Router(models={"tone": "acme/v1"}, vega=False)
+
+    def submit_waiter(call, *args):
+        # Advance to the next step only once this caller has joined the pending build.
+        entered = threading.Event()
+        done = r._loading["tone"].done
+        wait = done.wait
+
+        def waiting():
+            entered.set()
+            return wait(10)
+
+        with patch.object(done, "wait", waiting):
+            future = pool.submit(call, "tone", *args)
+            assert entered.wait(10)
+        return future
+
+    pin = {"model.safetensors": "a" * 64}
+    with patch("laya.agent.Agent", Agent), ThreadPoolExecutor(max_workers=5) as pool:
+        first = pool.submit(r.load, "tone")
+        try:
+            assert started.wait(10)
+            peer = submit_waiter(r.load)
+            source = ["acme/v2", None]
+            replace = submit_waiter(r.register, source)
+            r.revisions["tone"], r.sha256_digests["tone"] = "second", pin.copy()
+            second = submit_waiter(r.load)
+            source[0] = "changed"
+            r.sha256_digests["tone"].clear()
+            remove = submit_waiter(r.unregister)
+            r.register("tone", "acme/v3")
+        finally:
+            release.set()
+        for f in (first, peer):
+            check("replacement/old callers share the failure", str(f.exception(timeout=10)), "v1 failed")
+        replace.result(timeout=10)
+        remove.result(timeout=10)
+        check("replacement/queued load keeps its pins", second.result(timeout=10).config, ("acme/v2", "second", pin))
+        check("replacement/neither old build is resident", r.loaded, [])
+        check("replacement/new load has its own config", r.load("tone").config, ("acme/v3", None, None))
+        check("replacement/one build per registration", builds, ["acme/v1", "acme/v2", "acme/v3"])
+
+
+_test_queued_replacements()
+
+
 # --------------------------------------------------------------------- near-typo names
 # A custom name one edit from a built-in is still registered. The call warns and names both,
 # so the typo is visible without taking the name away. An exact built-in, an alias, and a

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Agent } from "../src/agent.js";
 import { Router } from "../src/router.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 // Same fixed logit row as agent.test.ts: softmax([2, 0]) at temperature 1 is
 // [0.8808, 0.1192]; at 2 -> [0.7311, 0.2689]; at 5 -> [0.5987, 0.4013].
@@ -160,6 +163,120 @@ describe("lang_temperatures", () => {
     const r: any = await a.systemOne("hi", CHOICE, { lang: "de" });
     expect(r.answers.d.probabilities.x).toBeCloseTo(0.8808, 4);
   });
+
+  it("rejects per-language entries that are not a plain mapping, as Python does", () => {
+    const nonMappings: Array<[string, unknown]> = [
+      ["a list", [1, 2, 3]],
+      ["a string", "x"],
+      ["a number", 2],
+      ["false", false],
+      ["true", true],
+      ["a Map", new Map([["temperature", [1, 1, 1]]])],
+      ["a Set", new Set([1, 2, 3])],
+      ["a Date", new Date(0)],
+    ];
+    for (const [label, entry] of nonMappings) {
+      expect(
+        () => new Agent({ provider: fakeProvider(), lang_temperatures: { de: entry } } as any),
+        label,
+      ).toThrow('Language override "de" must be a mapping, got ');
+    }
+    const bare = new Agent({
+      provider: fakeProvider(),
+      lang_temperatures: { de: Object.assign(Object.create(null), { temperature: [2, 2, 2] }) },
+    } as any);
+    expect(bare.langTemperatures.de.temperature).toEqual([2, 2, 2]);
+  });
+});
+
+// `lang_temperatures_probe.json` is Python `laya.common.resolve_lang_temperatures` over the
+// synthetic inputs of `laya-dotnet/tools/lang_temperature_cases.py`, shared with the .NET and
+// Rust ports.
+const langTempProbe = JSON.parse(
+  readFileSync(
+    new URL("../../laya-dotnet/tests/Laya.Tests/golden/routing/lang_temperatures_probe.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+// Cases that cannot be replayed through `new Agent({ temperature: base, lang_temperatures })`:
+// - JS objects only have string keys, so Python's non-string key refusals have no JS input.
+// - `Agent` validates its own base `temperature` as a 3-element array before reading
+//   `lang_temperatures` (and defaults `null` to `[1, 1, 1]`), so cases with a non-3-list `base`
+//   target Python's standalone `resolve_lang_temperatures` helper rather than `Agent`.
+const SKIP_LANG_PROBE = new Set([
+  "a key that is a number",
+  "a key that is null",
+  "an inherited list of two values",
+  "an inherited list of four values",
+  "an inherited empty list",
+  "an inherited string",
+  "an inherited object",
+  "an own list needs no valid base",
+  "a base that is a number",
+  "a base that is null",
+]);
+
+function decodeProbeFloats(v: unknown): unknown {
+  if (v === "nan") return NaN;
+  if (v === "inf") return Infinity;
+  if (v === "-inf") return -Infinity;
+  if (Array.isArray(v)) return v.map(decodeProbeFloats);
+  if (v && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, decodeProbeFloats(val)]));
+  }
+  return v;
+}
+
+const normPyFloatRepr = (msg: string) =>
+  msg.replace(/=-0\.0(?= ->)/g, "=0").replace(/(?<=[=[, ]-?\d+)\.0(?=[,\]]| ->)/g, "");
+
+describe("lang_temperatures_probe.json", () => {
+  for (const row of langTempProbe.cases) {
+    it.skipIf(SKIP_LANG_PROBE.has(row.label))(row.label, () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const base = row.typed ? decodeProbeFloats(row.base) : row.base;
+      const lang_temperatures =
+        row.pairs === null
+          ? undefined
+          : Object.fromEntries(
+              row.pairs.map(([k, v]: [string, unknown]) => [k, row.typed ? decodeProbeFloats(v) : v]),
+            );
+      const make = () => new Agent({ provider: fakeProvider(), temperature: base, lang_temperatures } as any);
+      const langWarns = () =>
+        warn.mock.calls.map((c) => String(c[0])).filter((m) => m.startsWith("laya: language override "));
+
+      if (row.error_message !== undefined) {
+        let err: unknown;
+        try {
+          make();
+        } catch (e) {
+          err = e;
+        }
+        expect(err, "expected Agent constructor to throw").toBeInstanceOf(Error);
+        const msg = (err as Error).message;
+        if (row.error_message.includes(" must be a mapping, got ")) {
+          expect(msg).toContain(" must be a mapping, got ");
+        } else if (row.error_message.includes(" temperature must be a list of 3 floats, got ")) {
+          expect(msg).toContain(" temperature must be a list of 3 floats, got ");
+        } else if (row.error_message.includes(" temperature_by_options must be a mapping of bucket -> float, got ")) {
+          expect(msg).toContain(" temperature_by_options must be a mapping of bucket -> float, got ");
+        }
+        expect(langWarns()).toEqual(row.warnings.map((w: any) => normPyFloatRepr(w.message)));
+        return;
+      }
+
+      const agent = make();
+      const actual = Object.fromEntries(
+        Object.entries(agent.langTemperatures).map(([k, v]) => [
+          k,
+          { temperature: v.temperature, temperature_by_options: v.temperatureByOptions },
+        ]),
+      );
+      expect(actual).toEqual(row.result);
+      expect(langWarns()).toEqual(row.warnings.map((w: any) => normPyFloatRepr(w.message)));
+    });
+  }
 });
 
 describe("Router.predict lang forwarding", () => {

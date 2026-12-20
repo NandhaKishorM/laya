@@ -90,11 +90,44 @@ export function serializeState(state: unknown): string {
 export function renderCriterion(v: unknown): string {
   return typeof v === "string" ? v : pyJson(v) ?? String(v);
 }
+function pyStr(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "boolean") return v ? "True" : "False";
+  if (v === null || v === undefined) return "None";
+  if (typeof v === "number") {
+    if (Number.isNaN(v)) return "nan";
+    if (v === Infinity) return "inf";
+    if (v === -Infinity) return "-inf";
+    return Number.isInteger(v) ? String(v) : pyNumber(v);
+  }
+  return String(v);
+}
+function choiceRawEntries(crit: unknown): [unknown, unknown][] {
+  if (crit instanceof Map) {
+    return Array.from(crit.entries());
+  }
+  if (Array.isArray(crit)) {
+    const seen = new Set<string>();
+    const out: [unknown, unknown][] = [];
+    for (const c of crit) {
+      const k = String(c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push([c, null]);
+    }
+    return out;
+  }
+  return Object.entries((crit ?? {}) as Record<string, unknown>);
+}
+export function choiceEntries(crit: unknown): [string, unknown][] {
+  return choiceRawEntries(crit).map(([k, v]) => [String(k), v]);
+}
 export function renderOptions(q: InternalQ): string[] {
   if (q.t === "choice") {
-    const crit = q.crit as Record<string, unknown>;
-    return Object.entries(crit).map(([k, v]) =>
-      v === null || v === undefined || v === "" ? k : `${k}: ${renderCriterion(v)}`);
+    return choiceRawEntries(q.crit).map(([k, v]) => {
+      const label = pyStr(k);
+      return v === null || v === undefined || v === "" ? label : `${label}: ${renderCriterion(v)}`;
+    });
   }
   if (q.t === "score") {
     return (q.crit as unknown[]).map((c, i) => `level ${i}: ${renderCriterion(c)}`);
@@ -218,6 +251,11 @@ export function sequenceWithState(prefix: QuestionPrefix, stateIds: number[], se
     },
   };
 }
+/** Define an own enumerable data property so keys like `"__proto__"` are kept rather than invoking the prototype setter. */
+export function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 /** The questions whose options no longer have a token span each, keyed by question id.
  *
  * `total` is what the question defines, not the number of markers that reached the sequence, so a
@@ -229,8 +267,8 @@ export function collapsedOptions(qids: string[],
   const out: Record<string, OptionStats> = {};
   qids.forEach((qid, i) => {
     const s = stats[i]?.options;
-    if (s && s.distinct < s.total) out[qid] = { total: s.total, distinct: s.distinct,
-      tokens_per_option: s.tokens_per_option };
+    if (s && s.distinct < s.total) setOwn(out, qid, { total: s.total, distinct: s.distinct,
+      tokens_per_option: s.tokens_per_option });
   });
   return out;
 }
@@ -275,6 +313,212 @@ export function answerConfidence(p: number[]): number {
 }
 
 /**
+ * NumPy's pairwise summation (`pairwise_sum_DOUBLE` in `numpy/_core/src/umath/loops_utils.h.src`):
+ * blocks of `< 8` elements sum left-to-right, blocks of `<= 128` elements use 8 unrolled
+ * accumulators reduced in a balanced binary tree followed by any tail elements, and larger
+ * blocks split recursively at `floor(n / 2)` rounded down to a multiple of 8.
+ */
+function pairwiseSum(values: readonly number[], start: number, n: number): number {
+  if (n < 8) {
+    let res = 0.0;
+    for (let i = 0; i < n; i++) {
+      res += values[start + i];
+    }
+    return res;
+  }
+  if (n <= 128) {
+    let r0 = values[start];
+    let r1 = values[start + 1];
+    let r2 = values[start + 2];
+    let r3 = values[start + 3];
+    let r4 = values[start + 4];
+    let r5 = values[start + 5];
+    let r6 = values[start + 6];
+    let r7 = values[start + 7];
+    let i = 8;
+    for (; i <= n - 8; i += 8) {
+      r0 += values[start + i];
+      r1 += values[start + i + 1];
+      r2 += values[start + i + 2];
+      r3 += values[start + i + 3];
+      r4 += values[start + i + 4];
+      r5 += values[start + i + 5];
+      r6 += values[start + i + 6];
+      r7 += values[start + i + 7];
+    }
+    let res = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7));
+    for (; i < n; i++) {
+      res += values[start + i];
+    }
+    return res;
+  }
+  const n2 = Math.floor(n / 2);
+  const mid = n2 - (n2 % 8);
+  return pairwiseSum(values, start, mid) + pairwiseSum(values, start + mid, n - mid);
+}
+
+/**
+ * Expected Calibration Error across confidence bins (#1705).
+ *
+ * Bit-for-bit port of Python `laya.common.ece_score`:
+ * - `bins` must be an integer >= 1 (booleans, non-integers, NaN, and values < 1 throw with
+ *   Python's `bins must be an integer of at least 1, got <repr>` message).
+ * - `conf` and `correct` must have equal length; a mismatch throws an `Error` (in Python,
+ *   numpy raises a boolean-index length mismatch `IndexError` as soon as any bin is non-empty;
+ *   checking up front rejects mismatched lengths consistently, including empty vs non-empty).
+ * - Empty inputs return `NaN`.
+ * - Bin edges match `np.linspace(0, 1, bins + 1)` (`step = 1 / bins`, `edges[k] = k * step`,
+ *   with `edges[bins] = 1.0`). Bin 0 is `[lo, hi]`; subsequent bins are `(lo, hi]`.
+ * - Bin means use NumPy's pairwise summation so results match bit for bit. `correct` entries
+ *   may be booleans or numbers (booleans map to `1.0` / `0.0`).
+ */
+export function eceScore(
+  conf: readonly number[],
+  correct: readonly (number | boolean)[],
+  bins: number = 15,
+): number {
+  if (typeof bins !== "number" || !Number.isInteger(bins) || bins < 1) {
+    throw new Error(`bins must be an integer of at least 1, got ${pyRepr(bins)}`);
+  }
+  const n = conf.length;
+  if (n !== correct.length) {
+    throw new Error(`conf and correct must have the same length, got ${n} and ${correct.length}`);
+  }
+  if (n === 0) {
+    return NaN;
+  }
+  const step = 1.0 / bins;
+  const edges = new Array<number>(bins + 1);
+  for (let k = 0; k < bins; k++) {
+    edges[k] = k * step;
+  }
+  edges[bins] = 1.0;
+
+  let e = 0.0;
+  const selConf: number[] = [];
+  const selCorr: number[] = [];
+  for (let i = 0; i < bins; i++) {
+    const lo = edges[i];
+    const hi = edges[i + 1];
+    selConf.length = 0;
+    selCorr.length = 0;
+    for (let j = 0; j < n; j++) {
+      const c = conf[j];
+      if ((i === 0 ? c >= lo : c > lo) && c <= hi) {
+        selConf.push(c);
+        const y = correct[j];
+        selCorr.push(typeof y === "boolean" ? (y ? 1.0 : 0.0) : y);
+      }
+    }
+    const m = selConf.length;
+    if (m > 0) {
+      const frac = m / n;
+      const confMean = pairwiseSum(selConf, 0, m) / m;
+      const corrMean = pairwiseSum(selCorr, 0, m) / m;
+      e += frac * Math.abs(confMean - corrMean);
+    }
+  }
+  return e;
+}
+
+/**
+ * Python's builtin `sum()` over floats as CPython 3.12 computes it (`builtin_sum_impl` in
+ * `Python/bltinmodule.c`): Neumaier compensated summation, not a plain left-to-right add.
+ */
+function pythonSum(values: readonly number[]): number {
+  let f = 0.0;
+  let c = 0.0;
+  for (let i = 0; i < values.length; i++) {
+    const x = values[i];
+    const t = f + x;
+    c += Math.abs(f) >= Math.abs(x) ? (f - t) + x : (x - t) + f;
+    f = t;
+  }
+  return c !== 0.0 && Number.isFinite(c) ? f + c : f;
+}
+
+/**
+ * The `confidence` Jev would report for this answer's `probabilities`, or null (#302).
+ *
+ * Port of Python `laya.confidence.jev_confidence` (and .NET `ConfidenceGate.Jev`):
+ *
+ * - `choice`: `(max(p) - 1/n) / (1 - 1/n)`
+ * - `score`: `max(0, 1 - sum(p_i * |i - mode|) / D)`, `D` the same sum for a uniform distribution
+ *
+ * Both are 1.0 for a single option, and a zero total is read as uniform. A `noul` answer has no
+ * Jev confidence, and a malformed answer -- non-dict or empty probabilities, a probability that
+ * does not read as a number as Python `float()` would, a boolean, a non-finite or negative value,
+ * or a non-integer score key -- returns null rather than a guess.
+ */
+export function jevConfidence(answer: object | null | undefined): number | null {
+  if (!isPlainDict(answer)) return null;
+  const kind = answer.type;
+  const probabilities = answer.probabilities;
+  if ((kind !== "choice" && kind !== "score") || !isPlainDict(probabilities)) return null;
+  const entries = Object.entries(probabilities);
+  if (entries.length === 0) return null;
+
+  let rawValues: unknown[];
+  if (kind === "score") {
+    const keyed: Array<{ order: number; value: unknown }> = [];
+    for (const [key, value] of entries) {
+      const parsed = intFromText(key);
+      if (parsed === null) return null;
+      keyed.push({ order: parsed, value });
+    }
+    keyed.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+    rawValues = keyed.map((entry) => entry.value);
+  } else {
+    rawValues = entries.map(([, value]) => value);
+  }
+
+  let p = new Array<number>(rawValues.length);
+  for (let i = 0; i < rawValues.length; i++) {
+    const raw = rawValues[i];
+    if (typeof raw === "boolean") return null;
+    let num: number | null;
+    if (typeof raw === "number") num = raw;
+    else if (typeof raw === "bigint") num = Number(raw);
+    else if (typeof raw === "string") num = floatFromText(raw);
+    else return null;
+    if (num === null || !Number.isFinite(num) || num < 0.0) return null;
+    p[i] = num;
+  }
+
+  const n = p.length;
+  if (n === 1) return 1.0;
+
+  let total = pythonSum(p);
+  if (!Number.isFinite(total)) {
+    // Individually finite weights can still overflow when added. A common scale cancels
+    // in the normalization, and scaling by the maximum keeps every addend at most 1.
+    const scale = maxOf(p, 0);
+    p = p.map((v) => v / scale);
+    total = pythonSum(p);
+  }
+  p = total !== 0.0 ? p.map((v) => v / total) : Array<number>(n).fill(1.0 / n);
+
+  if (kind === "choice") {
+    return (maxOf(p, 0) - 1.0 / n) / (1.0 - 1.0 / n);
+  }
+
+  let mode = 0;
+  for (let i = 1; i < n; i++) {
+    if (p[i] > p[mode]) mode = i;
+  }
+  const spreadTerms = new Array<number>(n);
+  const center = (n - 1) / 2;
+  const uniformTerms = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    spreadTerms[i] = p[i] * Math.abs(i - mode);
+    uniformTerms[i] = Math.abs(i - center);
+  }
+  const spread = pythonSum(spreadTerms);
+  const uniformSpread = pythonSum(uniformTerms) / n;
+  return Math.max(0.0, 1.0 - spread / uniformSpread);
+}
+
+/**
  * The value as CPython's `repr` renders it, for a refusal that has to name what was passed.
  *
  * Exported because `hooks.ts` needs it for the `hooks_timeout` refusals, whose messages are
@@ -288,7 +532,7 @@ export function pyRepr(v: unknown): string {
     if (Number.isNaN(v)) return "nan";
     if (v === Infinity) return "inf";
     if (v === -Infinity) return "-inf";
-    return String(v);
+    return Number.isInteger(v) ? String(v) : pyNumber(v);
   }
   if (typeof v === "string") return pyStrRepr(v);
   if (Array.isArray(v)) return `[${v.map(pyRepr).join(", ")}]`;
@@ -300,6 +544,13 @@ export function pyRepr(v: unknown): string {
   }
   return String(v);
 }
+
+/**
+ * CPython's `str.isprintable()` is False for general categories Cc, Cf, Cs, Co, Cn, Zl, Zp, and
+ * Zs (except ASCII space U+0020); `repr(str)` escapes every such code point as `\xhh`, `\uhhhh`,
+ * or `\Uhhhhhhhh`.
+ */
+const PY_NONPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
 
 /**
  * CPython's `repr` of a str: `'quoted'`, unless the text holds a `'` and no `"`, where it flips to
@@ -316,8 +567,12 @@ function pyStrRepr(s: string): string {
     else if (ch === "\n") out += "\\n";
     else if (ch === "\r") out += "\\r";
     else if (ch === "\t") out += "\\t";
-    else if (ch < " " || ch === "\x7f") out += `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`;
-    else out += ch;
+    else if (ch !== " " && PY_NONPRINTABLE.test(ch)) {
+      const cp = ch.codePointAt(0)!;
+      if (cp < 0x100) out += `\\x${cp.toString(16).padStart(2, "0")}`;
+      else if (cp < 0x10000) out += `\\u${cp.toString(16).padStart(4, "0")}`;
+      else out += `\\U${cp.toString(16).padStart(8, "0")}`;
+    } else out += ch;
   }
   return `${quote}${out}${quote}`;
 }
@@ -388,16 +643,15 @@ const DECIMAL_DIGIT = /\p{Nd}/u;
 /**
  * The digit value of a Unicode decimal digit.
  *
- * `\p{Nd}` runs are contiguous sequences of ten, so a run's first code point is its zero: ASCII
- * takes the direct path and any other script walks back at most nine places. That is the same
- * fact CPython reads out of its `Py_UNICODE_TODECIMAL` table, which is why `int('٢')` is 2.
+ * Unicode decimal digits come in ordered sets of ten. Several sets can touch, as the five
+ * mathematical styles do, so count from the start of the whole run and take the last digit.
  */
 function decimalValue(ch: string): number {
   const code = ch.codePointAt(0)!;
   if (code >= 0x30 && code <= 0x39) return code - 0x30;
-  let zero = code;
-  while (zero > 0 && code - zero < 9 && DECIMAL_DIGIT.test(String.fromCodePoint(zero - 1))) zero--;
-  return code - zero;
+  let start = code;
+  while (start > 0 && DECIMAL_DIGIT.test(String.fromCodePoint(start - 1))) start--;
+  return (code - start) % 10;
 }
 
 /**
@@ -425,6 +679,37 @@ function intFromText(text: string): number | null {
     value = value * 10 + decimalValue(ch);
   }
   return negative ? -value : value;
+}
+
+/**
+ * What Python's `str.isspace()` matches (takes U+0085 and leaves out the BOM, unlike JS `\s`).
+ */
+const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const PY_TRIM = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "gu");
+const PY_DIGITS = "(?:\\p{Nd}+(?:_\\p{Nd}+)*)";
+const PY_FLOAT_STRING = new RegExp(
+  `^[+-]?(?:${PY_DIGITS}(?:\\.${PY_DIGITS}?)?|\\.${PY_DIGITS})(?:[eE][+-]?${PY_DIGITS})?$`,
+  "u",
+);
+
+/**
+ * Python's `float()` read of a string, or null for a string `float()` rejects.
+ *
+ * `Number()` diverges in both directions: it reads `"0b11"` / `"0x10"` / `"0o10"` and BOM-padded
+ * strings where `float()` raises, and gives NaN for `"inf"`, `"1_5"`, `"٢"` and U+0085 padding
+ * where `float()` parses a number.
+ */
+export function floatFromText(text: string): number | null {
+  const body = text.replace(PY_TRIM, "");
+  if (/^[+-]?nan$/i.test(body)) return NaN;
+  if (/^[+-]?(?:inf|infinity)$/i.test(body)) return body.startsWith("-") ? -Infinity : Infinity;
+  if (!PY_FLOAT_STRING.test(body)) return null;
+  let ascii = "";
+  for (const ch of body) {
+    if (ch === "_") continue;
+    ascii += DECIMAL_DIGIT.test(ch) ? String(decimalValue(ch)) : ch;
+  }
+  return Number(ascii);
 }
 
 /** Every refusal `checkMaxLoaded` makes names the value the way CPython's `repr` would. */
@@ -634,15 +919,34 @@ export const TEMP_MIN = 0.5, TEMP_MAX = 5.0;
  * `Number()` happened to coerce it. Only a number, or a string that holds one, reaches the clamp.
  */
 export function clampTemperature(t: unknown): number {
-  let f: number;
+  let f: number | null;
   if (typeof t === "number" || typeof t === "bigint") f = Number(t);
-  else if (typeof t === "string" && t.trim() !== "") f = Number(t);
+  else if (typeof t === "string") f = floatFromText(t);
   else return 1.0;
-  if (!Number.isFinite(f)) return 1.0;
+  if (f === null || !Number.isFinite(f)) return 1.0;
   return Math.min(TEMP_MAX, Math.max(TEMP_MIN, f));
 }
 export function tempBucket(qtype: number, k: number): string {
   return `${BUCKET_TYPES[qtype]}:${optionCountBucketSize(k)}`;
+}
+
+/** Match Python's warn_unreachable_temperature_buckets without rejecting older artifacts. */
+export function warnUnreachableTemperatureBuckets(table: Record<string, unknown>, where: string): void {
+  if (!isPlainDict(table)) return;
+  const unknown = Object.keys(table).filter((key) => !BUCKET_KEY.test(key));
+  if (!unknown.length) return;
+  // Python sorts strings by code point, not UTF-16 code unit.
+  unknown.sort((a, b) => {
+    for (let i = 0; i < a.length && i < b.length; i++) {
+      const diff = a.codePointAt(i)! - b.codePointAt(i)!;
+      if (diff) return diff;
+    }
+    return a.length - b.length;
+  });
+  console.warn(
+    `laya: ${where} has temperature_by_options key(s) no question can ask for: ${unknown.map(pyRepr).join(", ")}; ` +
+      "these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+  );
 }
 
 export interface BinningEntry {
@@ -701,10 +1005,8 @@ export interface CalibrationPayload {
 
 /**
  * What Python's `int()` reads from a str: an optional sign, decimal digits of any script with
- * single underscores between, padded with what `str.isspace` calls whitespace (which takes U+0085
- * and leaves out the BOM, unlike JS `\s`).
+ * single underscores between, padded with `PY_SPACE`.
  */
-const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
 const PY_INT_STRING = new RegExp(`^${PY_SPACE}*[+-]?\\p{Nd}+(?:_\\p{Nd}+)*${PY_SPACE}*$`, "u");
 
 /** Python's `isinstance(x, dict)` for a value `JSON.parse` returns. */
@@ -787,7 +1089,10 @@ export function readCalibrationPayload(payload: unknown): CalibrationPayload {
  */
 export function temperatureRejected(raw: unknown, applied: number): boolean {
   if (typeof raw === "number" || typeof raw === "bigint") return Number(raw) !== applied;
-  if (typeof raw === "string" && raw.trim() !== "") return Number(raw) !== applied;
+  if (typeof raw === "string") {
+    const f = floatFromText(raw);
+    return f === null || f !== applied;
+  }
   return true;
 }
 
@@ -802,13 +1107,15 @@ export function applyBinningMap(
   bucket: string,
   binningMap?: BinningMap | null,
 ): number {
-  if (!Number.isFinite(confidence)) return confidence;
   const entry = binningMap?.[bucket];
   if (!entry) {
     return confidence;
   }
   const bins = entry.bins;
-  const b = Math.min(bins - 1, Math.max(0, Math.floor(confidence * bins)));
+  const scaled = confidence * bins;
+  if (Number.isNaN(scaled)) throw new Error("cannot convert float NaN to integer");
+  if (!Number.isFinite(scaled)) throw new Error("cannot convert float infinity to integer");
+  const b = Math.min(bins - 1, Math.max(0, Math.trunc(scaled)));
   return entry.values[b];
 }
 /** Max of a length list without spread (Math.max(...arr) throws RangeError past ~100k args). */

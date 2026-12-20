@@ -1867,6 +1867,47 @@ def decode_answers():
     return out
 
 
+def lang_temperatures():
+    """`resolve_lang_temperatures` accept/refuse expectations, model-free.
+
+    Python computes `tbo_raw = cfg.get("temperature_by_options") or {}`, so every Python-falsy value
+    (`None`, `False`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) resolves to an empty map while any
+    truthy non-mapping (`[1]`, `"x"`, `1`, `1.5`, `True`) is refused with `ValueError`.
+    """
+    from laya.common import resolve_lang_temperatures
+
+    base_temperature = [1.5, 2.0, 2.5]
+    inputs = [
+        ("tbo-null", {"de": {"temperature_by_options": None}}),
+        ("tbo-empty-dict", {"de": {"temperature_by_options": {}}}),
+        ("tbo-empty-list", {"de": {"temperature_by_options": []}}),
+        ("tbo-zero-int", {"de": {"temperature_by_options": 0}}),
+        ("tbo-zero-float", {"de": {"temperature_by_options": 0.0}}),
+        ("tbo-neg-zero-float", {"de": {"temperature_by_options": -0.0}}),
+        ("tbo-empty-string", {"de": {"temperature_by_options": ""}}),
+        ("tbo-false", {"de": {"temperature_by_options": False}}),
+        ("tbo-mapping", {"zh-Hans": {"temperature": [2.0, 1.5, 3.0],
+                                     "temperature_by_options": {"choice:2": 2.5}}}),
+        ("tbo-nonempty-list", {"de": {"temperature_by_options": [1]}}),
+        ("tbo-nonempty-string", {"de": {"temperature_by_options": "x"}}),
+        ("tbo-nonzero-int", {"de": {"temperature_by_options": 1}}),
+        ("tbo-nonzero-float", {"de": {"temperature_by_options": 1.5}}),
+        ("tbo-true", {"de": {"temperature_by_options": True}}),
+    ]
+
+    cases = []
+    for cid, raw in inputs:
+        entry = {"id": cid, "base_temperature": base_temperature, "raw": raw}
+        try:
+            entry["resolved"] = resolve_lang_temperatures(raw, base_temperature)
+            entry["accepted"] = True
+        except ValueError as exc:
+            entry["accepted"] = False
+            entry["error"] = str(exc)
+        cases.append(entry)
+    return {"cases": cases}
+
+
 # Strings `repr` is asked for, chosen for the rule each one exercises rather than for realism:
 # quote selection in all four combinations, the letter escapes, the three widths of numeric escape,
 # and the printable non-ASCII that CPython deliberately does NOT escape.
@@ -2007,6 +2048,83 @@ def python_json():
         "repr_digest": _repr_digest(),
         "percent0": [[fraction, "%.0f" % (100.0 * fraction)] for fraction in _PERCENT_CASES],
     }
+
+
+def json_numbers():
+    """CPython's `json.loads` accept/refuse outcomes and parsed values for number literals.
+
+    Needs no checkpoint. Covers the JSON number grammar
+    (`-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][-+]?[0-9]+)?`) and CPython's 4,300-digit integer limit
+    (`sys.get_int_max_str_digits()`), which counts digits only and excludes the leading sign.
+    """
+    import struct
+
+    def describe(value):
+        if isinstance(value, int) and not isinstance(value, bool):
+            return {"type": "int", "value": str(value)}
+        if isinstance(value, float):
+            return {"type": "float", "bits": struct.unpack("<Q", struct.pack("<d", value))[0]}
+        if isinstance(value, list):
+            return {"type": "list", "items": [describe(item) for item in value]}
+        raise AssertionError("unexpected parsed type: %r" % (type(value),))
+
+    inputs = [
+        # Accepted edge cases
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        "0.5",
+        "-42",
+        "1e5",
+        "1E-5",
+        "1.5e+3",
+        "[0,1]",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "1" + "0" * 4299,
+        "-1" + "0" * 4299,
+        # Refused grammar violations and digit-cap overruns
+        "01",
+        "-01",
+        "00",
+        "[01]",
+        "+0.5",
+        ".5",
+        "-.5",
+        "0.",
+        "1.e5",
+        "1e",
+        "-",
+        "--1",
+        "1e+",
+        "1e-",
+        "1e+-1",
+        "1.2.3",
+        "1" + "0" * 4300,
+        "-1" + "0" * 4300,
+    ]
+
+    cases = []
+    for text in inputs:
+        try:
+            parsed = json.loads(text)
+        except ValueError as exc:
+            cases.append({
+                "input": text,
+                "accepted": False,
+                "error": type(exc).__name__,
+            })
+        else:
+            cases.append({
+                "input": text,
+                "accepted": True,
+                "parsed": describe(parsed),
+            })
+
+    return {"cases": cases}
 
 
 # States and questions for the model-backed golden. Public question schema, because this one goes
@@ -2706,6 +2824,9 @@ def email_clean():
                               "do destinatario."),
         ("disclaimer-es", q + "\n\nEste mensaje es confidencial y para uso exclusivo del destinatario."),
         ("disclaimer-fr", q + "\n\nCe message est confidentiel et destiné uniquement au destinataire."),
+        ("disclaimer-fr-usage-exclusif", q + "\n\nUsage exclusif du destinataire."),
+        ("disclaimer-fr-usage-exclusif-fused",
+         "The account is locked\nUsage exclusif du destinataire."),
         ("disclaimer-print", q + "\n\nAntes de imprimir pense no meio ambiente."),
         ("disclaimer-mixed-paragraph", "Please refund the charge. This email and its contents are "
                                        "confidential and intended solely for the addressee."),
@@ -3854,6 +3975,60 @@ def confidence_gate():
             " the three states and the no-op" % (gated, len(GATE_STATES)))
     return {"states": list(GATE_STATES), "cases": cases, "refusals": refusals}
 
+
+def jev_confidence():
+    """`laya.confidence.jev_confidence` over the shared `JEV_CASES` corpus plus overflow rescale.
+
+    Imports `JEV_CASES` from `laya-dotnet/tools/confidence_cases.py` so the corpus stays shared
+    across ports. Non-finite floats are encoded as the strings `"nan"`, `"inf"` and `"-inf"` so
+    the fixture is strict JSON.
+    """
+    import importlib.util
+    import math
+
+    from laya.confidence import jev_confidence as py_jev_confidence
+
+    corpus_path = os.path.join(REPO, "laya-dotnet", "tools", "confidence_cases.py")
+    spec = importlib.util.spec_from_file_location("_laya_confidence_cases", corpus_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    extra = [
+        {"name": "overflow-sum-choice-even",
+         "answer": {"type": "choice", "probabilities": {"a": 1e308, "b": 1e308}},
+         "typed": True},
+        {"name": "overflow-sum-choice-skewed",
+         "answer": {"type": "choice", "probabilities": {"a": 1e308, "b": 1e307, "c": 1e307}},
+         "typed": True},
+        {"name": "overflow-sum-score",
+         "answer": {"type": "score", "probabilities": {"0": 1e308, "1": 1e308, "2": 1e307}},
+         "typed": True},
+    ]
+
+    def clean(value):
+        if isinstance(value, float):
+            if math.isnan(value):
+                return "nan"
+            if math.isinf(value):
+                return "inf" if value > 0 else "-inf"
+            return value
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    cases = []
+    for entry in list(mod.JEV_CASES) + extra:
+        result = py_jev_confidence(entry["answer"])
+        cases.append({
+            "name": entry["name"],
+            "typed": entry["typed"],
+            "answer": clean(entry["answer"]),
+            "expected": result,
+        })
+    return {"cases": cases}
+
 #: Mirrored from `laya.structured` so the case lists below can be built at import time, which
 #: keeping this script's `laya` imports inside the builders requires. `structured()` asserts them
 #: against the reference, so a change there fails the generator rather than silently recording a
@@ -4114,6 +4289,18 @@ STRUCTURED_PROJECTIONS = [
     ("score-without-probabilities-rounds-half-to-even-odd-case",
      {"type": "object", "properties": {"n": {"type": "integer", "minimum": -2, "maximum": 2}}},
      {"n": _sd_answer("score", score=1.5, probabilities={})}),
+    # A level index outside the field's own levels is omitted, just as an unknown choice label is:
+    # returning `minimum + idx` unchecked would hand back a value the schema forbids.
+    ("score-level-past-maximum-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=99.0, probabilities={})}),
+    ("score-negative-level-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=-2.0, probabilities={})}),
+    ("score-oversized-probabilities-past-levels-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=4.0,
+                      probabilities={"0": 0.05, "1": 0.05, "2": 0.05, "3": 0.05, "4": 0.8})}),
     # Exactly 0.5 is TRUE: the comparison is `>=`, so a port spelling it `>` flips this one case
     # and no other.
     ("noul-exactly-half-is-true",
@@ -5278,9 +5465,145 @@ def _hook_predict_cases():
     return cases
 
 
+def calibration_file():
+    """`laya.calibrate.apply_calibration_payload` and `apply_binning_map` over the shared
+    synthetic corpus in `laya-dotnet/tools/calibration_cases.py`.
+    """
+    import importlib.util
+    import math
+    import types
+    import warnings
+    from laya.calibrate import CALIBRATION_VERSION, apply_binning_map, apply_calibration_payload
+    from laya.common import TEMP_MAX, TEMP_MIN
+
+    cases_path = os.path.join(REPO, "laya-dotnet", "tools", "calibration_cases.py")
+    spec = importlib.util.spec_from_file_location("_laya_calibration_cases", cases_path)
+    calc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(calc)
+
+    def encode_floats(value):
+        if isinstance(value, float):
+            if math.isnan(value):
+                return "nan"
+            if math.isinf(value):
+                return "inf" if value > 0 else "-inf"
+            return value
+        if isinstance(value, list):
+            return [encode_floats(v) for v in value]
+        if isinstance(value, dict):
+            return {k: encode_floats(v) for k, v in value.items()}
+        return value
+
+    payloads = []
+    for label, text, identity_name in calc.PAYLOAD_CASES:
+        identity = calc.IDENTITIES[identity_name]
+        agent = types.SimpleNamespace(**identity)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                apply_calibration_payload(agent, json.loads(text))
+                outcome = {
+                    "result": {
+                        "temperature": agent.temperature,
+                        "temperature_by_options": agent.temperature_by_options,
+                        "binning_map": agent.binning_map,
+                    }
+                }
+            except Exception as exc:
+                outcome = {"error_type": type(exc).__name__, "error_message": str(exc)}
+        outcome["warnings"] = [
+            {"category": w.category.__name__, "message": str(w.message)} for w in caught
+        ]
+        payloads.append(dict(label=label, json=text, identity=identity, **outcome))
+
+    lookups = []
+    for label, map_name, bucket, confidence_value in calc.LOOKUP_CASES:
+        try:
+            outcome = {"result": encode_floats(
+                apply_binning_map(confidence_value, bucket, calc.MAPS[map_name]))}
+        except Exception as exc:
+            outcome = {"error_type": type(exc).__name__, "error_message": str(exc)}
+        lookups.append(dict(
+            label=label,
+            map=map_name,
+            bucket=bucket,
+            confidence=encode_floats(confidence_value),
+            **outcome,
+        ))
+
+    return {
+        "temp_min": TEMP_MIN,
+        "temp_max": TEMP_MAX,
+        "version": CALIBRATION_VERSION,
+        "maps": calc.MAPS,
+        "payloads": payloads,
+        "lookups": lookups,
+    }
+
+
+def option_stability():
+    """OptionStabilityHook, make_variants, decide_reliability and calibrate_reliability (#1703).
+
+    Model-free: reuses the case builders from `laya-ts/scripts/option_stability_fixtures.py`
+    against this repository's `laya.hooks` and `laya.common.render_options`, plus two #1493
+    cases where options already keyed A, B, ... cause a rename variant to duplicate the original.
+    """
+    import importlib.util
+    import math
+    from laya import hooks
+    from laya.common import render_options
+
+    ts_script = os.path.join(REPO, "laya-ts", "scripts", "option_stability_fixtures.py")
+    spec = importlib.util.spec_from_file_location("_laya_ts_option_stability_fixtures", ts_script)
+    ts_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ts_mod)
+
+    cases = ts_mod.hook_cases(hooks, render_options)
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "already-lettered-sequential",
+        {"A": "first", "B": "second", "C": "third"},
+    ))
+    cases.append(ts_mod.hook_case(
+        hooks, render_options, "already-lettered-parallel-no-probe",
+        {"A": "first", "B": "second"},
+        layout="parallel",
+        options={"variants": ["letters"]},
+    ))
+
+    decisions = [
+        {"score": score, "accept": accept, "escalate": escalate,
+         "expected": hooks.decide_reliability(score, accept, escalate)}
+        for accept, escalate in [(None, None), (0.8, 0.6), (1.01, 0.0), (0.0, 0.0)]
+        for score in [0.0, math.nextafter(0.6, 0.0), 0.6, math.nextafter(0.8, 0.0), 0.8,
+                      math.nextafter(0.8, 1.0), 1.0]
+    ]
+    selected = [c for c in cases if c["name"] in ("below-accept", "at-accept", "above-accept")]
+    scores = [c["expected_results"][0]["answers"]["q"]["reliability"]["soft_stability"]
+              for c in selected]
+    correct = [False, False, True]
+    thresholds = list(hooks.calibrate_reliability(scores, correct, target_accuracy=1.0))
+
+    return {
+        "schema": "laya-option-stability/1",
+        "variant_cases": ts_mod.variants(hooks),
+        "hook_cases": cases,
+        "calibration_cases": ts_mod.calibrations(hooks),
+        "decision_cases": decisions,
+        "pipeline": {
+            "cases": [c["name"] for c in selected],
+            "correct": correct,
+            "options": {"targetAccuracy": 1.0},
+            "thresholds": thresholds,
+            "decisions": [hooks.decide_reliability(s, *thresholds) for s in scores],
+        },
+    }
+
+
 FAMILIES = {
+    "calibration_file.json": calibration_file,
     "structured.json": structured,
     "confidence_gate.json": confidence_gate,
+    "jev_confidence.json": jev_confidence,
     "predict_long.json": predict_long_scan,
     "window_plan.json": window_plan,
     "lang_tables.json": lang_tables,
@@ -5294,11 +5617,14 @@ FAMILIES = {
     "decode_text.json": decode_text,
     "sequences.json": sequences,
     "decode.json": decode_answers,
+    "lang_temperatures.json": lang_temperatures,
     "python_json.json": python_json,
+    "json_numbers.json": json_numbers,
     "email.json": email_clean,
     "predict.json": predict_golden,
     "typed_decisions.json": typed_decisions_golden,
     "hooks.json": hook_dispatch,
+    "option_stability.json": option_stability,
 }
 
 

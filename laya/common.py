@@ -557,10 +557,12 @@ class _DynamicMultiheadAttention(nn.MultiheadAttention):
             return super().forward(query, key, value, key_padding_mask=key_padding_mask,
                                    need_weights=need_weights, attn_mask=attn_mask,
                                    average_attn_weights=average_attn_weights, is_causal=is_causal)
+        # Checked before the transposes: they return three new tensors, so the check never holds after.
+        self_attention = query is key is value
         if self.batch_first:
             query, key, value = query.transpose(0, 1), key.transpose(0, 1), value.transpose(0, 1)
         # (T, B, E) from here, matching the stock module's internals; attention runs on (B, H, T, D).
-        if query is key is value:
+        if self_attention:
             q, k, v = (part.unflatten(-1, (self.num_heads, self.head_dim)).permute(1, 2, 0, 3)
                        for part in F.linear(query, self.in_proj_weight, self.in_proj_bias).chunk(3, dim=-1))
         else:
@@ -1026,6 +1028,44 @@ def temp_bucket(qtype: int, k: int) -> str:
     return "%s:%s" % (QTYPE_NAMES[int(qtype)], size)
 
 
+#: Every bucket name :func:`temp_bucket` can build: the 12 `<type>:<size>` pairs a lookup asks
+#: for. Inference builds its key with `temp_bucket`, so a `temperature_by_options` entry outside
+#: this set is never read -- the question it was meant to calibrate answers at the type-level
+#: fallback instead.
+TEMP_BUCKETS = frozenset(temp_bucket(qtype, k) for qtype in QTYPES.values() for k in (2, 5, 6, 11))
+
+
+def unreachable_temperature_buckets(table: Optional[Dict[Any, Any]]) -> List[str]:
+    """The keys of a `temperature_by_options` table no question can ask for, sorted.
+
+    A misspelled name ("choise:3-5") and an empty key both land here, because
+    :data:`TEMP_BUCKETS` is the whole reachable vocabulary. The value a key carries is a
+    separate question -- `clamp_temperature` reports the ones it had to replace -- so an entry
+    can be reported twice: once for the name it will never be looked up by, once for the number
+    that had to be clamped.
+    """
+    if not isinstance(table, dict):
+        return []
+    return sorted({str(key) for key in table if key not in TEMP_BUCKETS})
+
+
+def warn_unreachable_temperature_buckets(table, where: str, stacklevel: int = 2) -> None:
+    """Name, once, the `temperature_by_options` entries `where` holds that can never apply.
+
+    Warning rather than raising keeps every artifact that loaded before loading now: the entry
+    was inert, so refusing the load would be a breaking change for a typo that never did
+    anything. What was wrong was the silence -- the clamp line for a value in the same table
+    reads as "my entry was seen", while the name it is attached to guarantees it never will be.
+    """
+    unknown = unreachable_temperature_buckets(table)
+    if unknown:
+        warnings.warn(
+            "laya: %s has temperature_by_options key(s) no question can ask for: %s; "
+            "these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' "
+            "(see common.temp_bucket)." % (where, ", ".join(repr(key) for key in unknown)),
+            RuntimeWarning, stacklevel=stacklevel)
+
+
 # A fitted temperature below 1 sharpens the logits instead of softening them. The shipped
 # `choice:11+` bucket is 0.1006, which multiplies them ~10x: a 0.24 top probability is published as
 # 0.99, so a caller gating on confidence is told a coin flip is a certainty. No honest calibration
@@ -1105,6 +1145,9 @@ def resolve_lang_temperatures(raw: Optional[Dict[str, Any]],
     `[1.0, 1.5, 2.0]` and `[99, 0.01, 1]` answers `[5.0, 0.5, 1.0]`, which is a different confidence
     scale from the one the caller wrote. `temperature_rejected` is what distinguishes a replaced entry
     from an accepted one.
+
+    A `temperature_by_options` key outside the 12 `temp_bucket` names is named in the same way,
+    because no question can ask for it: see :func:`warn_unreachable_temperature_buckets`.
     """
     resolved: Dict[str, Dict[str, Any]] = {}
     for lang, cfg in (raw or {}).items():
@@ -1129,6 +1172,11 @@ def resolve_lang_temperatures(raw: Optional[Dict[str, Any]],
                              "bucket -> float, got %s" % (lang, type(tbo_raw).__name__))
         temperature = [clamp_temperature(t) for t in t_raw]
         by_options = {k: clamp_temperature(v) for k, v in tbo_raw.items()}
+        # The name, before the value: an entry filed under a bucket no question asks for is
+        # never read, whatever its value, and the clamp line below would otherwise read as
+        # "my entry was seen".
+        warn_unreachable_temperature_buckets(
+            by_options, "language override %r" % lang, stacklevel=2)
         # An override that omits `temperature` inherits the checkpoint's own list, and the loader
         # that got here has already reported the entries it replaced in it. Repeating that line once
         # per language would bury the overrides a reader is actually holding.

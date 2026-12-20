@@ -38,7 +38,7 @@ fn clamped_temperatures_warn_with_pythons_text_and_accepted_ones_do_not() {
     );
 
     let config = LayaConfig::parse(
-        r#"{"temperature": [1.0, 9, true, null],
+        r#"{"temperature": [9, true, null],
             "temperature_by_options": {"score:3-5": "x", "choice:2": 0.2, "noul:2": 2.5,
                                        "choice:11+": 7.25, "a": 1e-7, "b": [1, "q"]}}"#,
     )
@@ -52,8 +52,8 @@ fn clamped_temperatures_warn_with_pythons_text_and_accepted_ones_do_not() {
     assert_eq!(
         "laya ONNX: this checkpoint ships temperatures outside [0.5, 5] which would distort \
          confidence; clamping score:3-5='x' -> 1, choice:2=0.2 -> 0.5, choice:11+=7.25 -> 5, \
-         a=1e-07 -> 0.5, b=[1, 'q'] -> 1, temperature[1]=9 -> 5, temperature[2]=True -> 1, \
-         temperature[3]=None -> 1. Treat confidence from the affected buckets as uncalibrated.",
+         a=1e-07 -> 0.5, b=[1, 'q'] -> 1, temperature[0]=9 -> 5, temperature[1]=True -> 1, \
+         temperature[2]=None -> 1. Treat confidence from the affected buckets as uncalibrated.",
         seen[0].2
     );
 }

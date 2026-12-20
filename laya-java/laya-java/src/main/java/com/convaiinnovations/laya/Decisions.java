@@ -170,8 +170,9 @@ public final class Decisions {
          *     verdict is {@link ConfidenceGate.Gated#lowConfidence()} projects to <b>null</b>.
          *     The flag is read from the report rather than recomputed here, so the value a caller
          *     acts on and the state the gate reports cannot disagree
-         * @return the values, in the schema's property order. A field with no answer, or a choice
-         *     naming none of its options that the gate did not flag, is absent rather than null; nulls are legitimate values
+         * @return the values, in the schema's property order. A field with no answer, a choice
+         *     naming none of its options, or a score whose level falls outside the field's levels
+         *     that the gate did not flag is absent rather than null; nulls are legitimate values
          *     here, which is why the map is an
          *     unmodifiable {@link LinkedHashMap} and not {@code Map.copyOf}
          */
@@ -232,6 +233,13 @@ public final class Decisions {
                         // with no `minimum` subtracted first. Math.rint is Python's round: half to
                         // even. Math.round is half up and gives 3 for 2.5.
                         level = (long) Math.rint(score.score());
+                    }
+                    // A level outside the field's own levels is omitted, just as an unknown choice
+                    // label is: returning `minimum + level` unchecked would hand back a value the
+                    // schema forbids.
+                    int levels = field.question().labels().size();
+                    if (level < 0 || level >= levels) {
+                        return OMITTED;
                     }
                     return (field.minimum() == null ? 0L : field.minimum()) + level;
                 }

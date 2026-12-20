@@ -10,7 +10,7 @@ namespace Laya;
 /// method, not to the library line that raised it. Such a method must also be
 /// <c>[MethodImpl(MethodImplOptions.NoInlining)]</c> so its frame exists in a Release build.
 /// </summary>
-[AttributeUsage(AttributeTargets.Method)]
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
 internal sealed class WarnSiteAttribute : Attribute;
 
 /// <summary>
@@ -29,6 +29,17 @@ internal static class WarnOnce
     internal static void Warn(string text)
     {
         if (Seen.TryAdd((Site(), text), 0))
+            Trace.TraceWarning("{0}", text);
+    }
+
+    /// <summary>
+    /// Trace <paramref name="text"/> unless the library line <paramref name="site"/> already did. For a warning Python raises with
+    /// <c>stacklevel=2</c> from a library helper (hook dispatch), which it attributes to the library line that called the
+    /// helper, never to user code: the nearest <see cref="WarnSiteAttribute"/> entry on the stack is ignored.
+    /// </summary>
+    internal static void WarnAt(string site, string text)
+    {
+        if (Seen.TryAdd(("library:" + site, text), 0))
             Trace.TraceWarning("{0}", text);
     }
 

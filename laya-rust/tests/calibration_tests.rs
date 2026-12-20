@@ -233,3 +233,15 @@ fn shipped_config_parses_as_recorded() {
     assert_eq!(expected_temperature, config.temperature);
     assert!(config.temperature_by_options.is_empty());
 }
+
+#[test]
+fn answer_confidence_is_nan_when_any_of_the_first_k_is_nan() {
+    // Python's `float(p[:k].max())` propagates NaN, and the clamp comparisons leave it alone.
+    let nan = f64::NAN;
+    assert!(Calibration::answer_confidence(&[nan, nan, nan], 3).is_nan());
+    assert!(Calibration::answer_confidence(&[nan, 0.2, 0.7], 3).is_nan());
+    assert!(Calibration::answer_confidence(&[0.2, nan, 0.7], 3).is_nan());
+    assert_eq!(0.7, Calibration::answer_confidence(&[0.2, 0.7, nan], 2));
+    assert!(Calibration::answer_confidence(&[0.2, 0.7, nan], 3).is_nan());
+    assert!(Calibration::answer_confidence(&[nan], 1).is_nan());
+}

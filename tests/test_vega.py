@@ -329,6 +329,44 @@ def test_min_confidence_is_applied_on_top_only_when_given():
     assert r["route"] == "review" and "min_confidence" in r["route_reason"]
 
 
+@pytest.mark.parametrize("bad", [True, False, float("nan"), float("inf"), -0.1, 1.1, "0.9",
+                                 10 ** 400, {"noul:2": True}, {"bogus": 0.9}])
+def test_predict_refuses_an_invalid_min_confidence_before_inference(monkeypatch, bad):
+    answer = {"answers": {}, "usage": {"input_tokens": 0, "output_tokens": 0}}
+    calls = []
+    a = _hook_agent(monkeypatch, answer, calls)
+    with pytest.raises(ValueError, match="min_confidence"):
+        a.predict("s", {"flag": {"type": "noul", "instructions": "?"}}, min_confidence=bad)
+    assert calls == []
+
+
+def test_predict_honours_a_per_bucket_min_confidence_map():
+    a = _bare_agent()
+    a.model_id, a.hooks, a.hooks_raise, a.hooks_timeout, a._hooks_lock = "vega-test", [], True, None, None
+    a.fitted, a.calibration, a._novelty = False, None, None
+    a._lock = threading.RLock()
+    a.vega = type("V", (), {
+        "mode": "auto",
+        "heads": {},
+        "decide": lambda self, state, vq, **kw: {
+            "mode": "auto",
+            "n_tokens": 4,
+            "answers": {
+                qid: {"probs": {"false": 0.2, "true": 0.8}, "confidence": 0.8,
+                      "prediction_set": ["true"], "abstain": False, "unbound": False,
+                      "choice": "true", "boolean": 0.8}
+                for qid in vq
+            },
+        },
+    })()
+    q = {"flag": {"type": "noul", "instructions": "Is it urgent?"}}
+    assert a.predict("s", q, min_confidence={"noul:2": 0.7})["answers"]["flag"]["route"] == "auto"
+    gated = a.predict("s", q, min_confidence={"noul:2": 0.9, "default": 0.1})["answers"]["flag"]
+    assert gated["route"] == "review" and "min_confidence 0.900 not met" in gated["route_reason"]
+    assert a.predict("s", q, min_confidence=0.7)["answers"]["flag"]["route"] == "auto"
+    assert a.predict("s", q, min_confidence=0.9)["answers"]["flag"]["route"] == "review"
+
+
 # ----------------------------------------------------------------------------- switching
 class _StubAgent:
     def __init__(self, name):
@@ -749,11 +787,48 @@ def _heads_dir(tmp_path, qid="dept"):
     return str(tmp_path)
 
 
+def test_saving_heads_only_over_a_calibrated_policy_drops_the_old_band(tmp_path, monkeypatch):
+    import json
+    import types
+
+    class Calibration:
+        def save(self, path):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"band": {"questions": {"dept": {"threshold": 0.55}}}}, f)
+
+        @classmethod
+        def from_payload(cls, payload):
+            return cls()
+
+    _fake_vegaml(monkeypatch, Calibration)
+    a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
+    a.vega = types.SimpleNamespace(heads={})
+    a.model_id, a.alpha, a.risk, a.target_precision = "test", "0.1", "0.1", 0.95
+    path = _heads_dir(tmp_path)
+    a.load_calibration(path)
+    (tmp_path / "questions.json").write_text(json.dumps(Q), encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("keep", encoding="utf-8")
+    a.calibration = Calibration()
+    a.save_calibration(path)
+    assert a.load_calibration(path)["calibrated"] is True
+
+    a.calibration = None
+    assert a.save_calibration(path)["calibrated"] is False
+    loaded = a.load_calibration(path)
+    assert loaded["verified"]["status"] == "integrity"
+    assert loaded["calibrated"] is False
+    assert not (tmp_path / "calibration.json").exists()
+    assert loaded["heads"] == ["dept"] and loaded["questions"] == Q
+    assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "keep"
+
+
 def test_load_calibration_resets_a_calibration_the_directory_does_not_hold(tmp_path, monkeypatch):
     # `save_calibration` writes calibration.json only when the agent was calibrated, so a
     # heads-only directory is a valid artefact. Loading one onto an agent that still carried a
     # previous fit used to keep that fit's calibration and report `calibrated: True`.
     a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
     a.calibration = object()
     import types
     a.vega = types.SimpleNamespace(heads={})
@@ -778,6 +853,7 @@ def test_load_calibration_loads_the_calibration_the_directory_holds(tmp_path, mo
 
     _fake_vegaml(monkeypatch, FakeCal)
     a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
     a.calibration = None
     import types
     a.vega = types.SimpleNamespace(heads={})
@@ -790,6 +866,45 @@ def test_load_calibration_loads_the_calibration_the_directory_holds(tmp_path, mo
     assert out["calibrated"] is True
     assert isinstance(a.calibration, FakeCal)
     assert FakeCal.payload == cal_data
+
+
+@pytest.mark.parametrize("broken", ["heads.npz", "calibration.json", "questions.json"])
+def test_failed_policy_load_leaves_the_serving_policy_intact(tmp_path, monkeypatch, broken):
+    import json
+    import types
+
+    import numpy as np
+
+    from laya import policy
+
+    _fake_vegaml(monkeypatch, types.SimpleNamespace(from_payload=dict))
+    a = object.__new__(lv.VegaAgent)
+    a._lock = threading.RLock()
+    old_head, old_calibration = object(), object()
+    a.vega = types.SimpleNamespace(heads={"dept": (old_head, 0.91)})
+    a.calibration = old_calibration
+    a.policy_questions = Q
+    a._novelty = ("dept", 0.8)
+
+    path = _heads_dir(tmp_path)
+    # A valid manifest checks the bytes, but decoding a later file can still fail.
+    if broken == "heads.npz":
+        with np.load(tmp_path / broken) as z:
+            arrays = dict(z)
+        meta = json.loads(str(arrays["meta"]))
+        meta["heads"]["second"] = meta["heads"]["dept"]  # no arrays for this head
+        arrays["meta"] = np.array(json.dumps(meta))
+        np.savez(tmp_path / broken, **arrays)
+    else:
+        (tmp_path / broken).write_bytes(b"{")
+    files = policy.read(path)
+    (tmp_path / "manifest.json").write_bytes(policy.manifest_for(files))
+    with pytest.raises(KeyError if broken == "heads.npz" else json.JSONDecodeError):
+        a.load_calibration(path)
+    assert a.vega.heads == {"dept": (old_head, 0.91)}
+    assert a.calibration is old_calibration
+    assert a.policy_questions is Q
+    assert a._novelty == ("dept", 0.8)
 
 
 @pytest.mark.skipif(not MEDIA_TESTS, reason="set LAYA_VEGA_MEDIA_TESTS=1 (pulls the vision tower)")
@@ -1052,25 +1167,65 @@ def test_fit_takes_a_bare_yes_no_question_carried_by_its_rows():
         a.fit(rows[:19])
 
 
+@pytest.mark.parametrize("heads_only", [False, True])
+def test_prediction_keeps_its_review_line_during_a_policy_reload(tmp_path, monkeypatch, heads_only):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    pytest.importorskip("vegaml")
+    from vegaml.band import Band
+    from vegaml.calibrate import Calibration
+
+    def policy(threshold, reachable, qhat):
+        band = Band({"dept": {"threshold": threshold, "reachable": reachable,
+                              "target_precision": 0.95, "examples": 10}})
+        return Calibration(0.1, {"dept": {"type": "choice", "labels": ["billing", "hr"],
+                                          "temperature": 1.0, "qhat": qhat}}, {}, band)
+
+    a = _bare_agent()
+    a.model_id, a.hooks, a.hooks_raise, a.hooks_timeout, a._hooks_lock = "test", [], True, None, None
+    a._lock = threading.RLock()
+    a.calibration = policy(0.95, True, 0.5)
+    raw = {"answers": {"dept": {"probs": {"billing": 0.8, "hr": 0.2}}}}
+    a.vega = SimpleNamespace(mode="auto", heads={}, decide=lambda *args, **kw: raw)
+    sheet = {"dept": {"type": "choice", "instructions": "Which team?", "criteria": ["billing", "hr"]}}
+    before = a.predict("invoice", sheet)["answers"]["dept"]
+    assert before["route"] == "review" and before["prediction_set"] == ["billing"]
+
+    path = _heads_dir(tmp_path)
+    if not heads_only:
+        # The new line is unreachable. Its own set is wide, but the old singleton would pass.
+        policy(1.000001, False, 0.99).save(tmp_path / "calibration.json")
+    fold = lv._fold
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+        def reload_before_routing(answer, question):
+            pool.submit(a.load_calibration, path).result(timeout=10)
+            return fold(answer, question)
+
+        patch.setattr(lv, "_fold", reload_before_routing)
+        during = a.predict("invoice", sheet)
+    assert during["calibrated"] is True
+    assert during["answers"]["dept"] == before
+    after = a.predict("invoice", sheet)
+    assert after["calibrated"] is not heads_only
+    if not heads_only:
+        assert after["answers"]["dept"]["route"] == "review"
+        assert after["answers"]["dept"]["route_reason"].startswith("band could not hold precision")
+        assert after["answers"]["dept"]["prediction_set"] == ["billing", "hr"]
+
+
 def test_an_unreachable_band_hands_the_route_to_the_conformal_rule():
-    class _Band:
-        questions = {"team": {"threshold": 1.000001, "reachable": False, "examples": 10,
-                              "target_precision": 0.95}}
-
-    class _Cal:
-        band = _Band()
-
-    a = object.__new__(lv.VegaAgent)
-    a.alpha, a.risk, a.calibration = 0.1, "0.1", _Cal()
-    raw = {"route": "review", "route_reason": "confidence 1.000 is below the 1.000 review line", "_qid": "team"}
+    a = _bare_agent()
+    line = {"threshold": 1.000001, "reachable": False, "examples": 10, "target_precision": 0.95}
+    raw = {"route": "review", "route_reason": "confidence 1.000 is below the 1.000 review line"}
     single = {"abstain": False, "unbound": False, "prediction_set": ["billing"], "answer_confidence": 0.9}
-    r = a._route(raw, single, None)
+    r = a._route(raw, single, None, band_q=line)
     assert r["route"] == "auto" and r["route_reason"].startswith("band could not hold precision 0.95 on 10")
     wide = dict(single, prediction_set=["billing", "hr", "pr"])
-    assert a._route(raw, wide, None)["route"] == "review"
+    assert a._route(raw, wide, None, band_q=line)["route"] == "review"
     # a band that did hold keeps deciding
-    _Band.questions["team"]["reachable"] = True
-    assert a._route(raw, single, None) == {"route": "review", "route_reason": "band: confidence 1.000 is below the 1.000 review line"}
+    line["reachable"] = True
+    assert a._route(raw, single, None, band_q=line) == {"route": "review", "route_reason": "band: " + raw["route_reason"]}
 
 
 # -----------------------------------------------------------------------------

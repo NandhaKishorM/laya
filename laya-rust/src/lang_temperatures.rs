@@ -214,6 +214,31 @@ pub fn resolve_lang_temperatures(
     resolve_json(table, &base, std::panic::Location::caller())
 }
 
+const TEMP_BUCKETS: [&str; 12] = [
+    "choice:2",
+    "choice:3-5",
+    "choice:6-10",
+    "choice:11+",
+    "score:2",
+    "score:3-5",
+    "score:6-10",
+    "score:11+",
+    "noul:2",
+    "noul:3-5",
+    "noul:6-10",
+    "noul:11+",
+];
+
+pub(crate) fn unreachable_bucket_names<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut names: Vec<String> = keys
+        .filter(|key| !TEMP_BUCKETS.contains(key))
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 pub(crate) fn resolve_json(
     table: &[(String, Option<LangTemperature>)],
     base: &PyJson,
@@ -305,6 +330,19 @@ fn resolve_into(
             .iter()
             .map(|(key, raw)| ((*key).to_string(), clamp(raw)))
             .collect();
+
+        let unreachable = unreachable_bucket_names(tbo_raw.iter().map(|(key, _)| *key));
+        if !unreachable.is_empty() {
+            warnings.push(format!(
+                "laya: language override {} has temperature_by_options key(s) no question can ask for: {}; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+                python_repr_str(lang),
+                unreachable
+                    .iter()
+                    .map(|key| python_repr_str(key))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
 
         // An entry that inherits the checkpoint's list is not reported again: the loader that got
         // here has already named what it replaced in it.

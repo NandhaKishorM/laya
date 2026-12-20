@@ -170,17 +170,19 @@ public sealed class LangTemperatureTests
     }
 
     [Fact]
-    public void AnInheritingEntryIsCheckedAgainstTheCheckpointsOwnList()
+    public void ACheckpointTemperatureThatIsNotThreeValuesIsRefusedBeforeAnyLanguageOverride()
     {
         var dir = FakeArtifacts("{\"temperature\": [1.0, 2.0]}");
         try
         {
-            var error = Assert.Throws<ArgumentException>(() => LayaEngine.Create(new LayaOptions
+            var error = Assert.Throws<InvalidDataException>(() => LayaEngine.Create(new LayaOptions
             {
                 ModelDirectory = dir,
                 LangTemperatures = new Dictionary<string, LayaLangTemperature?> { ["fr"] = null },
             }));
-            Assert.Equal("Language override 'fr' temperature must be a list of 3 floats, got [1.0, 2.0]", error.Message);
+            Assert.Equal(
+                $"ValueError: Incompatible model: {PythonStr.Repr(dir)} temperature must be a list of 3 floats, got [1.0, 2.0]",
+                error.Message);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

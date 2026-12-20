@@ -76,6 +76,19 @@ describe("structured/mapping", () => {
   it("plan has one field per property", () => {
     expect(planFromJsonSchema(SCHEMA)).toHaveLength(4);
   });
+  it.each([
+    ["noul ({})", { type: "boolean", description: {} }, "Is `a` true?"],
+    ["choice/enum ([])", { enum: ["x", "y"], description: [] }, "What is `a`?"],
+    ["score ({})", { type: "integer", minimum: 1, maximum: 3, description: {} }, "Score `a` from 1 to 3"],
+  ])("generates default instructions for empty %s description, as Python does", (_label, prop, want) => {
+    expect(questionsFromJsonSchema({ type: "object", properties: { a: prop } }).a.instructions).toBe(want);
+  });
+  it("preserves non-empty descriptions (string and non-string)", () => {
+    const q = (prop: Record<string, unknown>) =>
+      questionsFromJsonSchema({ type: "object", properties: { a: prop } }).a.instructions;
+    expect(q({ type: "boolean", description: "Custom?" })).toBe("Custom?");
+    expect(q({ type: "boolean", description: { keep: 1 } })).toEqual({ keep: 1 });
+  });
 });
 
 describe("structured/projection", () => {
@@ -247,6 +260,68 @@ describe("structured/projection", () => {
       expect(det.confidence.needs_human).toBe(0.8);
     });
   }
+});
+
+describe("structured/unreadable answer payloads", () => {
+  // Mirrors the payload block in tests/test_structured.py. `noul` and `score` read their payload
+  // through Python's `float()`: a null, list, mapping or non-numeric string raised TypeError or
+  // ValueError there, crashing the whole projection, while `Number()` in this port turned null,
+  // "" and [] into 0 (and [0.7] into 0.7, "0x10" into 16) and invented a decision. Both now treat
+  // a payload that does not read as a finite number as no usable answer.
+  const PAYLOAD_SCHEMA = { type: "object", properties: {
+    flag: { type: "boolean" }, level: { type: "integer", minimum: 1, maximum: 5 } } };
+  const UNREADABLE: Array<[string, unknown]> = [
+    ["null", null], ["empty string", ""], ["hex string", "0x10"], ["string false", "false"],
+    ["list []", []], ["list [0.7]", [0.7]], ["dict", { a: 1 }], ["NaN", NaN], ["infinity", Infinity],
+  ];
+  for (const [label, payload] of UNREADABLE) {
+    it(`omits a ${label} noul/score/probability payload, as Python does`, () => {
+      expect(answersToJson({ flag: { type: "noul", noul: payload } }, PAYLOAD_SCHEMA)).toEqual({});
+      expect(answersToJson({ level: { type: "score", score: payload } }, PAYLOAD_SCHEMA)).toEqual({});
+      expect(answersToJson({ level: { type: "score", probabilities: { "0": payload } } }, PAYLOAD_SCHEMA))
+        .toEqual({});
+    });
+  }
+  it("reads numeric text and bools as Python's float() does", () => {
+    expect(answersToJson({ flag: { type: "noul", noul: "1_0" } }, PAYLOAD_SCHEMA))
+      .toEqual({ flag: true });
+    expect(answersToJson({ flag: { type: "noul", noul: true } }, PAYLOAD_SCHEMA))
+      .toEqual({ flag: true });
+    expect(answersToJson({ level: { type: "score", score: "\u0661" } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 2 });
+    expect(answersToJson({ level: { type: "score", score: true } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 2 });
+    expect(answersToJson({ level: { type: "score", probabilities: { "0": "1_0" } } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 1 });
+    expect(answersToJson({ level: { type: "score", probabilities: { "0": true } } }, PAYLOAD_SCHEMA))
+      .toEqual({ level: 1 });
+  });
+  it("omits a truthy probabilities value that is not a mapping", () => {
+    expect(answersToJson({ level: { type: "score", probabilities: "0", score: 1 } }, PAYLOAD_SCHEMA))
+      .toEqual({});
+    expect(answersToJson({ level: { type: "score", probabilities: [0.7], score: 1 } }, PAYLOAD_SCHEMA))
+      .toEqual({});
+  });
+  const payloadRunner = (answers: Record<string, any>) => ({
+    async predict() { return { model: "fake", answers }; },
+  });
+  it("reports a missing default for an unreadable noul/confidence in details", async () => {
+    const det = await decide(payloadRunner({ flag: { type: "noul", noul: null, confidence: null } }),
+      "s", PAYLOAD_SCHEMA, { returnDetails: true }) as any;
+    expect(det.values).toEqual({});
+    expect(det.confidence.flag).toBe(0.0);
+    expect(det.probabilities.flag).toEqual({ false: 1.0, true: 0.0 });
+  });
+  it("does not read a hex confidence as 16", async () => {
+    const det = await decide(payloadRunner({ flag: { type: "noul", noul: 0.5, confidence: "0x10" } }),
+      "s", PAYLOAD_SCHEMA, { returnDetails: true }) as any;
+    expect(det.confidence.flag).toBe(0.0);
+  });
+  it("reads numeric text confidence like float()", async () => {
+    const det = await decide(payloadRunner({ flag: { type: "noul", noul: 0.5, confidence: "1_0" } }),
+      "s", PAYLOAD_SCHEMA, { returnDetails: true }) as any;
+    expect(det.confidence.flag).toBe(10.0);
+  });
 });
 
 describe("structured/rejections", () => {
@@ -893,6 +968,21 @@ describe("projection omits missing and out-of-range answers, as Python does", ()
     },
   };
 
+  it("uses the reported level indices when zero probabilities are omitted", () => {
+    const x = { type: "score", score: 3.8, probabilities: { "2": 0.1, "4": 0.9 } };
+    expect(answersToJson({ x }, severitySchema)).toEqual({ x: 7 });
+  });
+
+  it("breaks sparse probability ties at the lowest reported level", () => {
+    const x = { type: "score", probabilities: { "4": 0.5, "2": 0.5 } };
+    expect(answersToJson({ x }, severitySchema)).toEqual({ x: 5 });
+  });
+
+  it("omits a sparse score when the winning level is outside the field", () => {
+    const x = { type: "score", probabilities: { "2": 0.1, "5": 0.9 } };
+    expect(answersToJson({ x }, severitySchema)).toEqual({});
+  });
+
   it("omits scores outside the field's planned levels", () => {
     for (const score of [5, 99, -1, -0.6, 4.6, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(answersToJson({ x: { type: "score", score } }, severitySchema)).toEqual({});
@@ -938,5 +1028,86 @@ describe("projection omits missing and out-of-range answers, as Python does", ()
   it("still projects explicit zero-valued noul and score answers", () => {
     expect(answersToJson({ flag: { type: "noul", noul: 0.0 } }, emptySchema)).toEqual({ flag: false });
     expect(answersToJson({ level: { type: "score", score: 0 } }, emptySchema)).toEqual({ level: 1 });
+  });
+});
+
+describe("structured/choice labels match Python str()", () => {
+  it("labels non-integer floats with Python scientific notation and keeps integer labels unchanged", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        floats: { enum: [0.00001, 2.5, 1.5e-7] },
+        neg: { enum: [-0.00001, 0.0001, 0.00009] },
+        ints: { enum: [1, 2] },
+        single: { const: 0.00001 },
+      },
+    };
+    const q = questionsFromJsonSchema(schema);
+    expect(Object.keys(q.floats.criteria as object)).toEqual(["1e-05", "2.5", "1.5e-07"]);
+    expect(Object.keys(q.neg.criteria as object)).toEqual(["-1e-05", "0.0001", "9e-05"]);
+    expect(Object.keys(q.ints.criteria as object)).toEqual(["1", "2"]);
+    expect(Object.keys(q.single.criteria as object)).toEqual(["1e-05"]);
+  });
+
+  it("labels object and array enum options with Python repr formatting", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        objs: { enum: [{ a: 1 }, { b: 2 }] },
+        lists: { enum: [[1, 2], [3]] },
+        boolObj: { enum: [{ k: true }] },
+        floatObj: { enum: [{ k: 0.00001 }, { k: 1.5e-7 }] },
+      },
+    };
+    const q = questionsFromJsonSchema(schema);
+    expect(Object.keys(q.objs.criteria as object)).toEqual(["{'a': 1}", "{'b': 2}"]);
+    expect(Object.keys(q.lists.criteria as object)).toEqual(["[1, 2]", "[3]"]);
+    expect(Object.keys(q.boolObj.criteria as object)).toEqual(["{'k': True}"]);
+    expect(Object.keys(q.floatObj.criteria as object)).toEqual(["{'k': 1e-05}", "{'k': 1.5e-07}"]);
+  });
+
+  it("projects answers naming Python labels (or raw values) back to schema values", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        floats: { enum: [0.00001, 2.5, 1.5e-7] },
+        objs: { enum: [{ a: 1 }, { b: 2 }] },
+        lists: { enum: [[1, 2], [3]] },
+        boolObj: { enum: [{ k: true }] },
+      },
+    };
+    expect(
+      answersToJson(
+        {
+          floats: { type: "choice", choice: "1e-05" },
+          objs: { type: "choice", choice: "{'b': 2}" },
+          lists: { type: "choice", choice: "[1, 2]" },
+          boolObj: { type: "choice", choice: "{'k': True}" },
+        },
+        schema,
+      ),
+    ).toEqual({
+      floats: 0.00001,
+      objs: { b: 2 },
+      lists: [1, 2],
+      boolObj: { k: true },
+    });
+
+    expect(
+      answersToJson(
+        {
+          floats: { type: "choice", choice: 1.5e-7 },
+          objs: { type: "choice", choice: { a: 1 } },
+          lists: { type: "choice", choice: [3] },
+          boolObj: { type: "choice", choice: { k: true } },
+        },
+        schema,
+      ),
+    ).toEqual({
+      floats: 1.5e-7,
+      objs: { a: 1 },
+      lists: [3],
+      boolObj: { k: true },
+    });
   });
 });

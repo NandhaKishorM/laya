@@ -35,16 +35,30 @@ import java.util.Map;
 public final class Json {
 
     private final Reader reader;
+    private final boolean allowNonFinite;
     private int pending = -2;          // -2 = nothing buffered, -1 = end of input
     private long index;
 
-    private Json(Reader reader) {
+    private Json(Reader reader, boolean allowNonFinite) {
         this.reader = reader;
+        this.allowNonFinite = allowNonFinite;
     }
 
     /** Reads one JSON document from {@code reader} and fails if anything but whitespace follows. */
     public static Object parse(Reader reader) throws IOException {
-        Json json = new Json(reader);
+        return parse(reader, false);
+    }
+
+    /**
+     * Reads one JSON document the way Python's {@code json.load} does, additionally accepting the
+     * non-finite tokens {@code NaN}, {@code Infinity} and {@code -Infinity}.
+     */
+    public static Object parsePython(Reader reader) throws IOException {
+        return parse(reader, true);
+    }
+
+    private static Object parse(Reader reader, boolean allowNonFinite) throws IOException {
+        Json json = new Json(reader, allowNonFinite);
         json.skipWhitespace();
         Object value = json.readValue();
         json.skipWhitespace();
@@ -57,7 +71,16 @@ public final class Json {
     /** Reads one JSON document from a string. Convenience for configs and tests. */
     public static Object parse(String text) {
         try {
-            return parse(new java.io.StringReader(text));
+            return parse(new java.io.StringReader(text), false);
+        } catch (IOException impossible) {
+            throw new IllegalStateException("StringReader cannot fail", impossible);
+        }
+    }
+
+    /** Reads one Python-style JSON document from a string (accepts {@code NaN}/{@code Infinity}). */
+    public static Object parsePython(String text) {
+        try {
+            return parse(new java.io.StringReader(text), true);
         } catch (IOException impossible) {
             throw new IllegalStateException("StringReader cannot fail", impossible);
         }
@@ -208,6 +231,18 @@ public final class Json {
             case 'n':
                 expect("null");
                 return null;
+            case 'N':
+                if (allowNonFinite) {
+                    expect("NaN");
+                    return Double.NaN;
+                }
+                throw fail("expected a value");
+            case 'I':
+                if (allowNonFinite) {
+                    expect("Infinity");
+                    return Double.POSITIVE_INFINITY;
+                }
+                throw fail("expected a value");
             case -1:
                 throw fail("unexpected end of input");
             default:
@@ -348,20 +383,50 @@ public final class Json {
 
     private Object readNumber() throws IOException {
         StringBuilder text = new StringBuilder();
-        boolean integral = true;
-        while (true) {
-            int c = peek();
-            if (c == '-' || c == '+' || (c >= '0' && c <= '9')) {
-                text.append((char) read());
-            } else if (c == '.' || c == 'e' || c == 'E') {
-                integral = false;
-                text.append((char) read());
-            } else {
-                break;
+        boolean negative = false;
+        if (peek() == '-') {
+            negative = true;
+            text.append((char) read());
+            if (allowNonFinite && peek() == 'I') {
+                expect("Infinity");
+                return Double.NEGATIVE_INFINITY;
             }
         }
-        if (text.length() == 0) {
-            throw fail("expected a value");
+        int first = peek();
+        if (first == '0') {
+            text.append((char) read());
+        } else if (first >= '1' && first <= '9') {
+            text.append((char) read());
+            while (peek() >= '0' && peek() <= '9') {
+                text.append((char) read());
+            }
+        } else {
+            throw fail(negative ? "not a number: " + text : "expected a value");
+        }
+        boolean integral = true;
+        if (peek() == '.') {
+            integral = false;
+            text.append((char) read());
+            if (peek() < '0' || peek() > '9') {
+                throw fail("not a number: " + text);
+            }
+            while (peek() >= '0' && peek() <= '9') {
+                text.append((char) read());
+            }
+        }
+        if (peek() == 'e' || peek() == 'E') {
+            integral = false;
+            text.append((char) read());
+            int sign = peek();
+            if (sign == '+' || sign == '-') {
+                text.append((char) read());
+            }
+            if (peek() < '0' || peek() > '9') {
+                throw fail("not a number: " + text);
+            }
+            while (peek() >= '0' && peek() <= '9') {
+                text.append((char) read());
+            }
         }
         String literal = text.toString();
         try {
@@ -369,11 +434,12 @@ public final class Json {
                 try {
                     return Long.valueOf(literal);
                 } catch (NumberFormatException tooWide) {
-                    if (literal.length() > MAX_INTEGER_DIGITS) {
+                    int digits = negative ? literal.length() - 1 : literal.length();
+                    if (digits > MAX_INTEGER_DIGITS) {
                         // CPython refuses past 4,300 digits (the CVE-2020-10735 mitigation), and
                         // this conversion is QUADRATIC: a 1 MB literal cost 21 seconds of a
                         // request thread, from one field of an untrusted tokenizer.json.
-                        throw new JsonException("integer literal of " + literal.length()
+                        throw new JsonException("integer literal of " + digits
                                 + " digits exceeds the " + MAX_INTEGER_DIGITS
                                 + " this reader allows");
                     }

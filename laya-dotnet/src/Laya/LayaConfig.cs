@@ -54,6 +54,8 @@ public sealed class LayaConfig
                 $"laya ONNX: this checkpoint ships temperatures outside [{PythonFloat.FormatG(Calibration.TempMin)}, "
                 + $"{PythonFloat.FormatG(Calibration.TempMax)}] which would distort "
                 + $"confidence; clamping {string.Join(", ", rejected)}. Treat confidence from the affected buckets as uncalibrated.");
+        Calibration.WarnUnreachableTemperatureBuckets(
+            temperatureByOptionsValues.Keys, "this checkpoint", WarnOnce.Warn);
     }
 
     // The numeric view of a raw JSON value kept for TemperatureRaw: a number as itself, a numeric string
@@ -71,8 +73,7 @@ public sealed class LayaConfig
 
     /// <summary>
     /// Per-question-type temperature, clamped to the usable range: the entries of the config's <c>temperature</c>, three
-    /// for a shipped checkpoint. A shorter list is kept as it is, and a prediction that needs the missing entry fails as
-    /// Python's does (<c>IndexError: list index out of range</c>).
+    /// for a shipped checkpoint (a config whose <c>temperature</c> is not a list of three is refused at load).
     /// </summary>
     public IReadOnlyList<double> Temperature { get; }
 
@@ -108,47 +109,60 @@ public sealed class LayaConfig
     public IReadOnlyList<string> ClampedTemperatures { get; }
 
     /// <summary>
-    /// <c>cfg.get("temperature", [1.0, 1.0, 1.0])</c> as Python holds it, before it is iterated: a list, or the string or
-    /// dictionary a malformed config held (<see cref="TemperatureRawValues"/> then lists its characters or keys).
+    /// <c>cfg.get("temperature", [1.0, 1.0, 1.0])</c> as Python holds it: the list of three the load check accepts.
     /// What an inheriting language override is checked against.
     /// </summary>
     internal object? TemperatureSource { get; }
 
     /// <summary>Read a config from a <c>rl_agent_config.json</c> file.</summary>
-    public static LayaConfig Load(string path) => Parse(PythonJsonReader.ReadAllText(path));
+    /// <remarks>The model named in a temperature error is the directory that holds the file.</remarks>
+    public static LayaConfig Load(string path) => Load(path, null);
 
     /// <summary><see cref="Load(string)"/> running <paramref name="beforeWarning"/> where Python resolves <c>lang_temperatures</c>.</summary>
-    internal static LayaConfig Load(string path, Action<LayaConfig>? beforeWarning) =>
-        Parse(PythonJsonReader.ReadAllText(path), beforeWarning);
+    internal static LayaConfig Load(string path, Action<LayaConfig>? beforeWarning, string? model = null) =>
+        Parse(PythonJsonReader.ReadAllText(path), beforeWarning, model ?? Path.GetDirectoryName(path));
 
     /// <summary>Parse a config from JSON text, read as Python's <c>json.loads</c> reads it.</summary>
     /// <exception cref="InvalidDataException">
     /// Where Python's loader raises: a config that is not an object, an unsupported <c>option_layout</c>, a
-    /// <c>temperature</c> that is not iterable, a <c>temperature_by_options</c> that is not a mapping, or an
+    /// <c>temperature</c> that is not a list of three, a <c>temperature_by_options</c> that is not a mapping, or an
     /// integer temperature too large for a float. The message carries Python's exception type and text.
     /// </exception>
-    public static LayaConfig Parse(string json) => Parse(json, null);
+    public static LayaConfig Parse(string json) => Parse(json, null, null);
 
-    internal static LayaConfig Parse(string json, Action<LayaConfig>? beforeWarning)
+    /// <summary><see cref="Parse(string)"/> naming <paramref name="model"/> (the checkpoint) in a temperature error, as Python names <c>model_id_or_path</c>; <see langword="null"/> reads <c>None</c>.</summary>
+    public static LayaConfig Parse(string json, string? model) => Parse(json, null, model);
+
+    internal static LayaConfig Parse(string json, Action<LayaConfig>? beforeWarning, string? model)
     {
         var parsed = PythonJsonReader.Parse(json);
         if (parsed is not IReadOnlyDictionary<string, object?> root)
             throw new InvalidDataException($"AttributeError: '{PythonFloat.TypeName(parsed)}' object has no attribute 'get'");
 
-        // onnx_agent.py:193: only the sequential layout runs on the exported graph.
+        // common.py:312-327 uses_parallel_layout: only the two spellings pass (tuple membership compares with ==), and the
+        // parallel layout never runs on the exported graph (onnx_agent.py:188-208).
         if (root.TryGetValue("option_layout", out var layout) && layout is not "sequential")
+        {
+            if (layout is "parallel")
+                throw new InvalidDataException(
+                    "ValueError: option_layout='parallel' is not supported by the ONNX runtime; load this checkpoint with laya.Agent");
             throw new InvalidDataException(
-                $"ValueError: option_layout={PythonFloat.Repr(layout)} is not supported by the ONNX runtime; load this checkpoint with laya.Agent");
+                $"ValueError: option_layout must be one of sequential, parallel, got {PythonFloat.Repr(layout)}");
+        }
 
-        // `cfg.get("temperature", [1.0, 1.0, 1.0])`, then `[clamp_temperature(t) for t in temperature_raw]`: whatever
-        // the key holds is iterated, so a string yields its characters and a dict its keys, while a number, bool or
-        // null raises TypeError (onnx_agent.py:247-250).
+        // onnx_agent.py:254-259: `cfg.get("temperature", [1.0, 1.0, 1.0])` must be a list of exactly three, checked
+        // before it is clamped; the entries themselves are not checked here.
         var temperature = new List<object?>();
         object? temperatureSource;
-        if (root.TryGetValue("temperature", out var temp)) { temperature.AddRange(Iterate(temp)); temperatureSource = temp; }
+        if (root.TryGetValue("temperature", out var temp))
+        {
+            if (temp is not List<object?> { Count: 3 } list)
+                throw new InvalidDataException(
+                    $"ValueError: Incompatible model: {(model is null ? "None" : PythonStr.Repr(model))} temperature must be a list of 3 floats, got {PythonFloat.Repr(temp)}");
+            temperature.AddRange(list);
+            temperatureSource = temp;
+        }
         else { temperature.AddRange([1.0, 1.0, 1.0]); temperatureSource = new List<object?>(temperature); }
-        // A list shorter than three is kept as it is: Python indexes self.temperature[qtype] when a question is
-        // answered and raises IndexError there, which Calibration.ResolveTemperature reproduces.
 
         // `{k: clamp_temperature(v) for k, v in temperature_by_options_raw.items()}`: a mapping or AttributeError.
         var byOptions = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -169,29 +183,6 @@ public sealed class LayaConfig
             byOptions,
             temperatureSource,
             beforeWarning);
-    }
-
-    // `for t in raw`: a list's items, a string's characters (code points), a dict's keys.
-    private static IEnumerable<object?> Iterate(object? raw)
-    {
-        switch (raw)
-        {
-            case List<object?> list: return list;
-            case string s: return CodePointStrings(s);
-            case IEnumerable<KeyValuePair<string, object?>> map: return map.Select(kv => (object?)kv.Key).ToList();
-            default: throw new InvalidDataException($"TypeError: '{PythonFloat.TypeName(raw)}' object is not iterable");
-        }
-    }
-
-    private static List<object?> CodePointStrings(string s)
-    {
-        var items = new List<object?>();
-        for (var i = 0; i < s.Length; i++)
-        {
-            if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1])) { items.Add(s.Substring(i, 2)); i++; }
-            else items.Add(s[i].ToString());
-        }
-        return items;
     }
 
     // `cfg.get("max_len", 512)` and `cfg.get("head_max_len", 192)`. Python keeps whatever the JSON held and fails at

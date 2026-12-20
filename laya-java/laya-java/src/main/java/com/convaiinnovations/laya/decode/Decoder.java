@@ -3,6 +3,7 @@ package com.convaiinnovations.laya.decode;
 import com.convaiinnovations.laya.Answer;
 import com.convaiinnovations.laya.Question;
 import com.convaiinnovations.laya.config.AgentConfig;
+import com.convaiinnovations.laya.config.CalibrationFile;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,7 +74,15 @@ public final class Decoder {
         }
         p = unpermute(p, optionOrder);
 
-        double answerConfidence = Rounding.round4(answerConfidence(p, optionCount));
+        double rawConfidence = answerConfidence(p, optionCount);
+        Map<String, CalibrationFile.BinningEntry> binningMap = config.binningMap();
+        if (binningMap != null && !binningMap.isEmpty()
+                && !config.hasLanguageOverride(language)) {
+            rawConfidence = CalibrationFile.applyBinning(
+                    rawConfidence, AgentConfig.temperatureBucket(question.type(), optionCount),
+                    binningMap);
+        }
+        double answerConfidence = Rounding.round4(rawConfidence);
         double actProbability = Rounding.round4(actProbabilities[0]);
 
         switch (question.type()) {

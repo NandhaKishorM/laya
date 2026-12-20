@@ -1,0 +1,107 @@
+{
+  "name": "decide_min_confidence_questions",
+  "kind": "decide",
+  "options": {
+    "min_confidence": 0.7
+  },
+  "details": false,
+  "state": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+  "questions": {
+    "department": {
+      "type": "choice",
+      "instructions": "Which department should handle this?",
+      "criteria": {
+        "billing": "invoices, payments, double charges, refunds",
+        "technical": "bugs, outages, integration errors",
+        "account": "logins, seats, plan changes"
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today",
+        "drop everything"
+      ]
+    },
+    "churn_risk": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    },
+    "needs_human": {
+      "type": "noul",
+      "instructions": "This requires a human agent rather than an automated reply.",
+      "criteria": {
+        "false": "a template reply resolves it",
+        "true": "a person must intervene"
+      }
+    }
+  },
+  "result": {
+    "department": {
+      "type": "choice",
+      "choice": "billing",
+      "probabilities": {
+        "billing": 0.8041,
+        "technical": 0.101,
+        "account": 0.0949
+      },
+      "confidence": 0.4261,
+      "answer_confidence": 0.8041,
+      "action": {
+        "act_probability": 1.0
+      },
+      "abstention": "passed",
+      "abstention_threshold": 0.7
+    },
+    "urgency": {
+      "type": "score",
+      "score": 2.153,
+      "legend": {
+        "0": "not urgent",
+        "1": "this week",
+        "2": "today",
+        "3": "drop everything"
+      },
+      "probabilities": {
+        "0": 0.0112,
+        "1": 0.0989,
+        "2": 0.6156,
+        "3": 0.2743
+      },
+      "confidence": 0.3273,
+      "answer_confidence": 0.6156,
+      "action": {
+        "act_probability": 1.0
+      },
+      "low_confidence": true,
+      "abstention": "abstained",
+      "abstention_threshold": 0.7
+    },
+    "churn_risk": {
+      "type": "noul",
+      "noul": 0.7914,
+      "confidence": 0.7914,
+      "answer_confidence": 0.7914,
+      "action": {
+        "act_probability": 1.0
+      },
+      "abstention": "passed",
+      "abstention_threshold": 0.7
+    },
+    "needs_human": {
+      "type": "noul",
+      "noul": 0.6672,
+      "confidence": 0.6672,
+      "answer_confidence": 0.6672,
+      "action": {
+        "act_probability": 1.0
+      },
+      "low_confidence": true,
+      "abstention": "abstained",
+      "abstention_threshold": 0.7
+    }
+  }
+}

@@ -1,0 +1,306 @@
+{
+  "cases": [
+    {
+      "id": "tbo-null",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": null
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-empty-dict",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": {}
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-empty-list",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": []
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-zero-int",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": 0
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-zero-float",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": 0.0
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-neg-zero-float",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": -0.0
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-empty-string",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": ""
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-false",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": false
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-mapping",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "zh-Hans": {
+          "temperature": [
+            2.0,
+            1.5,
+            3.0
+          ],
+          "temperature_by_options": {
+            "choice:2": 2.5
+          }
+        }
+      },
+      "resolved": {
+        "zh": {
+          "temperature": [
+            2.0,
+            1.5,
+            3.0
+          ],
+          "temperature_by_options": {
+            "choice:2": 2.5
+          }
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "tbo-nonempty-list",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": [
+            1
+          ]
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got list"
+    },
+    {
+      "id": "tbo-nonempty-string",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": "x"
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got str"
+    },
+    {
+      "id": "tbo-nonzero-int",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": 1
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got int"
+    },
+    {
+      "id": "tbo-nonzero-float",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": 1.5
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got float"
+    },
+    {
+      "id": "tbo-true",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": true
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got bool"
+    }
+  ]
+}

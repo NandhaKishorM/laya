@@ -61,6 +61,29 @@ describe("router", () => {
     const r = new Router();
     expect(r.route("text", {}, { langGuess: () => "ro" }).model).toBe("multilingual");
   });
+  it("cuts mixed-segment routing reason at 60 code points, matching Python (p0411/mixed_segment_astral)", () => {
+    const state =
+      "Please review the error and send me the details of this and what you would like to do.\n".repeat(6) +
+      "Eu nao consigo 😀 entrar na minha conta e depois eu nao sei mais o que fazer com isso tudo";
+    const decision = new Router().route(state, {});
+    expect(decision.model).toBe("multilingual");
+    expect(decision.reason).toBe(
+      "Latin script, mostly English, but a line or field reads as 'pt' " +
+      "('Eu nao consigo 😀 entrar na minha conta e depois eu nao sei m'); " +
+      "the English checkpoint cannot read it",
+    );
+
+    // Astral character straddling UTF-16 index 59..60 (60th code point) must not be split into a lone surrogate.
+    const boundaryState =
+      "Please review the error and send me the details of this and what you would like to do.\n".repeat(6) +
+      "Eu nao consigo entrar na minha conta e depois eu nao sei ma😀is o que fazer";
+    const boundaryDecision = new Router().route(boundaryState, {});
+    expect(boundaryDecision.model).toBe("multilingual");
+    expect(boundaryDecision.reason).toContain(
+      "('Eu nao consigo entrar na minha conta e depois eu nao sei ma😀')",
+    );
+    expect(boundaryDecision.reason).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
   it("shares concurrent loads and emits lifecycle hooks once per cached model", async () => {
     const events: string[] = [];
     const loader = vi.fn(async (name: string) => ({ name }));
@@ -98,6 +121,7 @@ describe("router", () => {
     ["'1_0'", "1_0", 10],
     ["'٢'", "٢", 2],
     ["'２'", "２", 2],
+    ["'𝟙_𝟶'", "𝟙_𝟶", 10],
     ["'١٢'", "١٢", 12],
     ["'١٢٣'", "١٢٣", 123],
     ["'-٢'", "-٢", 1],
@@ -150,10 +174,10 @@ describe("router", () => {
       expect(maxLoadedRefusal({ max_loaded: value })).toBe(message);
     });
   }
-  it("evicts down to a cap it read from text", async () => {
+  it.each(["2", "𝟚"])("evicts down to the cap read from %j", async (maxLoaded) => {
     const loads: string[] = [];
     const r = buildRouter({
-      maxLoaded: "2",
+      maxLoaded,
       loader: (name: string) => {
         loads.push(name);
         return { name };

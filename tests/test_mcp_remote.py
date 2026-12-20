@@ -371,7 +371,7 @@ def test_remote_timeout_rejects_invalid_environment(monkeypatch, raw):
     assert RemoteRouter("http://localhost:8000").timeout == DEFAULT_TIMEOUT_S
 
 
-@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf")])
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 10 ** 400, -(10 ** 400), True, False, "bad"])
 def test_remote_timeout_rejects_invalid_explicit_values(timeout):
     with pytest.raises(ValueError, match="finite positive"):
         RemoteRouter("http://localhost:8000", timeout=timeout)

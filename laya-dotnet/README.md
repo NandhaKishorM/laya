@@ -33,6 +33,9 @@ hallucinate.
 - [Supplying state](#supplying-state)
 - [Long prediction](#long-prediction)
 - [Batch prediction](#batch-prediction)
+- [Hooks](#hooks)
+- [Structured decisions](#structured-decisions)
+- [Option stability](#option-stability-optionstabilityhook)
 - [Reading results](#reading-results)
 - [Confidence gating](#confidence-gating)
 - [Built-in presets](#built-in-presets)
@@ -215,6 +218,57 @@ Question.Noul(
     ifTrue:  "phishing, scam, or fraud");
 ```
 
+### Option order
+
+Every question type can carry an `OptionOrder`, Python's `option_order`: a permutation of the option
+indices saying which option goes in which slot. Slot `s` shows option `OptionOrder[s]`. Answers still come
+back in your own option order: the model's row is read in slot order and scattered back before the answer
+is built, so `Choice`, `Probabilities` and `Score` mean what they always did. Use it to counter the
+encoder's preference for the first or last slot, for example by asking the same question under a few
+rotations.
+
+```csharp
+// Slot 0 shows "sales", slot 1 "billing", slot 2 "technical".
+var q = Question.Choice("Which team?", "billing", "technical", "sales").WithOptionOrder(2, 0, 1);
+Question.Score("How urgent?", "low", "mid", "high").WithOptionOrder([2, 0, 1]);
+Question.Noul("Is it spam?").WithOptionOrder(1, 0);   // slot 0 shows "true", slot 1 "false"
+```
+
+The order needs `n` entries, each of `0..n-1` once: `n` is the number of choice options, score levels, or 2
+for a noul. It is checked when the question is answered (`Predict`, `PredictBatch`, `PredictLong`), not
+when it is built, and an invalid one throws `ArgumentException` with Python's text, naming the question:
+`question 'dept': 'option_order' must be a permutation of range(3) -- one slot per option, each option
+once -- got [0, 0, 1]`. `LayaShortlist.Predict` drops the order of a choice it narrows (with one warning
+naming the question) because it no longer fits the kept labels; a choice it forwards whole keeps it. The
+router's batch grouping treats a different order as a different question set. Questions are copied by
+`WithOptionOrder`; the original is unchanged.
+
+### Noul labels
+
+A noul question normally shows the model `false: no, the statement does not hold` and `true: yes, the
+statement holds`. `WithLabels` ports Python's `labels` key and swaps the words `false` and `true` for your
+own, so the options read `<label>: <wording>`:
+
+```csharp
+Question.Noul("Is the reply polite?").WithLabels("B", "A");
+// B: no, the statement does not hold
+// A: yes, the statement holds
+Question.Noul("Is it spam?", ifFalse: "a real message", ifTrue: "junk").WithLabels(" ham ", "spam");
+// ham: a real message
+// spam: junk
+```
+
+Only the text the model reads changes. The labels keep their false/true meaning, so the answer is still
+P(true); the temperature and `min_confidence` buckets (`noul:2`) and `OptionOrder` do not look at them, and
+under an `OptionOrder` each label stays with its option. Both labels are stripped (Python's `str.strip`)
+and must be non-empty and different once stripped. Like `OptionOrder`, they are checked when the question is
+answered, not when it is built, and a bad pair throws `ArgumentException` with Python's text, naming the
+question: `question 'risk': noul labels must map exactly 'false' and 'true' to distinct non-empty strings`.
+A `null` label is Python's non-string value and fails the same way. (Python's other label errors, a
+missing or extra key and `labels` on a non-noul question, cannot be written with typed questions.) The
+router's batch grouping treats different labels, padding included, as different question sets.
+`WithoutLabels()` returns the question to the defaults; the original is never changed.
+
 ### Instructions
 
 `instructions` is `object`, not `string`. A string is used exactly as written, which is what you
@@ -362,7 +416,7 @@ IReadOnlyList<LayaResult> results = engine.PredictBatch(
 - An empty `states` list returns an empty list and never looks at the questions. An empty
   `QuestionSet` gives each state an empty answer set with zero usage. A null state throws
   `ArgumentNullException` (`state must not be None; pass a string, dict, or list`, the text Python's `TypeError`
-  carries, as `Predict` and `PredictLong` now do too); a question whose options
+  carries, as `Predict` and `PredictLong` now do too; the router's text ends `(or image=, audio=, video=)`, as Python's router does); a question whose options
   cannot fit the head budget throws `ArgumentException`, as `Predict` does. States are encoded and run a
   window at a time, so an unanswerable state fails after the earlier windows have run, as in Python.
 - Each result carries the usage diagnostics Python's ONNX path reports (`StateTokens`,
@@ -377,8 +431,14 @@ loads at most once), splits each group by question schema (order-sensitive), tok
 that has [per-language temperatures](#per-language-temperatures-and-per-call-options), language, so only requests
 that agree on all of those share a pass, and returns results in request order, each with `Routing`. `LayaRouter.RouteBatch(requests)` returns just the `RouteDecision`s and loads nothing. A null
 state or questions, or an unknown model, fails the whole call before anything loads. Attached predictors must
-implement `ILayaBatchPredictor`, else `NotSupportedException`. Hooks and the `diagnostics` dictionary are not
-ported yet.
+implement `ILayaBatchPredictor`, else `NotSupportedException`. The router fires [hooks](#hooks) per request (see
+"Router hooks" there).
+
+`PredictBatch(requests, options, diagnostics)` also takes a `LayaBatchDiagnostics` sink, Python's `diagnostics=` dict.
+With `SortByLength` on, it receives `SortByLength` (`Groups`, `Reordered`, `Smallest`, `Largest`) once every group has
+answered: how many question groups reached a checkpoint, how many of those cleared the `1 < BatchSize < group size`
+gate, and the smallest and largest group. The sink is left untouched when `SortByLength` is off, when the request
+list is empty and when the call throws.
 
 ### Per-language temperatures and per-call options
 
@@ -507,6 +567,196 @@ It sums the probabilities as CPython 3.12 and later do (`sum()` of floats is com
 last digits match laya on Python 3.12+, not on 3.10 or 3.11; the goldens are recorded with 3.12.
 
 ---
+
+## Hooks
+
+Python's opt-in prediction hooks (`laya.hooks`), on the engine and the router: observe or shape every `Predict`, `PredictBatch` and
+`PredictLong` without forking. They are off by default, so a call without a hook is unchanged.
+
+```csharp
+public sealed class Tracer : BaseHook
+{
+    public override void OnPredictStart(PredictContext ctx) => Console.WriteLine($"{ctx.RunId}: {ctx.States.Count} state(s)");
+    public override void OnPredictEnd(PredictContext ctx) => Console.WriteLine($"{ctx.RunId}: {ctx.ElapsedMs:0.0} ms, {ctx.Usage}");
+}
+
+using var engine = LayaEngine.Create(new LayaOptions { Hooks = [new Tracer()], HooksTimeout = 2.0 });
+engine.AddHook(otherHook);                                 // later, by reference; RemoveHook(otherHook) takes it out
+using (engine.HooksInstalled(scoped)) { engine.Predict(state, questions); }    // for the block only
+
+// One call: its hooks run after the installed ones.
+engine.Predict(state, questions, new LayaPredictOptions
+{
+    OnPredictStart = ctx => { if (cache.TryGet(ctx.States[0], out var hit)) ctx.Skip([hit]); },   // inference is skipped
+    OnPredictEnd = ctx => cache.Put(ctx.States[0], ctx.Results![0]),
+    HooksRaise = false,
+});
+```
+
+**Hooks.** `ILayaHook` has six events, each with an empty default body, so a hook overrides only the ones it needs
+(`BaseHook` is the same as a class to derive from). The engine fires `OnPredictStart`, `OnPredictEnd` and `OnError`; `OnRoute`,
+`OnLoad` and `OnEvict` belong to the router (see "Router hooks" below). `Action<PredictContext>` delegates take the place of
+Python's plain callables on `OnPredictStart` / `OnPredictEnd`. `AsyncHook` wraps an `IAsyncLayaHook` (the same events as
+`Task`-returning methods) and blocks on each, as Python's `run_coroutine_sync` does, without deadlocking a caller that has a
+`SynchronizationContext`.
+
+**Order of a call.** The effective list is the process-wide defaults (`LayaHooks.SetDefaultHooks`, `AddDefaultHook`,
+`ClearDefaultHooks`, read at call time), then the engine's installed hooks, then the call's `Hooks`, then its `OnPredictStart`, then
+its `OnPredictEnd`. `OnPredictStart` runs **before** the inputs are checked, so a hook may repair a state or the questions. A
+failure fires `OnError` with `ctx.Error` set; `OnPredictEnd` runs after the abstention gate, also after a failure. `PredictLong`
+fires the hooks once for the whole scan, with every window as a state.
+
+**`PredictContext`** is a class with settable members: `States`, `Questions`, `Results`, `MaxLen`, `HeadMaxLen` (per-call budgets a
+start hook may set), `Usage`, `ElapsedMs`, `Error`, `Model`, `Agent`, `RunId` (shared by every hook of the call), `StartedAt`.
+`ctx.Skip(results)` answers the call from a cache: one result per state, or one for the whole call. Any other count throws
+inside the hook, so it falls under `HooksRaise`. End hooks still run on skipped results.
+
+**Failures.** A hook failure is an `Exception`. With `HooksRaise` (default `true`; per call `HooksRaise = false`, where `null`
+inherits) it reaches the caller; with `false` it is traced once per call site as
+`laya: hook <Type>.<on_event> failed: <message>` and the call goes on. When the call itself failed, that error is what the caller
+gets, and a failing hook's own exception rides along in `error.Data[LayaEngine.HookErrorKey]` (`"laya.hook_error"`).
+`HooksTimeout` (seconds; `LayaOptions`, `LayaEngine.HooksTimeout`, or per call) bounds each hook call: a hook runs on its own thread and,
+past the limit, the call throws `TimeoutException("laya: hook <Type>.<on_event> exceeded <n>s")` while the thread keeps running (a
+thread cannot be interrupted). The caller's `AsyncLocal` values reach the hook's thread. A value that is not positive and finite
+throws the `ArgumentException` of Python's `validate_timeout`. `HooksConcurrent = false` serialises every hook call with a
+re-entrant lock.
+
+A `PredictLong` whose start hook shrinks the room after the windows were sized (a larger `HeadMaxLen`, more options) throws, as Python
+does, instead of leaving part of the document unread; this check is not switched off by `HooksRaise = false`. A start hook that
+answers the document with `Skip` makes `PredictLong` return that answer with `Usage.Windows == 0` and a warning.
+
+### Router hooks
+
+A `LayaRouter` takes the same hooks (`LayaRouterOptions.Hooks`, `OnPredictStart`, `OnPredictEnd`, `HooksRaise`, `HooksConcurrent`,
+`HooksTimeout`; `AddHook`, `RemoveHook`, `HooksInstalled` and the same properties on the router) and the same per-call `Hooks`,
+`OnPredictStart`, `OnPredictEnd`, `HooksRaise` and `HooksTimeout` on `LayaPredictOptions`, `LayaLongOptions` and `LayaBatchOptions`
+(`LayaRouteOptions` for `Route` and `RouteBatch`, where only `Hooks`, `HooksRaise` and `HooksTimeout` count). The engines the router
+builds do not take hooks from `LayaRouterOptions.EngineOptions`; it refuses them, as Python refuses them in `agent_kwargs`.
+
+```csharp
+using var router = new LayaRouter(new LayaRouterOptions { Hooks = [new Tracer(), new Pin()] });
+public sealed class Pin : BaseHook
+{
+    public override void OnRoute(PredictContext ctx) => ctx.Decision = ctx.Decision! with { Model = LayaCheckpoint.English };
+}
+```
+
+**`OnRoute`** fires after `Route` has decided, with `ctx.Decision`; a hook may replace it with another `RouteDecision`, and the one it
+leaves is returned and used (clearing it throws `InvalidOperationException`). It fires only when a hook implements `OnRoute` itself,
+as Python skips it for hooks that only inherit the default: a class implementing `ILayaHook.OnRoute`, or overriding
+`BaseHook.OnRoute`, an `AsyncHook` over an `IAsyncLayaHook.OnRouteAsync`. `RouteBatch` fires it once per request.
+
+**`Predict`, `PredictLong`.** The order is `OnRoute`, `OnLoad` (and `OnEvict`, first) when the checkpoint had to be built, then
+`OnPredictStart`, inference, `OnPredictEnd`; `OnPredictStart` and `OnPredictEnd` share one context carrying `Decision`, `Model`
+and `Agent`. A failure anywhere (route, load, a hook, inference) fires `OnError` then `OnPredictEnd`, with the decision and model
+filled in as far as the call got. The abstention gate runs on every result, a cached one included, before the end hooks. The
+checkpoint the router calls runs its own installed hooks, but not the process-wide defaults, which already ran for the router.
+`PredictLong` runs the scan after the start hooks, from the state and questions they left, and only when none answered.
+
+**`PredictBatch`** builds one context per request, runs every start hook of a checkpoint group before the requests are grouped for
+the forward pass (so a hook may rewrite a request's state, questions or `MaxLen`, or `Skip` it), then ends the contexts in reverse
+order. The checkpoint loads before its start hooks run. If a group fails, every request of it whose start hook ran gets `OnError`
+and then `OnPredictEnd` with the group's exception. If only end hooks fail, every context still ends and the first failure is thrown.
+
+**`OnLoad` and `OnEvict`** (`Load`, `Preload`, and the load a prediction does) fire once a checkpoint is built, after the router's
+lock is released so a hook may call the router: `OnEvict` for each checkpoint it pushed out, then `OnLoad` with `ctx.Agent`.
+`Unload` fires `OnEvict` for what it freed, and so does `Dispose` (Python's `with Router()` ends in `unload()`); `Attach` fires nothing.
+They run the defaults and the router's installed hooks only, never a call's own, with an empty `States` and `Questions`.
+## Structured decisions
+
+Python's `laya.decide` / `decide_batch`: describe the decision as a JSON schema and get the schema's values back, with no
+`QuestionSet` to write. Each property of an object schema becomes one question: an `enum` (or `const`) a choice, a
+`boolean` a noul, and a bounded `integer` (`minimum` and `maximum`, at most 10 levels) a score. `Optional` fields
+(`anyOf` / `oneOf` with a `null` branch, or `"type": ["string", "null"]`), a one-item `allOf` and local `$ref`s into
+`$defs` / `definitions` are unwrapped, so a schema exported by a typed-model library works as it is.
+
+```csharp
+var schema = JsonNode.Parse("""
+{
+  "type": "object",
+  "properties": {
+    "department":  { "enum": ["billing", "support", "sales"] },
+    "urgency":     { "type": "integer", "minimum": 1, "maximum": 3 },
+    "needs_human": { "type": "boolean" }
+  }
+}
+""")!;
+
+JsonObject values = engine.Decide(state, schema);            // {"department":"billing","urgency":2,"needs_human":true}
+DecisionResult result = engine.DecideDetailed(state, schema, questions: null);
+IReadOnlyList<JsonObject> many = engine.DecideBatch(states, schema);          // one batched call, input order
+```
+
+- **Values.** A choice comes back as the enum's own JSON value (`1`, `true`, `null` or an object, not its label), a score as
+  the integer level (the most likely level, first on a tie, plus the schema's `minimum`), a noul as `true` when its
+  probability is at least 0.5. An answer below a `MinConfidence` (see [Abstention](#abstention-minconfidence)) is `null`,
+  and a field with no usable answer is left out: an answer that names none of the field's options, a score level outside
+  the field's levels, or an answer of another type than the field's. Values are in property order, and each call returns
+  fresh nodes.
+- **Labels.** The labels a choice is asked with are the value's JSON spelling (Python's `_choice_label`): `true`, `false`
+  and `null`, and `str(v)` of any other parsed value: `1.0`, `1e+16`, `[1, 2]`. A schema is read as `json.loads` reads it,
+  so `1` is an integer and `1.0` a float; a bound written `3.0` is refused. Two values that render to one label (`1` and
+  `"1"`, or a repeated `true`) are refused too, a two-valued boolean enum included. A local `$ref` token is unescaped as
+  RFC 6901 says (`~1` is `/`, `~0` is `~`), and an `anyOf` / `oneOf` with a member that is not a schema is not an
+  `Optional` wrapper.
+- **Questions instead of a schema.** `engine.Decide(state, questions)` answers explicit questions and returns the raw
+  answers by question id (Python's `dict(answers)`). `DecideDetailed` and `DecideBatchDetailed` take either a schema or
+  questions, and exactly one of them: both or neither throws `ArgumentException` ("pass exactly one of schema= or
+  questions="). With questions `DecisionResult.Values` holds the raw answers as JSON objects (Python's `values =
+  dict(answers)`); the typed answers are in `Answers`.
+- **Details.** `DecisionResult` carries `Values`, `Confidence` (the answer's entropy-based `Confidence`), `Probabilities`
+  (a choice by label, a score by level index `"0"`, `"1"`, ..., a noul as `false` / `true`, each rounded to 4 decimals),
+  `Answers`, `Usage`, `Routing` and `AnswerConfidence` (`max(p)`, the number the gate compares; `null` where an answer
+  reports no finite one, with no fallback to `Confidence`).
+- **Options.** `Decide` takes `LayaPredictOptions` (`MinConfidence`, `Lang`, `MaxLen`, `HeadMaxLen`), `DecideBatch` takes
+  `LayaBatchOptions`. The threshold is validated first, then the schema is planned, then the state is looked at, as in
+  Python; `Decide` hands the threshold to the prediction and gates the result, and `DecideBatch` does not pass it to
+  `PredictBatch` but gates the results after.
+  The per-call hooks (`Hooks`, `OnPredictStart`, `OnPredictEnd`, `HooksRaise`, `HooksTimeout`) go to `Predict` /
+  `PredictBatch` as well, as Python forwards `hooks=` and the rest of `**predict_kwargs`; a router batch gives each state its own context.
+- **Router.** `LayaRouter.Decide` / `DecideBatch` take the routing pins (`model`, `task`, `lang`, `langGuess`) and route
+  as `Predict` / `PredictBatch` do. A batch becomes one `LayaBatchRequest` per state, each carrying the shared questions,
+  the pins and the token budgets, so states may reach different checkpoints; `BatchSize` and `SortByLength` stay
+  call-level. A schema that cannot be answered throws `LayaSchemaException` (an `ArgumentException`, Python's
+  `SchemaError`) naming the property, before anything is routed or loaded.
+- **Not ported.** `questions_from_pydantic` and `answer_to_pydantic` are Python-only: there is no pydantic here, so pass
+  the JSON schema yourself (`LayaStructured.QuestionsFromJsonSchema(schema)` returns the `QuestionSet`,
+  `LayaStructured.AnswersToJson(answers, schema)` projects answers onto the schema's values).
+  An empty property name is refused, because a `QuestionSet` id cannot be empty.
+
+---
+
+### Option stability: `OptionStabilityHook`
+
+An opt-in reliability signal from Python's `OptionStabilityHook` (#635). For every choice question it adds reordered and relabelled
+copies of the options to the same batch (`::rel<n>` question ids; no extra forward passes beyond the extra rows), then compares
+the answers and puts the result on `ChoiceAnswer.Reliability`. The variants are the ones Python picks: the shuffles come from an
+exact port of CPython's `random.Random(zlib.crc32(seed))`, and a state that is not text is seeded with its Python `repr()`.
+
+```csharp
+// accept and escalate are required: the best cutoffs depend on your error tolerance (fit them with CalibrateReliability).
+var hook = new OptionStabilityHook(accept: 0.77, escalate: 0.61);
+using var engine = LayaEngine.Create(new LayaOptions { Hooks = [hook] });
+
+var result = engine.Predict(state, questions);
+var reliability = result["team"].AsChoice().Reliability;     // null for a question that was not probed
+Console.WriteLine($"{reliability?.Decision} stability={reliability?.Stability} soft={reliability?.SoftStability}");
+```
+
+`Reliability` holds Python's `reliability` dict: `Probes` (`reorder`, `rename`; empty when none could run, and then every
+signal is null), `OptionLayout`, `Decision` (`ACCEPT` at or above `accept`, `ESCALATE` below `escalate`, else `VERIFY`; null with
+`accept: null`), `SoftStability` (the mean probability the original's choice gets, unrounded), `Stability`, `RenameStability`,
+`ReorderStability` (rounded to 4 places), `NVariants`, `DistinctChoices`, `VariantChoices` and `VariantSupport`. The variant
+answers are removed from the result, and `Usage.TruncatedQuestions` / `Usage.Options` lose their `::rel` entries. A question id that
+contains `::rel` is refused. Options with no description are relabelled with their own label as the description (#1285), and a
+rename that would render the original question again is dropped (#1493). The ONNX runtime loads only sequential checkpoints, so
+both probes run.
+
+The constructor takes `probes` (`"auto"`, `"reorder"`, `"rename"`, `"all"` or a sequence), `nShuffles`, `relabel`,
+`renameMaxOptions`, `variants` (`"full"`, `"fast"` or the names to keep) and `seed`, and refuses a bad value with Python's text and
+order as an `ArgumentException`. `OptionStabilityHook.MakeVariants`, `DecideReliability` and `CalibrateReliability` are the Python
+functions of the same names. Inputs that Python's dynamic types allow and C#'s do not (a string `accept`, a boolean `nShuffles`,
+a list-form criteria, a threshold given as a wide integer) cannot be written.
 
 ## Reading results
 
@@ -694,6 +944,16 @@ var analysis = LanguageDetection.Analyse("Mein Konto wurde zweimal belastet");
 // analysis.Script == "latin", analysis.Language == "de", analysis.IsEnglish == false
 ```
 
+`LanguageDetection.Analyse(state, explain: true)` also sets `analysis.Diagnostic`, Python's `analyse(explain=True)`:
+the `Stage` that decided (`whole_state`, `segment` or `value`), its `Reason` (for example `language_evidence`,
+`caps_veto`, `named_segment` or `diacritic_value`) and, for a segment or value override, the `Source`: the leaf
+index, its `Path` (string keys, and integer keys and list indices as `long`, kept distinct as in Python; null past a
+128-code-point key or a 63-bit integer key) and the 1-based `Line`. No input text is added. `router.Route(state, questions, model, task, lang, explain: true)` (and the `langGuess` overload with a trailing
+`explain`) and `router.RouteBatch(requests, explain: true)` carry it on `decision.Detection.Diagnostic`, only
+when built-in detection ran. An explicit model or task skips it, as does an explicit language that names one (blank, `C`,
+`POSIX` or `und` fall through to it), a `LangGuess` hint that answers, and a workflow match only when
+`AutoTaskDetection` is enabled.
+
 **`LayaRouter`** picks a checkpoint per request from script/language detection (or an explicit
 override), loading checkpoints lazily under an LRU cache:
 
@@ -720,6 +980,26 @@ to the `Route`/`Predict`/`PredictLong` overloads that end in `LangGuess? langGue
 request with `new LayaRouterOptions { LangGuess = LangGuess.FromCallback(state => Identify(state)) }`.
 Route reasons quote caller text with Python's `repr`, escaping non-printable characters.
 
+**Pinning and digests per checkpoint.** `LayaRouterOptions.Revision` pins every checkpoint and `Revisions`
+(keyed by name or alias) overrides it per checkpoint; a null or blank entry inherits `Revision`.
+`Sha256Digests` holds `{name: {artifact: digest}}`; `EngineOptions.ExpectedSha256` reaches every checkpoint,
+the two are merged file by file, and the per-checkpoint entry wins for a file both name. `LAYA_SHA256_DIGESTS`
+may be flat (the same files on every checkpoint) or nested per checkpoint; mixing the two throws, and an
+entry in `Sha256Digests` replaces the environment's for that checkpoint (`null` masks it). Names are checked
+when the router is built. `LoadedRevisions` reports the commit each resident checkpoint was downloaded from (`null` for a local directory). The
+revision of `EngineOptions` itself is ignored, like its `Checkpoint`.
+
+**Checkpoints of your own.** `router.Register(name, source, description)` serves a fine-tune beside the built-in three, named in
+`model:` / `task:` like them and loaded, evicted and unloaded like them (a registered name is never chosen by automatic routing).
+`source` is a `CheckpointSource`: `CheckpointSource.Of("org/repo")`, `Of("org/repo", "subfolder")` or a local directory (a string
+converts implicitly). Names are canonical lowercase (`Papers` is `papers`); `auto` and `vega` are refused, and a name one edit from a
+built-in one registers with a warning. A built-in name re-points that checkpoint; registering a changed source unloads the resident
+engine. `Unregister(name)` waits for a build in flight and drops the source, revision and digest; the built-ins and the default are
+refused. `Registered` lists them; `Resolve(name)` gives the canonical name. `LayaRouterOptions.Models` registers at construction
+(so `DefaultName` may be one), `StandaloneRepos` loads the built-ins from `convaiinnovations/laya-multilingual` and the other
+standalone repositories instead of the bundle. A decision's `Name` and `LoadedNames` carry registered names; `RouteDecision.Model`,
+`Loaded` and `LoadedRevisions` stay for the built-in `LayaCheckpoint` values.
+
 **Email cleaning** strips quoted history, signatures and disclaimers before you ask any questions:
 
 ```csharp
@@ -742,6 +1022,31 @@ var result = LayaShortlist.Predict(router, state, questions, embed, k: 20);
 var kept = result.Shortlist!["banking_intent"];   // kept.Labels, kept.Scores, kept.K, kept.N
 ```
 
+`CachedEmbedFunction` (Python's `cached_embed_fn`) wraps the embedder so a fixed option set is embedded once:
+`LayaEmbedFunction cached = new CachedEmbedFunction(embed);` (default bound 4096 strings, least recently used
+evicted). Lookups are exact string matches (a null text is `""`), the misses of a call are de-duplicated and
+embedded in one call, rows are stored as 32-bit floats, and a NaN or infinity becomes `0.0` and is cached. Nothing
+is cached when the embedder throws or returns a bad shape, and a row of another width than the cache holds is
+refused (`call cache_clear() if the model behind embed_fn changed`). `CacheInfo()` returns the size, bound and
+hit and miss counts (per text occurrence), `CacheClear()` empties it and resets the counts. It is safe to share
+between threads; the embedder runs outside the lock.
+
+**Tournament** narrows large choice questions with the decision model itself, no embedder needed:
+
+```csharp
+var result = LayaShortlist.PredictTournament(engine, state, questions, groupSize: 16);
+var info = result.Tournament!["banking_intent"];   // info.Labels (finalists), info.N (field width), info.Rounds
+```
+
+A choice with more than `groupSize` labels is cut, in order, into near-equal groups; one `Predict` answers every
+group of every such question, the winners go to the next round, and a final `Predict` answers the whole request
+with each such choice cut to its finalists. The result is the final call's (probabilities and `Usage` are the
+final call's alone) plus `Tournament`, an entry per choice question. A choice that played a round loses its
+`OptionOrder` with one warning naming the question. To forward per-call options to every round and the final
+call, pass a function: `PredictTournament((s, q) => engine.Predict(s, q, options), state, questions)`.
+`groupSize` below 2 throws `ArgumentException` (`group_size must be an integer of at least 2, got 1`); a round
+reply that lacks a group's answer throws `KeyNotFoundException` with Python's `KeyError` text (`'1'`).
+
 ---
 
 ## API reference
@@ -758,9 +1063,18 @@ Python's `laya.Agent`.
 | `LayaResult Predict(object? state, QuestionSet questions)` | Answers every question about `state` in a single batched inference call. See [Supplying state](#supplying-state). |
 | `LayaResult PredictLong(object state, QuestionSet questions, int? window = null, int? stride = null, string aggregate = "auto", int? batchSize = null)` | Scans overlapping token windows. See [Long prediction](#long-prediction). |
 | `IReadOnlyList<LayaResult> PredictBatch(IReadOnlyList<object?> states, QuestionSet questions, LayaBatchOptions? options = null)` | Answers the same questions over many states in shared passes. See [Batch prediction](#batch-prediction). |
+| `LayaEngine AddHook(ILayaHook)` / `AddHooks(IEnumerable<ILayaHook>)` / `bool RemoveHook(ILayaHook)` / `IDisposable HooksInstalled(params ILayaHook[])` | Install, remove by reference, or install for a block. See [Hooks](#hooks). |
+| `IReadOnlyList<ILayaHook> Hooks`, `bool HooksRaise { get; set; }`, `bool HooksConcurrent { get; }`, `double? HooksTimeout { get; set; }` | The installed hooks and their policy. |
+| `JsonObject Decide(object? state, JsonNode schema, LayaPredictOptions? options = null)` | Answers `state` against a JSON schema and returns the schema's values. Overloads take a `QuestionSet` (raw answers); `DecideDetailed` returns a `DecisionResult`. See [Structured decisions](#structured-decisions). |
+| `IReadOnlyList<JsonObject> DecideBatch(IReadOnlyList<object?> states, JsonNode schema, LayaBatchOptions? options = null)` | The batched form, in input order; `DecideBatchDetailed` returns `DecisionResult`s. |
 | `LayaConfig Config { get; }` | The loaded checkpoint's `rl_agent_config.json`. |
 | `ModelArtifacts Artifacts { get; }` | The paths the artifacts were loaded from. |
 | `void Dispose()` | Releases the session and tokenizer. Safe to call more than once. |
+
+`LayaRouter` has the same `AddHook`, `AddHooks`, `RemoveHook`, `HooksInstalled`, `Hooks`, `HooksRaise`, `HooksConcurrent` and
+`HooksTimeout`, the overloads `Route(..., LayaRouteOptions?)`, `RouteBatch(requests, LayaRouteOptions?)` and
+`PredictLong(state, questions, [model, task, lang, langGuess,] LayaLongOptions?)`, and fires `OnRoute`, `OnLoad` and `OnEvict`
+(see [Router hooks](#router-hooks)).
 
 ### `LayaCheckpoint` (enum)
 
@@ -790,6 +1104,8 @@ settable (`{ get; set; }`).
 | `HuggingFaceToken` | `string?` | `null` → `HF_TOKEN` | Bearer token for gated or private repos. `""` disables auth. |
 | `CacheDirectory` | `string?` | per-user cache | Root that downloads land under: `%LOCALAPPDATA%\laya\onnx` or `~/.cache/laya/onnx`. |
 | `DownloadProgress` | `IProgress<ArtifactDownloadProgress>?` | `null` | Per-file progress sink. |
+| `Revision` | `string?` | `null` → `LAYA_REVISION` | Hub commit, branch or tag to download (Python's `revision=`). Empty or unset applies `LAYA_REVISION`; a blank value pins nothing and suppresses it; `"reviewed"` means the reviewed SHA of `HuggingFaceRepo` (`LayaRevisions.PinnedRevisions`, matched case-insensitively), refused for a repository with none. A pin downloads from `resolve/<revision>/` and is cached under `<cache>/<revision>/<checkpoint>`; with no pin the URL (`resolve/main/`) and cache layout are unchanged. It applies to the cache and download steps only, not to `ModelDirectory`, `LAYA_ONNX_DIR` or `LAYA_ONNX_ROOT`. `ModelArtifacts.Revision` and `LayaEngine.Revision` report the commit downloaded, as Python reports the snapshot SHA: the Hub's `X-Repo-Commit` response header, recorded in a `.laya_revision` stamp in the cache folder so a later cache hit reports the same SHA. If the header is missing or the files disagree there is no stamp and it falls back to the pinned value, else `null`. A local directory that is not a download cache reports `null`. |
+| `ExpectedSha256` | `IReadOnlyDictionary<string, string>?` | `null` → `LAYA_SHA256_DIGESTS` | SHA-256 digests `{path relative to the artifact directory: hex digest}`, checked (case-insensitively, after trimming) once the artifact directory is resolved, a local one included, and before the config, tokenizer or session is loaded (Python's `expected_sha256`). `null` reads the `LAYA_SHA256_DIGESTS` JSON object; an empty map masks it. Absolute and `..` paths are refused. The key `onnx` (or `onnx_path`) means the fused `model.onnx` and is refused on a split checkpoint: list `encoder.onnx` and `head.onnx` by path there. A mismatch or an unsafe path throws `ArgumentException` (Python's `ValueError`) with Python's text; a listed file that is absent throws `FileNotFoundException`. |
 
 ### `LayaExecutionProvider` (enum)
 
@@ -837,7 +1153,7 @@ The contents of `rl_agent_config.json`. Missing keys fall back to the same defau
 | `string? Encoder` | The encoder the checkpoint was trained on. For information only. |
 | `int MaxLen` | Total sequence budget, in tokens (1024 on multilingual). |
 | `int HeadMaxLen` | Budget for instructions plus all option fragments (256 on multilingual). |
-| `IReadOnlyList<double> Temperature` | Per-question-type temperature `[choice, score, noul]`, clamped; the entries of the config as written (a list shorter than three fails at the prediction that needs the missing one, as Python does). |
+| `IReadOnlyList<double> Temperature` | Per-question-type temperature `[choice, score, noul]`, clamped; the three entries of the config (a `temperature` that is not a list of three is refused at load, as Python does). |
 | `IReadOnlyDictionary<string, double> TemperatureByOptions` | Per-bucket temperature, clamped. Keys look like `choice:3-5` (buckets `2`, `3-5`, `6-10`, `11+`). |
 | `IReadOnlyList<double> TemperatureRaw` / `TemperatureByOptionsRaw` | What the checkpoint shipped, before clamping, as numbers (a value that is not a number reads `NaN`). |
 | `IReadOnlyList<object?> TemperatureRawValues` / `IReadOnlyDictionary<string, object?> TemperatureByOptionsRawValues` | The same entries as the JSON held them (`long`, `double`, `string`, `bool`, `null`, list). |
@@ -860,11 +1176,15 @@ foreach (var warning in engine.Config.ClampedTemperatures)
 | `static NoulQuestion Noul(object instructions, object? ifFalse = null, object? ifTrue = null)` | Yes/no, with optional wording for each side. |
 | `QuestionType Type` | `Choice`, `Score` or `Noul`. |
 | `object Instructions` | The prompt, as supplied. |
+| `IReadOnlyList<int>? OptionOrder` | Which option each slot shows, or `null` for the canonical order. See [Option order](#option-order). |
 
 - **`ChoiceQuestion`**: `IReadOnlyList<KeyValuePair<string, object?>> Options` (index N is the
-  label for logit N), `IReadOnlyList<string> Labels`.
-- **`ScoreQuestion`**: `IReadOnlyList<object?> Levels`, lowest first.
-- **`NoulQuestion`**: `object? IfFalse`, `object? IfTrue` (`null` means the default wording).
+  label for logit N), `IReadOnlyList<string> Labels`, `ChoiceQuestion WithOptionOrder(params int[] order)`
+  and `WithOptionOrder(IEnumerable<int>? order)` (a copy with that order; `null` clears it).
+- **`ScoreQuestion`**: `IReadOnlyList<object?> Levels`, lowest first, and the same `WithOptionOrder`.
+- **`NoulQuestion`**: `object? IfFalse`, `object? IfTrue` (`null` means the default wording), the same
+  `WithOptionOrder` (0 is the false option, 1 the true one), `NoulLabels? Labels` (`null` means `false` /
+  `true`), `WithLabels(string? falseLabel, string? trueLabel)` and `WithoutLabels()`. See [Noul labels](#noul-labels).
 
 Questions are immutable. You can reuse the same instance across calls, sets and threads.
 
@@ -909,7 +1229,7 @@ embedding.
 | `ChoiceAnswer AsChoice()` / `ScoreAnswer AsScore()` / `NoulAnswer AsNoul()` | Narrows to the typed answer. Throws `InvalidOperationException` on a mismatch. |
 
 - **`ChoiceAnswer`**: `string Choice`, `IReadOnlyList<KeyValuePair<string, double>> Probabilities`
-  (in option order), `double this[string label]`.
+  (in option order), `double this[string label]`, `ReliabilityInfo? Reliability` (set by `OptionStabilityHook`).
 - **`ScoreAnswer`**: `double Score` (expected level), `int MostLikelyLevel`,
   `IReadOnlyList<double> Probabilities`, `IReadOnlyList<object?> Legend`.
 - **`NoulAnswer`**: `double Probability` (P(true)), `bool Value` (`Probability >= 0.5`).
@@ -969,6 +1289,10 @@ foreach (var line in SequenceBuilder.RenderOptions(Question.Noul("Is this spam?"
 | `InvalidOperationException` | `Create` | `tokenizer.json` belongs to a different checkpoint (special-token id mismatch). |
 | `OnnxRuntimeException` | `Create` | ORT couldn't load the graph, or the requested execution provider isn't installed. |
 | `ArgumentException` | `Predict` | Empty `QuestionSet`, or a question whose options can't fit in `HeadMaxLen`. |
+| `LayaSchemaException` (an `ArgumentException`) | `LayaStructured.*`, `Decide*` | The JSON schema is outside the supported subset (a free string, an array, a nested object, an unbounded integer, a duplicate label, more than 32 properties or options, a `$ref` cycle, ...); the message names the property. |
+| `ArgumentException` | `Decide*` | Both or neither of a schema and questions were passed, or the threshold is invalid. |
+| `ArgumentException` | `Predict`, `PredictBatch`, `PredictLong` | A question's `OptionOrder` is not a permutation of its option indices; the message is Python's and names the question. |
+| `ArgumentException` | `Predict`, `PredictBatch`, `PredictLong` | A noul's `Labels` are blank, equal or `null` once stripped; the message is Python's and names the question. |
 | `ArgumentException` | `Question.*`, `QuestionSet` | Duplicate choice label or question id, no options or levels, empty id. |
 | `System.Text.Json.JsonException` | `Predict` | State contains a value with no JSON equivalent (a POCO, for example), or a circular reference. |
 | `ObjectDisposedException` | `Predict` | The engine has been disposed. |
@@ -996,7 +1320,7 @@ The suite has three tiers, so it stays useful without the 1.3 GB artifact:
 
 | Tier | Needs | Covers |
 |---|---|---|
-| 1 | nothing | `PythonJson` dialects, collation, calibration math, option-budget truncation, presets, artifact-layout detection (`ModelArtifactsTests`), tokenizer special-token fallback against synthetic fixtures (`HfTokenizerFallbackTests`) |
+| 1 | nothing | `OptionStabilityHook` and its CPython `random` port against the recorded `option_stability_probe.json`, `PythonJson` dialects, collation, calibration math, option-budget truncation, presets, artifact-layout detection (`ModelArtifactsTests`), tokenizer special-token fallback against synthetic fixtures (`HfTokenizerFallbackTests`) |
 | tokenizer | `tokenizer/tokenizer.json` | token ids and marker positions against recorded Python output |
 | 2 | the full artifact | `Predict` against recorded Python answers, and a per-checkpoint shape sweep (72 configurations for multilingual and typed-decisions; 66 for english whose `max_len=512` drops the 1024-token length) — run against **both** artifact layouts when both are present (`onnx/<checkpoint>` fused, `onnx-split/<checkpoint>` split); a checkpoint missing one layout only skips that layout's rows |
 
@@ -1110,7 +1434,7 @@ with `--solution` rather than as a positional argument.
 ## Known gaps
 
 Default and long predictions are verified against goldens regenerated from Python
-**0.4.11**, and routing against goldens from Python **0.4.12**. Language detection uses current script and mixed-language rules; `MixedSegment`
+**0.4.11**, and routing against goldens from Python **0.5.12**. Language detection uses current script and mixed-language rules; `MixedSegment`
 identifies the foreign line or field that overrides a mostly-English state. Undetermined
 Latin text uses the router's configured default. Email cleaning follows current request,
 disclaimer, signature and reply-header rules, including Portuguese, Spanish and French markers.
@@ -1119,9 +1443,12 @@ disclaimer, signature and reply-header rules, including Portuguese, Spanish and 
   (`lang_temperatures`, with per-call `lang`) are ported (see "Abstention" and "Per-language temperatures" above).
   Calibration files and histogram binning (`calibration=` / `load_calibration`) are ported too (see "Calibration files and
   histogram binning" above); fitting and saving one (`fit_binning`, `save_calibration`) is not.
-- **Other Python-only APIs are not ported:** hooks, question option ordering and digest controls.
-  Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` / `RouteBatch`) without hooks and the router
-  `diagnostics` dictionary.
+- **Structured decisions (Python 0.5.12)** are ported for JSON schemas: `Decide`, `DecideBatch`, `LayaStructured` and
+  `DecisionResult` (see "Structured decisions"). The typed-model helpers are Python-only.
+- **Also ported:** question option ordering and digest controls, and engine and
+  router hooks and `OptionStabilityHook` (see [Hooks](#hooks) and [Option stability](#option-stability-optionstabilityhook)), and `Decide` / `DecideBatch` forward the per-call hooks to `Predict` / `PredictBatch`
+  as Python's `decide` forwards `hooks=`. Batching is ported (`PredictBatch`, `LayaRouter.PredictBatch` / `RouteBatch`), and so are the
+  router `diagnostics` sink (`LayaBatchDiagnostics`) and the language `explain` diagnostics.
 - **Usage diagnostics:** Python's `state_tokens`, `truncated`, `state_tokens_dropped`, `truncated_questions`
   and `options` are reported by `Predict`, `PredictBatch` and `PredictLong`, as Python's `system_one` is
   `predict_batch([state])`.
@@ -1137,6 +1464,12 @@ Where this SDK deliberately does not match the Python reference, so nobody has t
   Python then slices from the end, which this port does not support. Python loads such a checkpoint and fails later. The
   related corner: a small *fractional* `head_max_len` that Python happens to survive (roughly up to 8 plus 4 per option)
   is refused here too.
+- **Structured decisions take a JSON schema only.** `questions_from_pydantic` and `answer_to_pydantic` are Python-only (no
+  pydantic here). A pydantic model is not accepted, so the "expected a JSON schema dict or a pydantic model" text of
+  `decide` is kept for a schema that is not an object. Python's `dict(answers)` for `decide(questions=...)` is
+  `IReadOnlyDictionary<string, Answer>`, and `DecisionResult.Values` holds each answer as a JSON object in Python's answer
+  shape for a questions-mode result. An empty property name cannot become a question id. A non-array `anyOf` / `oneOf` is
+  a `LayaSchemaException` ("unsupported schema"), as in Python.
 - **`LangTemperatures` is a typed table.** Python also refuses a key that is not a string, an entry or
   `temperature_by_options` that is not a mapping, and a `temperature` that is not a list; a typed table cannot hold
   those, so only the three-value check (and the inherited-list check) remains. A warning prints a float the way Python

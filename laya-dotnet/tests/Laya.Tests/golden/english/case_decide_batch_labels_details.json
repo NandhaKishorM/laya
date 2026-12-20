@@ -1,0 +1,287 @@
+{
+  "name": "decide_batch_labels_details",
+  "kind": "decide_batch",
+  "options": {
+    "return_details": true
+  },
+  "details": true,
+  "states": [
+    "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    "Thanks, the refund arrived and everything works now.",
+    {
+      "ticket": 4821,
+      "message": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+      "notes": "Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. Routine checks. "
+    }
+  ],
+  "schema": {
+    "type": "object",
+    "properties": {
+      "verdict": {
+        "enum": [
+          true,
+          false,
+          null
+        ],
+        "description": "Is the request valid?"
+      },
+      "answer": {
+        "enum": [
+          null,
+          "yes",
+          "no"
+        ],
+        "description": "What should we reply?"
+      },
+      "approved": {
+        "enum": [
+          true,
+          false
+        ],
+        "description": "Is it approved?"
+      }
+    }
+  },
+  "result": [
+    {
+      "values": {
+        "verdict": true,
+        "answer": "yes",
+        "approved": false
+      },
+      "confidence": {
+        "verdict": 0.0187,
+        "answer": 0.3882,
+        "approved": 0.96
+      },
+      "probabilities": {
+        "verdict": {
+          "true": 0.4033,
+          "false": 0.3525,
+          "null": 0.2442
+        },
+        "answer": {
+          "null": 0.1375,
+          "yes": 0.7801,
+          "no": 0.0823
+        },
+        "approved": {
+          "false": 0.96,
+          "true": 0.04
+        }
+      },
+      "answer_confidence": {
+        "verdict": 0.4033,
+        "answer": 0.7801,
+        "approved": 0.96
+      },
+      "answers": {
+        "verdict": {
+          "type": "choice",
+          "choice": "true",
+          "probabilities": {
+            "true": 0.4033,
+            "false": 0.3525,
+            "null": 0.2442
+          },
+          "confidence": 0.0187,
+          "answer_confidence": 0.4033,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "answer": {
+          "type": "choice",
+          "choice": "yes",
+          "probabilities": {
+            "null": 0.1375,
+            "yes": 0.7801,
+            "no": 0.0823
+          },
+          "confidence": 0.3882,
+          "answer_confidence": 0.7801,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "approved": {
+          "type": "noul",
+          "noul": 0.04,
+          "confidence": 0.96,
+          "answer_confidence": 0.96,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 237,
+        "output_tokens": 0,
+        "state_tokens": 57,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "verdict": false,
+        "answer": null,
+        "approved": true
+      },
+      "confidence": {
+        "verdict": 0.3139,
+        "answer": 0.0233,
+        "approved": 0.5455
+      },
+      "probabilities": {
+        "verdict": {
+          "true": 0.1093,
+          "false": 0.7376,
+          "null": 0.1531
+        },
+        "answer": {
+          "null": 0.4356,
+          "yes": 0.2529,
+          "no": 0.3116
+        },
+        "approved": {
+          "false": 0.4545,
+          "true": 0.5455
+        }
+      },
+      "answer_confidence": {
+        "verdict": 0.7376,
+        "answer": 0.4356,
+        "approved": 0.5455
+      },
+      "answers": {
+        "verdict": {
+          "type": "choice",
+          "choice": "false",
+          "probabilities": {
+            "true": 0.1093,
+            "false": 0.7376,
+            "null": 0.1531
+          },
+          "confidence": 0.3139,
+          "answer_confidence": 0.7376,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "answer": {
+          "type": "choice",
+          "choice": "null",
+          "probabilities": {
+            "null": 0.4356,
+            "yes": 0.2529,
+            "no": 0.3116
+          },
+          "confidence": 0.0233,
+          "answer_confidence": 0.4356,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "approved": {
+          "type": "noul",
+          "noul": 0.5455,
+          "confidence": 0.5455,
+          "answer_confidence": 0.5455,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 96,
+        "output_tokens": 0,
+        "state_tokens": 10,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "values": {
+        "verdict": null,
+        "answer": "yes",
+        "approved": false
+      },
+      "confidence": {
+        "verdict": 0.0232,
+        "answer": 0.1132,
+        "approved": 0.9551
+      },
+      "probabilities": {
+        "verdict": {
+          "true": 0.2327,
+          "false": 0.3622,
+          "null": 0.4051
+        },
+        "answer": {
+          "null": 0.3231,
+          "yes": 0.5369,
+          "no": 0.1401
+        },
+        "approved": {
+          "false": 0.9551,
+          "true": 0.0449
+        }
+      },
+      "answer_confidence": {
+        "verdict": 0.4051,
+        "answer": 0.5369,
+        "approved": 0.9551
+      },
+      "answers": {
+        "verdict": {
+          "type": "choice",
+          "choice": "null",
+          "probabilities": {
+            "true": 0.2327,
+            "false": 0.3622,
+            "null": 0.4051
+          },
+          "confidence": 0.0232,
+          "answer_confidence": 0.4051,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "answer": {
+          "type": "choice",
+          "choice": "yes",
+          "probabilities": {
+            "null": 0.3231,
+            "yes": 0.5369,
+            "no": 0.1401
+          },
+          "confidence": 0.1132,
+          "answer_confidence": 0.5369,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "approved": {
+          "type": "noul",
+          "noul": 0.0449,
+          "confidence": 0.9551,
+          "answer_confidence": 0.9551,
+          "action": {
+            "act_probability": 1.0
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 435,
+        "output_tokens": 0,
+        "state_tokens": 123,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    }
+  ]
+}

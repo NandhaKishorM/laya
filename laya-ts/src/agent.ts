@@ -4,6 +4,7 @@ import {
   applyBinningMap,
   buildQuestionPrefix,
   checkBinningMap,
+  choiceEntries,
   clampTemperature,
   collateItems,
   collapsedOptions,
@@ -15,9 +16,11 @@ import {
   renderOptions,
   sequenceWithState,
   serializeState,
+  setOwn,
   softmax,
   tempBucket,
   unpermuteProbs,
+  warnUnreachableTemperatureBuckets,
   round4 as r4,
 } from "./common.js";
 import type { BinningMap, GateState, InternalQ, MinConfidence, OptionStats, SequenceStats } from "./common.js";
@@ -41,7 +44,8 @@ import {
   type PredictHookArg,
 } from "./hooks.js";
 
-export const QTYPES: Record<string, number> = { choice: 0, score: 1, noul: 2 };
+export const QTYPES = Object.freeze({ choice: 0, score: 1, noul: 2 } as const);
+export const QTYPE_NAMES = Object.freeze({ 0: "choice", 1: "score", 2: "noul" } as const);
 
 export interface QuestionDef {
   type: string;
@@ -397,7 +401,15 @@ export function toInternal(qdef: QuestionDef): InternalQ {
   const t = qdef["type"] as "choice" | "score" | "noul";
   let crit: unknown = qdef["criteria"];
   if (t === "choice" && Array.isArray(crit)) {
-    crit = Object.fromEntries(crit.map((c: unknown) => [c as string, null]));
+    const map = new Map<unknown, null>();
+    const seen = new Set<string>();
+    for (const c of crit) {
+      const k = String(c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      map.set(c, null);
+    }
+    crit = map;
   } else if (t === "noul" && crit !== null && crit !== undefined && typeof crit === "object" && !Array.isArray(crit)) {
     crit = Object.fromEntries(Object.entries(crit as Record<string, unknown>).map(([k, v]) => [String(k).toLowerCase(), v]));
   }
@@ -504,6 +516,7 @@ export class Agent extends HookRegistry {
     const rawList: unknown[] = raw;
     this.temperature = rawList.map((t) => clampTemperature(t));
     this.temperatureByOptionsRaw = (cfg.temperature_by_options ?? {}) as Record<string, unknown>;
+    warnUnreachableTemperatureBuckets(this.temperatureByOptionsRaw, "this checkpoint");
     this.temperatureByOptions = Object.fromEntries(
       Object.entries(this.temperatureByOptionsRaw).map(([k, v]) => [k, clampTemperature(v)]),
     );
@@ -520,7 +533,7 @@ export class Agent extends HookRegistry {
       // `clampTemperature` refuses a bool and installs the neutral 1.0, and `Number(true)` is
       // exactly that 1.0, so comparing the two numbers alone read a JSON `true` as an accepted
       // temperature and loaded it in silence. `false` was reported only because it floats to 0.0.
-      if (typeof rawV !== "boolean" && Number(rawV) === applied) continue;
+      if (!temperatureRejected(rawV, applied)) continue;
       rejected.push(`${name}=${JSON.stringify(rawV) ?? String(rawV)} -> ${applied}`);
     }
     if (rejected.length > 0) {
@@ -529,18 +542,26 @@ export class Agent extends HookRegistry {
           `using ${rejected.join(", ")}. Treat confidence from the affected entries as uncalibrated.`,
       );
     }
-    // Mirrors Agent.__init__ (agent.py): keys normalise to the base subtag, an omitted
-    // temperature defaults to the base raw temperature, and every value is clamped.
+    // Mirrors resolve_lang_temperatures (common.py): keys normalise to the base subtag, a null
+    // entry is an empty override, an omitted temperature defaults to the base raw temperature,
+    // and every clamped/replaced value in the override itself is reported once per language.
     this.langTemperatures = {};
     for (const [l, lc] of Object.entries(opts.lang_temperatures ?? {})) {
       const normL = l.split("-")[0].toLowerCase();
-      const tRaw = lc?.temperature ?? rawList;
-      if (!Array.isArray(tRaw) || tRaw.length !== 3) {
+      if (lc !== null && lc !== undefined && !isPlainDict(lc)) {
         throw new Error(
-          `Language override ${JSON.stringify(l)} temperature must be a list of 3 floats`,
+          `Language override ${JSON.stringify(l)} must be a mapping, got ${Array.isArray(lc) ? "list" : typeof lc}`,
         );
       }
-      const tboRaw: unknown = lc?.temperature_by_options;
+      const entry = lc ?? {};
+      const inherited = entry.temperature === undefined || entry.temperature === null;
+      const tRaw = inherited ? rawList : entry.temperature;
+      if (!Array.isArray(tRaw) || tRaw.length !== 3) {
+        throw new Error(
+          `Language override ${JSON.stringify(l)} temperature must be a list of 3 floats, got ${pyRepr(tRaw)}`,
+        );
+      }
+      const tboRaw: unknown = entry.temperature_by_options;
       // Python: `cfg.get("temperature_by_options") or {}`, then `isinstance(..., dict)`. So a
       // Python-falsy value is an empty override, a dict is kept, and anything else is rejected
       // naming the language. isPlainDict is the module's own mapping test, so a Map, Set or Date
@@ -553,12 +574,32 @@ export class Agent extends HookRegistry {
         );
       }
       const tboDict: Record<string, unknown> = isPlainDict(tboRaw) ? tboRaw : {};
-      this.langTemperatures[normL] = {
-        temperature: [0, 1, 2].map((i) => clampTemperature(tRaw[i])),
-        temperatureByOptions: Object.fromEntries(
-          Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
+      warnUnreachableTemperatureBuckets(tboDict, `language override ${pyRepr(l)}`);
+      const temperature = [0, 1, 2].map((i) => clampTemperature(tRaw[i]));
+      const temperatureByOptions = Object.fromEntries(
+        Object.entries(tboDict).map(([k, v]) => [k, clampTemperature(v)]),
+      );
+      // Inherited base temperatures were already reported by the checkpoint loader above.
+      const langEntries: Array<[string, unknown, number]> = [
+        ...(inherited
+          ? []
+          : [0, 1, 2].map(
+              (i) => [`temperature[${i}]`, tRaw[i], temperature[i]] as [string, unknown, number],
+            )),
+        ...Object.entries(tboDict).map(
+          ([k, v]) => [k, v, temperatureByOptions[k]] as [string, unknown, number],
         ),
-      };
+      ];
+      const langRejected = langEntries
+        .filter(([, rawV, applied]) => temperatureRejected(rawV, applied))
+        .map(([name, rawV, applied]) => `${name}=${pyRepr(rawV)} -> ${applied}`);
+      if (langRejected.length > 0) {
+        console.warn(
+          `laya: language override ${pyRepr(l)} ships invalid temperatures or values outside [${TEMP_MIN}, ${TEMP_MAX}]; ` +
+            `using ${langRejected.join(", ")}. Treat confidence from the affected entries as uncalibrated.`,
+        );
+      }
+      this.langTemperatures[normL] = { temperature, temperatureByOptions };
     }
     if (opts.calibration !== undefined) this.installCalibration(readCalibrationPayload(opts.calibration));
   }
@@ -568,6 +609,7 @@ export class Agent extends HookRegistry {
     this.temperatureRaw = cal.temperature;
     this.temperature = cal.temperature.map((t) => clampTemperature(t));
     this.temperatureByOptionsRaw = cal.temperatureByOptions;
+    warnUnreachableTemperatureBuckets(cal.temperatureByOptions, "this calibration JSON");
     this.temperatureByOptions = Object.fromEntries(
       Object.entries(cal.temperatureByOptions).map(([k, v]) => [k, clampTemperature(v)]),
     );
@@ -784,7 +826,7 @@ export class Agent extends HookRegistry {
       for (let s = 0; s < chunk.length; s++) {
         const answers: Record<string, SystemAnswer> = {};
         for (let qi = 0; qi < ids.length; qi++) {
-          answers[ids[qi]] = this._decodeRow(
+          setOwn(answers, ids[qi], this._decodeRow(
             logits[row] as number[],
             // The action head is normalised here, at the model boundary, as `laya/agent.py`'s
             // `_forward` (agent.py:1329) and `laya/onnx_agent.py` (onnx_agent.py:805) do: the decode
@@ -796,7 +838,7 @@ export class Agent extends HookRegistry {
             internals[qi],
             built[s].items[qi].markers.length,
             opts.lang ?? null,
-          );
+          ));
           row++;
         }
         // How much of the state actually reached the encoder. Truncation is a token budget, so it
@@ -867,7 +909,7 @@ export class Agent extends HookRegistry {
         : ansRaw,
     );
     if (q.t === "choice") {
-      const keys = Object.keys(q.crit as Record<string, unknown>);
+      const keys = choiceEntries(q.crit).map(([k]) => k);
       let best = 0;
       for (let i = 1; i < p.length; i++) if (p[i] > p[best]) best = i;
       return {

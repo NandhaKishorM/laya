@@ -76,11 +76,11 @@ public sealed class TemperatureConfigTests
     public void WarnsOnceWithPythonsTextListingEveryRejectedEntry()
     {
         // Expected text from onnx_agent.py:254-262 run on the same document.
-        const string json = "{\"temperature\": [true, \"2.5\", 0.1, 9, null, \"x\"], "
-            + "\"temperature_by_options\": {\"choice:11+\": 0.1006, \"noul:2\": \"3\"}}";
+        const string json = "{\"temperature\": [true, \"2.5\", 0.1], "
+            + "\"temperature_by_options\": {\"choice:11+\": 0.1006, \"noul:2\": \"3\", \"choice:2\": 9, \"score:2\": null, \"score:3-5\": \"x\"}}";
         const string warning = "laya ONNX: this checkpoint ships temperatures outside [0.5, 5] which would distort confidence; "
-            + "clamping choice:11+=0.1006 -> 0.5, temperature[0]=True -> 1, temperature[2]=0.1 -> 0.5, temperature[3]=9 -> 5, "
-            + "temperature[4]=None -> 1, temperature[5]='x' -> 1. Treat confidence from the affected buckets as uncalibrated.";
+            + "clamping choice:11+=0.1006 -> 0.5, choice:2=9 -> 5, score:2=None -> 1, score:3-5='x' -> 1, "
+            + "temperature[0]=True -> 1, temperature[2]=0.1 -> 0.5. Treat confidence from the affected buckets as uncalibrated.";
 
         var capture = new Capture();
         Trace.Listeners.Add(capture);
@@ -88,7 +88,7 @@ public sealed class TemperatureConfigTests
         try { config = LayaConfig.Parse(json); }
         finally { Trace.Listeners.Remove(capture); }
 
-        Assert.Equal<IEnumerable<double>>(new[] { 1.0, 2.5, 0.5, 5.0, 1.0, 1.0 }, config.Temperature);
+        Assert.Equal<IEnumerable<double>>(new[] { 1.0, 2.5, 0.5 }, config.Temperature);
         Assert.Equal(0.5, config.TemperatureByOptions["choice:11+"]);
         Assert.Equal(3.0, config.TemperatureByOptions["noul:2"]);
         // Other tests may warn through the same global listener meanwhile; this document warns exactly once.

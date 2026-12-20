@@ -51,6 +51,8 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Python long-prediction oracle drift check (no models)
         run: python scripts/predict_long_fixtures.py --check
+      - name: Python ece_score oracle drift check (no models)
+        run: python scripts/ece_score_fixtures.py --check
       - name: Official tokenizer decode parity (no models)
         run: python scripts/tokenizer_decode_fixtures.py --check
       - name: Unit tests

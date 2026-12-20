@@ -12,6 +12,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import warnings
 from unittest.mock import patch
 
 os.environ.setdefault("USE_TF", "0")
@@ -217,6 +218,22 @@ class CalibrationPersistenceTests(unittest.TestCase):
         self.write_config()
         self.assert_inference_temperatures({("choice", 2): 0.75, ("choice", 3): 2.0,
                                             ("score", 2): 3.0, ("noul", 2): 4.0})
+
+    def test_a_bucket_no_question_can_ask_for_is_reported_at_load(self):
+        # #1622: `_decode_answers` builds its lookup key with `common.temp_bucket`, so an entry
+        # filed under any other name is never read, and the load used to say nothing about it.
+        self.cfg["temperature_by_options"] = {"choice:2": 1.5, "choise:3-5": 1.5}
+        self.write_config()
+        with patch("huggingface_hub.snapshot_download",
+                   side_effect=AssertionError("unexpected download")), \
+                warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            agent = load(str(self.checkpoint), device="cpu")
+        messages = [str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)]
+        self.assertTrue(any("choise:3-5" in message for message in messages), messages)
+        # The reachable entry beside it still applies; the name is what the warning is about.
+        self.assertEqual(agent.temperature_by_options["choice:2"], 1.5)
+        self.assertEqual(agent.temperature_by_options_raw["choise:3-5"], 1.5)
 
     def test_missing_temperatures_keep_unit_defaults(self):
         self.cfg.pop("temperature")

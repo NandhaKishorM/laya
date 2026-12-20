@@ -12,6 +12,16 @@ see [Installing](README.md#installing).
 
 ### Added
 
+- `config.CalibrationFile`, `AgentConfig.withCalibration`, `Agent.loadCalibration`, and
+  histogram-binning recalibration in `Decoder.decode`: loads calibration JSON files written by
+  Python's `Agent.save_calibration` (UTF-8 with optional BOM, `NaN`/`Infinity` tokens, and
+  arbitrary-precision integer literals), validates shape and `binning_map` entries with Python's
+  exact refusal messages, clamps out-of-range/non-numeric temperatures into `[0.5, 5.0]` while
+  reporting unreachable bucket keys and clamped entries both on `CalibrationFile.Payload.warnings()`
+  and via `System.Logger`, replaces the full calibration state (clearing any prior `binning_map`
+  when absent or null), and applies `binning_map` to unrounded `answerConfidence` before 4-decimal
+  rounding (skipped when a `lang_temperatures` override applies). Parity is pinned against Python
+  in `fixtures/calibration_file.json` (221 tests in `CalibrationFileTest`).
 - `Agent`: `predict` and `predictBatch` over an exported ONNX checkpoint, with every question for
   a state answered in one batched forward pass. Typed answers — `Answer.Choice`, `Answer.Score`,
   `Answer.Noul` — as a sealed interface, so a choice is not a score at the API boundary.
@@ -29,6 +39,12 @@ see [Installing](README.md#installing).
   returns a report, and an **ungated** call returns an empty `Optional` rather than a report of
   nulls: the presence of the verdict is how a caller tells "no gate ran" from "everything
   passed".
+- `ConfidenceGate.jevConfidence(Answer)`: port of Python's `laya.confidence.jev_confidence`
+  (#1699). Computes Jev's choice (`(max(p) - 1/n) / (1 - 1/n)`) and score
+  (`max(0, 1 - sum(p_i * |i - mode|) / D)`) confidence metrics bit for bit against CPython 3.12's
+  Neumaier compensated `sum()`, ordering score level keys numerically, rescaling on overflow, and
+  returning empty for `Answer.Noul` or malformed probabilities. Verified against Python in
+  `fixtures/jev_confidence.json`.
 - `Agent.predictLong` and `LongPrediction`: questions answered over a state longer than the
   context window. `predict` truncates such a state to one window and drops the rest silently;
   this tokenizes it once, scans it in overlapping windows, scores them in shared graph calls and
@@ -94,6 +110,15 @@ see [Installing](README.md#installing).
   `laya: hook .on_predict_start failed`, naming nothing, in the one line a swallowed telemetry
   failure leaves. `Hooks.hookName` and `Hooks.seconds` are public so a caller's own `onFailure`
   sink can produce the same text.
+- `hooks.OptionStabilityHook` and `hooks.OptionStabilityReport`: opt-in metamorphic option
+  reordering and renaming reliability probes, ported from `laya.hooks.OptionStabilityHook` along
+  with `makeVariants`, `decideReliability` and `calibrateReliability` (#1703). Reproduces Python's
+  CRC32-seeded MT19937 shuffles, duplicate rendered-option suppression (#1493), layout-aware probe
+  selection (`AgentConfig.optionLayout()`, defaulting to `"sequential"` when absent), raw
+  unrounded `softStability`, and Unicode code-point sorting of `distinctChoices`. Reports are
+  attached on `Prediction.reliability()` / `Prediction.reliability(questionId)` (keeping the
+  3-arg `Prediction` constructor and `Answer` sealed records unchanged). Recorded from Python in
+  `fixtures/option_stability.json`.
 - `Agent.using(tokenizer, config, session, modelName)` and `Agent.modelName()`: the checkpoint
   name a hook reads off `PredictContext.model()`. `Agent.open` takes it from the model
   directory's own name, since `rl_agent_config.json` does not carry one.
@@ -134,6 +159,21 @@ see [Installing](README.md#installing).
 - `json.PythonJson`: CPython's `repr` and `%.0f`, which the router's reason strings are built from.
 - `scripts/prepare_checkpoint.py`: a pinned download and export, writing the two directories
   `Agent.open` takes. See [MODELS.md](MODELS.md).
+
+### Fixed
+
+- `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
+  `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
+- `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value
+  (`null`, `false`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) as an empty map to match Python's
+  `cfg.get("temperature_by_options") or {}`, while continuing to refuse truthy non-mappings
+  (#1711).
+- `Json.parse`: enforce the JSON number grammar (`-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?`)
+  in `readNumber()` instead of accepting any run of sign/digit/dot/exponent characters that
+  `Long.valueOf` or `Double.valueOf` would parse (refusing leading zeros like `01`, leading `+`,
+  leading/trailing dots like `.5` and `0.`, and incomplete exponents like `1e` / `1e+`), and count
+  only digits (excluding a leading `-`) against the 4,300-digit integer cap to match CPython's
+  `int_max_str_digits` (#1713).
 
 ### Testing
 
@@ -207,6 +247,9 @@ see [Installing](README.md#installing).
 ### Known limitations
 
 - Not implemented: the `laya-java-client` HTTP module, Android.
+- `CalibrationFile` validates the calibration schema `version` identically to Python, but does not
+  emit Python's version-2 checkpoint-identity warning (`_warn_if_identity_mismatch`) because
+  `laya-java` has no equivalent of Python's `model_id_or_path`/`subfolder` string.
 - `AsyncHook` is not ported, and will not be. It exists in the reference to finish a coroutine
   from synchronous code; a JVM method call is already synchronous, so a hook that wants
   asynchronous work composes it and blocks on it in one line. Porting the wrapper would mean

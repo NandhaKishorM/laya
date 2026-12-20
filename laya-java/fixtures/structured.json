@@ -2772,6 +2772,93 @@
       }
     },
     {
+      "case": "score-level-past-maximum-is-omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      },
+      "answers": {
+        "n": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 99.0,
+          "probabilities": {},
+          "legend": {}
+        }
+      },
+      "values": {}
+    },
+    {
+      "case": "score-negative-level-is-omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      },
+      "answers": {
+        "n": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": -2.0,
+          "probabilities": {},
+          "legend": {}
+        }
+      },
+      "values": {}
+    },
+    {
+      "case": "score-oversized-probabilities-past-levels-is-omitted",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          }
+        }
+      },
+      "answers": {
+        "n": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 4.0,
+          "probabilities": {
+            "0": 0.05,
+            "1": 0.05,
+            "2": 0.05,
+            "3": 0.05,
+            "4": 0.8
+          },
+          "legend": {}
+        }
+      },
+      "values": {}
+    },
+    {
       "case": "noul-exactly-half-is-true",
       "schema": {
         "type": "object",

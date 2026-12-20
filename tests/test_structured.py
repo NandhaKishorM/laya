@@ -137,8 +137,7 @@ for score in (5, 99, -1, -0.6, 4.6):
     check("project/score outside the field's levels is omitted (score=%r)" % score,
           answers_to_json({"x": {"type": "score", "score": score}}, SEVERITY_SCHEMA), {})
 
-# The `probabilities` branch picks `idx` by argmax over however many entries it was handed, so it
-# can run past the levels too -- a six-entry table on a five-level field.
+# The highest-probability reported index can fall outside the field's levels too.
 check("project/score probabilities past the levels are omitted",
       answers_to_json({"x": {"type": "score",
                              "probabilities": {"0": 0.0, "1": 0.0, "2": 0.0,
@@ -149,6 +148,14 @@ check("project/score probabilities within the levels still project",
                              "probabilities": {"0": 0.0, "1": 0.0, "2": 0.1,
                                                "3": 0.0, "4": 0.9}}},
                       SEVERITY_SCHEMA), {"x": 7})
+for probabilities, expected in (
+    ({"2": 0.1, "4": 0.9}, {"x": 7}),
+    ({4: 0.5, 2: 0.5}, {"x": 5}),
+    ({"5": 1.0}, {}),
+):
+    check("project/score probabilities use reported level indices (%r)" % probabilities,
+          answers_to_json({"x": {"type": "score", "probabilities": probabilities}}, SEVERITY_SCHEMA),
+          expected)
 
 # An answer object that carries none of the keys its branch reads gives nothing to project either.
 # The defaults read a missing `noul` as 0.0 and a missing level index as 0.0, so `{}` came back as
@@ -171,6 +178,42 @@ check("project/a reported noul of 0.0 is still an answer",
       answers_to_json({"flag": {"type": "noul", "noul": 0.0}}, EMPTY_SCHEMA), {"flag": False})
 check("project/a reported level index of 0 is still an answer",
       answers_to_json({"level": {"type": "score", "score": 0}}, EMPTY_SCHEMA), {"level": 1})
+
+# A payload that does not read as a finite number is no usable answer either. `noul` and `score`
+# read their field through `float()`, so a null, list, mapping or non-numeric string crashed the
+# whole projection with a raw TypeError/ValueError, while a NaN compared to 0.5 silently decided
+# the boolean as False. Omitting it is the same rule a missing key follows; values `float()`
+# reads (numeric text with underscores or non-ASCII decimal digits, a bool) still project.
+PAYLOAD_SCHEMA = {"type": "object", "properties": {
+    "flag": {"type": "boolean"},
+    "level": {"type": "integer", "minimum": 1, "maximum": 5},
+}}
+UNREADABLE_PAYLOADS = (None, "", "0x10", "false", [], [0.7], {}, float("nan"), float("inf"))
+for _i, _payload in enumerate(UNREADABLE_PAYLOADS):
+    check("project/unreadable noul payload %d is omitted" % _i,
+          answers_to_json({"flag": {"type": "noul", "noul": _payload}}, PAYLOAD_SCHEMA), {})
+    check("project/unreadable score payload %d is omitted" % _i,
+          answers_to_json({"level": {"type": "score", "score": _payload}}, PAYLOAD_SCHEMA), {})
+    check("project/unreadable probability payload %d is omitted" % _i,
+          answers_to_json({"level": {"type": "score", "probabilities": {"0": _payload}}},
+                          PAYLOAD_SCHEMA), {})
+check("project/noul numeric text is a decision",
+      answers_to_json({"flag": {"type": "noul", "noul": "1_0"}}, PAYLOAD_SCHEMA), {"flag": True})
+check("project/noul bool payload is a decision",
+      answers_to_json({"flag": {"type": "noul", "noul": True}}, PAYLOAD_SCHEMA), {"flag": True})
+check("project/score arabic-indic text is a level",
+      answers_to_json({"level": {"type": "score", "score": "\u0661"}}, PAYLOAD_SCHEMA), {"level": 2})
+check("project/score bool payload is a level",
+      answers_to_json({"level": {"type": "score", "score": True}}, PAYLOAD_SCHEMA), {"level": 2})
+check("project/score probability numeric text is a level",
+      answers_to_json({"level": {"type": "score", "probabilities": {"0": "1_0"}}},
+                      PAYLOAD_SCHEMA), {"level": 1})
+check("project/score probability bool payload is a weight",
+      answers_to_json({"level": {"type": "score", "probabilities": {"0": True}}},
+                      PAYLOAD_SCHEMA), {"level": 1})
+check("project/truthy non-mapping probabilities is omitted",
+      answers_to_json({"level": {"type": "score", "probabilities": "0", "score": 1}},
+                      PAYLOAD_SCHEMA), {})
 
 # A runner that reports a field as something other than an answer object -- a bare string, number
 # or list -- gives nothing to project. `apply_confidence_gate` already skips a non-dict answer
@@ -355,6 +398,26 @@ check_true("decide/details a non-dict answer reports no confidence",
            "department" not in details.confidence and "department" not in details.probabilities)
 check("decide/details valid answers still report confidence beside it",
        details.confidence["needs_human"], 0.8)
+
+# The same rule reaches the detail maps: `confidence` and `noul` are read through `float()` there
+# too, so a null or a hex string crashed `decide(..., return_details=True)` while the missing key
+# defaulted to 0.0. The default is now the answer for an unreadable payload as well, and a numeric
+# string Python's `float()` reads still reports its value.
+NULL_DETAILS = decide(FakeRunner({"flag": {"type": "noul", "noul": None, "confidence": None}}),
+                      "some state", schema={"type": "object", "properties": {
+                          "flag": {"type": "boolean"}}}, return_details=True)
+check("details/unreadable noul projects no value", NULL_DETAILS.values, {})
+check("details/unreadable confidence defaults to 0.0", NULL_DETAILS.confidence["flag"], 0.0)
+check("details/unreadable noul reports a missing payload's pair",
+      NULL_DETAILS.probabilities["flag"], {"false": 1.0, "true": 0.0})
+HEX_DETAILS = decide(FakeRunner({"flag": {"type": "noul", "noul": 0.5, "confidence": "0x10"}}),
+                     "some state", schema={"type": "object", "properties": {
+                         "flag": {"type": "boolean"}}}, return_details=True)
+check("details/hex confidence is not read as 16", HEX_DETAILS.confidence["flag"], 0.0)
+TEXT_DETAILS = decide(FakeRunner({"flag": {"type": "noul", "noul": 0.5, "confidence": "1_0"}}),
+                      "some state", schema={"type": "object", "properties": {
+                          "flag": {"type": "boolean"}}}, return_details=True)
+check("details/numeric text confidence is read like float()", TEXT_DETAILS.confidence["flag"], 10.0)
 
 # An off-option choice is omitted from the projected VALUES but kept in the detail maps: unlike a
 # non-dict entry (omitted from all four), it is a real answer the model gave, and its confidence

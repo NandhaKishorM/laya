@@ -77,6 +77,7 @@ every call itself.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -85,6 +86,7 @@ import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from .agent import Agent, _refuse_classic_only
+from .confidence import check_min_confidence, resolve_min_confidence
 from .hooks import PredictContext, compose_hooks, dispatch, validate_timeout
 
 __all__ = ["VegaAgent", "Router", "is_available", "HEAD_ARRAYS"]
@@ -479,6 +481,7 @@ class VegaAgent(Agent):
         active = compose_hooks(self.hooks, hooks, on_predict_start, on_predict_end)
         raise_errors = self.hooks_raise if hooks_raise is None else bool(hooks_raise)
         timeout = self.hooks_timeout if hooks_timeout is None else validate_timeout(hooks_timeout)
+        mc = check_min_confidence(min_confidence) if min_confidence is not None else None
         ctx = PredictContext(states=state, questions=questions, model=self.model_id, agent=self,
                              max_len=max_len, head_max_len=head_max_len)
         try:
@@ -496,7 +499,7 @@ class VegaAgent(Agent):
             else:
                 out = self._decide(ctx.states, ctx.questions, lang=lang, image=image,
                                    audio=audio, video=video, frames=frames, mode=mode,
-                                   views=views, min_confidence=min_confidence, asr=asr,
+                                   views=views, min_confidence=mc, asr=asr,
                                    language=language, sampling_rate=sampling_rate)
                 ctx.results = out
                 ctx.usage = out.get("usage")
@@ -563,38 +566,42 @@ class VegaAgent(Agent):
                                       "a numpy waveform with sampling_rate= needs nothing extra  (%s)" % exc) from exc
                 modality = "audio"
             else:
-                # Each question matched to a shipped head gets it for this call only, under the
-                # caller's own id and option order; the caller's own heads are never touched.
                 fitted = self._fitted_heads(vq, mode)
-                for qid, fq in fitted.items():
-                    self.vega.heads[qid] = (fq.head(), fq.cv)
-                try:
-                    raw = self.vega.decide(state, vq, mode=mode, alpha=self.alpha, views=views)
-                finally:
-                    for qid in fitted:
-                        self.vega.heads.pop(qid, None)
+                vega = self.vega
+                if fitted:
+                    # Routing and policy export read the agent's heads during inference. Share
+                    # the engine and trained heads, but keep shipped heads local to this call.
+                    vega = copy.copy(vega)
+                    vega.heads = vega.heads.copy()
+                    for qid, fq in fitted.items():
+                        vega.heads[qid] = (fq.head(), fq.cv)
+                raw = vega.decide(state, vq, mode=mode, alpha=self.alpha, views=views)
                 modality = "text"
             by_fitted: set = set()
             if fitted:
                 raw, by_fitted = _apply_fitted(raw, fitted)
             stale: Dict[str, List[str]] = {}
-            if self.calibration is not None:
-                stale = _stale_for_calibration(_without(raw, by_fitted), self.calibration)
-                raw = _merge(raw, _apply_calibration(_without(raw, by_fitted), self.calibration, stale))
+            # A reload can replace the calibration while we fold the answers outside the lock.
+            # Keep the review lines that go with this prediction's conformal sets.
+            calibration = self.calibration
+            if calibration is not None:
+                stale = _stale_for_calibration(_without(raw, by_fitted), calibration)
+                raw = _merge(raw, _apply_calibration(_without(raw, by_fitted), calibration, stale))
             outbound = self._read_novelty()
+        band = getattr(calibration, "band", None)
         answers = {}
         for qid, q in questions.items():
             a = _fold(raw["answers"][qid], q)
             if qid in by_fitted:
                 fq = fitted[qid]
-                a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence,
-                                     band_q=fq.band or {}))
+                a.update(self._route(raw["answers"][qid], a, min_confidence, band_q=fq.band))
                 a["calibrated"] = fq.calibration is not None
                 a["fitted"] = fq.describe()
             else:
-                a.update(self._route(dict(raw["answers"][qid], _qid=qid), a, min_confidence))
-                if self.calibration is not None:
-                    a["calibrated"] = qid in self.calibration.questions and qid not in stale
+                band_q = band.questions.get(qid) if band is not None else None
+                a.update(self._route(raw["answers"][qid], a, min_confidence, band_q=band_q))
+                if calibration is not None:
+                    a["calibrated"] = qid in calibration.questions and qid not in stale
             if qid in stale:
                 a["route"] = "review"
                 a["route_reason"] = ("options changed since this policy was trained (%s not in it), "
@@ -614,7 +621,7 @@ class VegaAgent(Agent):
             "modality": modality,
             "mode": raw.get("mode", mode or self.vega.mode),
             "views": raw.get("views", views),
-            "calibrated": self.calibration is not None,
+            "calibrated": calibration is not None,
         }
         if lang is not None:
             out["lang"] = lang
@@ -772,12 +779,9 @@ class VegaAgent(Agent):
                band_q: Optional[Mapping] = None) -> Dict:
         """``route`` and why, decided without a user-set number. See the module docstring.
 
-        ``band_q`` is the review line of a shipped head's answer; otherwise the line comes from
-        the agent's own calibration."""
-        if band_q is None:
-            cal = getattr(self, "calibration", None)
-            if cal is not None and getattr(cal, "band", None) is not None:
-                band_q = cal.band.questions.get(raw_answer.get("_qid", ""))
+        ``band_q`` is the review line from the shipped head or the calibration used for this
+        answer. ``min_confidence`` is a validated float or a per-bucket map,
+        resolved against the answer's own option count as on ``Agent.predict``."""
         unreachable = bool(band_q) and band_q.get("reachable") is False
         if "route" in raw_answer and raw_answer["route"] in ("auto", "review") and not unreachable:
             route, why = raw_answer["route"], "band: " + str(raw_answer.get("route_reason", ""))
@@ -801,9 +805,11 @@ class VegaAgent(Agent):
                 why = ("band could not hold precision %s on %s calibration rows, so the conformal "
                        "rule decides: %s" % (band_q.get("target_precision"), band_q.get("examples"), why))
         if min_confidence is not None and route == "auto":
+            threshold = (resolve_min_confidence(folded, min_confidence)
+                         if isinstance(min_confidence, dict) else min_confidence)
             c = folded.get("answer_confidence")
-            if c is None or c < float(min_confidence):
-                route, why = "review", "min_confidence %.3f not met (%s)" % (min_confidence, c)
+            if c is None or c < threshold:
+                route, why = "review", "min_confidence %.3f not met (%s)" % (threshold, c)
         return {"route": route, "route_reason": why}
 
     def thresholds(self) -> Dict[str, Any]:
@@ -1068,8 +1074,15 @@ class VegaAgent(Agent):
                                   "engine_accuracy": head.engine_accuracy}
         arrays["meta"] = np.array(json.dumps(meta))
         np.savez(os.path.join(path, "heads.npz"), **arrays)
+        cal_path = os.path.join(path, "calibration.json")
         if self.calibration is not None:
-            self.calibration.save(os.path.join(path, "calibration.json"))
+            self.calibration.save(cal_path)
+        else:
+            # Reusing a directory must not bind an old review band to the new heads.
+            try:
+                os.remove(cal_path)
+            except FileNotFoundError:
+                pass
         # A manifest of hashes, unsigned: load_calibration checks the folder was not changed.
         from . import policy
 
@@ -1117,37 +1130,42 @@ class VegaAgent(Agent):
         z = policy.npz(files)
         meta = json.loads(str(z["meta"]))
         guarded = _guarded_head_class(TTTHead)
-        loaded, limits = [], {}
+        # Even a policy whose hashes match can fail to decode. Build the whole update
+        # before replacing any head or its calibration on the serving agent.
+        heads, limits = {}, {}
         for qid, m in meta["heads"].items():
             head = guarded(m["labels"], k=m["k"], l2=m["l2"])
             for name in HEAD_ARRAYS:
                 setattr(head, name, z["%s::%s" % (qid, name)])
             head.ready = True
             head.engine_accuracy = m.get("engine_accuracy")
-            self.vega.heads[qid] = (head, m.get("cv"))
-            loaded.append(qid)
+            heads[qid] = (head, m.get("cv"))
             if m.get("novelty_max") is not None:
                 limits[qid] = float(m["novelty_max"])
         if "calibration.json" in files:
-            self.calibration = Calibration.from_payload(json.loads(files["calibration.json"]))
+            calibration = Calibration.from_payload(json.loads(files["calibration.json"]))
         else:
             # A heads-only policy is a valid artefact (`save_calibration` omits calibration.json
             # when the agent was never calibrated). Loading one onto an agent that carried a
             # previous fit used to keep that fit's calibration and report `calibrated: True` for
             # a state this directory never held -- and the route then rode a band the directory's
             # heads were never measured against. What was loaded is what the directory holds.
-            self.calibration = None
-        out: Dict[str, Any] = {"heads": loaded, "calibrated": self.calibration is not None,
+            calibration = None
+        out: Dict[str, Any] = {"heads": list(heads), "calibrated": calibration is not None,
                                "verified": report}
         if "questions.json" in files:
             out["questions"] = json.loads(files["questions.json"])
-            self.policy_questions = out["questions"]
         # The routing question is the policy's first; Studio measures the limit on its head.
-        order = list(out.get("questions") or {}) or loaded
+        order = list(out.get("questions") or {}) or out["heads"]
         routing = next((q for q in order if q in limits), None)
-        self._novelty = (routing, limits[routing]) if routing else None
         out["outbound"] = ({"question": routing, "limit": limits[routing]} if routing
                            else None)
+        with self._lock:
+            self.vega.heads.update(heads)
+            self.calibration = calibration
+            if "questions" in out:
+                self.policy_questions = out["questions"]
+            self._novelty = (routing, limits[routing]) if routing else None
         return out
 
     # ------------------------------------------------------------------ readers

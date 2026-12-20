@@ -3,7 +3,8 @@
 
 use crate::confidence::{self, Gate};
 use crate::laya_router::RouteDecision;
-use crate::laya_shortlist::ShortlistInfo;
+use crate::laya_shortlist::{ShortlistInfo, TournamentInfo};
+use crate::option_stability::Reliability;
 use crate::questions::QuestionType;
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -52,6 +53,8 @@ pub struct ChoiceAnswer {
     action: ActionInfo,
     window: Option<WindowInfo>,
     gate: Gate,
+    /// Boxed: the dict is large and most answers have none.
+    reliability: Option<Box<Reliability>>,
 }
 
 impl ChoiceAnswer {
@@ -71,12 +74,23 @@ impl ChoiceAnswer {
             action,
             window: None,
             gate: Gate::default(),
+            reliability: None,
         }
     }
 
     /// The probability assigned to one label, if any option carries that label.
     pub fn probability(&self, label: &str) -> Option<f64> {
         self.probabilities.get(label).copied()
+    }
+
+    /// The reliability signal [`crate::OptionStabilityHook`] attached at `on_predict_end`, or
+    /// `None` when no such hook ran for this answer. Python's `ans["reliability"]`.
+    pub fn reliability(&self) -> Option<&Reliability> {
+        self.reliability.as_deref()
+    }
+
+    pub(crate) fn set_reliability(&mut self, reliability: Reliability) {
+        self.reliability = Some(Box::new(reliability));
     }
 }
 
@@ -225,12 +239,40 @@ impl Answer {
         }
     }
 
+    /// This answer with any `predict_long` window dropped, as Python's `ans.pop("window", None)`.
+    pub(crate) fn without_window(mut self) -> Self {
+        match &mut self {
+            Answer::Choice(c) => c.window = None,
+            Answer::Score(s) => s.window = None,
+            Answer::Noul(n) => n.window = None,
+        }
+        self
+    }
+
     pub(crate) fn with_window(mut self, window: WindowInfo) -> Self {
         match &mut self {
             Answer::Choice(c) => c.window = Some(window),
             Answer::Score(s) => s.window = Some(window),
             Answer::Noul(n) => n.window = Some(window),
         }
+        self
+    }
+
+    /// This answer with the verdict a `min_confidence` gate would have written: the three fields
+    /// of Python's `low_confidence`, `abstention` and `abstention_threshold`. For tests that replay
+    /// recorded answers; a real gate is `min_confidence` on a call.
+    #[doc(hidden)]
+    pub fn with_gate_verdict(
+        mut self,
+        low_confidence: bool,
+        abstention: Option<&'static str>,
+        threshold: Option<f64>,
+    ) -> Self {
+        self.set_gate(Gate {
+            low_confidence,
+            abstention,
+            threshold,
+        });
         self
     }
 
@@ -285,6 +327,12 @@ impl Answer {
     /// answer with no options.
     pub fn option_bucket(&self) -> Option<String> {
         confidence::option_bucket(self)
+    }
+
+    /// The reliability signal an [`crate::OptionStabilityHook`] attached; only a choice answer
+    /// carries one. See [`ChoiceAnswer::reliability`].
+    pub fn reliability(&self) -> Option<&Reliability> {
+        self.as_choice().and_then(ChoiceAnswer::reliability)
     }
 
     /// The action head's output.
@@ -367,8 +415,30 @@ pub struct LayaResult {
     by_id: HashMap<String, Answer>,
     routing: Option<RouteDecision>,
     shortlist: Option<IndexMap<String, ShortlistInfo>>,
+    tournament: Option<IndexMap<String, TournamentInfo>>,
     state_usage: Option<StateUsage>,
     scan_usage: Option<ScanUsage>,
+    /// The window a `predict_long` scan scored each answer for, set before the end hooks run, so
+    /// an answer a hook reorders still names its window. Not part of the public result.
+    scan_origin: ScanOrigins,
+}
+
+/// Which scan window each answer of a result came from. Python tracks the answer objects by
+/// `id()`, so a deepcopy of one has no origin; likewise a clone of this has none, and a result a
+/// hook clones names no window. The engine's own copies use [`Self::copied`].
+#[derive(Debug, Default)]
+struct ScanOrigins(HashMap<String, usize>);
+
+impl Clone for ScanOrigins {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl ScanOrigins {
+    fn copied(&self) -> Self {
+        Self(self.0.clone())
+    }
 }
 
 impl LayaResult {
@@ -390,8 +460,10 @@ impl LayaResult {
             by_id,
             routing: None,
             shortlist: None,
+            tournament: None,
             state_usage: None,
             scan_usage: None,
+            scan_origin: ScanOrigins::default(),
         }
     }
 
@@ -409,6 +481,13 @@ impl LayaResult {
         self
     }
 
+    /// Attach tournament metadata, one entry per choice question (`LayaShortlist::
+    /// predict_tournament` calls this on the final call's result before returning it).
+    pub fn with_tournament(mut self, tournament: IndexMap<String, TournamentInfo>) -> Self {
+        self.tournament = Some(tournament);
+        self
+    }
+
     /// The routing decision that selected this result's checkpoint, when this result came from
     /// [`crate::laya_router::LayaRouter::predict`].
     pub fn routing(&self) -> Option<&RouteDecision> {
@@ -420,6 +499,13 @@ impl LayaResult {
     /// through a router carries both this and [`Self::routing`].
     pub fn shortlist(&self) -> Option<&IndexMap<String, ShortlistInfo>> {
         self.shortlist.as_ref()
+    }
+
+    /// Per-question tournament metadata (Python's `result["tournament"]`), when this result came
+    /// from [`crate::laya_shortlist::LayaShortlist::predict_tournament`]. It has an entry for each
+    /// choice question and none for a question of another type.
+    pub fn tournament(&self) -> Option<&IndexMap<String, TournamentInfo>> {
+        self.tournament.as_ref()
     }
 
     /// The model identifier, matching Python's `"laya-rl-agent"`-style `model_name`.
@@ -444,6 +530,21 @@ impl LayaResult {
         self.scan_usage
     }
 
+    /// Tags every answer now in this result with the scan window `window`.
+    pub(crate) fn set_scan_origin(&mut self, window: usize) {
+        self.scan_origin = ScanOrigins(self.by_id.keys().map(|id| (id.clone(), window)).collect());
+    }
+
+    /// The scan window the answer to `id` was scored for, if it is still the one the scan produced.
+    pub(crate) fn scan_origin(&self, id: &str) -> Option<usize> {
+        self.scan_origin.0.get(id).copied()
+    }
+
+    /// Copies the origins of `from`, for the engine's own copy of a result (a clone drops them).
+    pub(crate) fn copy_scan_origin_from(&mut self, from: &Self) {
+        self.scan_origin = from.scan_origin.copied();
+    }
+
     pub(crate) fn with_scan_usage(mut self, usage: ScanUsage) -> Self {
         self.scan_usage = Some(usage);
         self
@@ -457,6 +558,28 @@ impl LayaResult {
     /// Applies `f` to every answer, in no particular order (the gate writes each independently).
     pub(crate) fn for_each_answer_mut(&mut self, mut f: impl FnMut(&mut Answer)) {
         self.by_id.values_mut().for_each(&mut f);
+    }
+
+    /// The answer to one question, mutably.
+    pub(crate) fn answer_mut(&mut self, id: &str) -> Option<&mut Answer> {
+        self.by_id.get_mut(id)
+    }
+
+    /// Drops the answer to `id` (Python's `answers.pop(id, None)`).
+    pub(crate) fn remove_answer(&mut self, id: &str) {
+        if self.by_id.remove(id).is_some() {
+            self.order.retain(|k| k != id);
+            self.scan_origin.0.remove(id);
+        }
+    }
+
+    /// Keeps only the entries of the state-budget diagnostics whose question id satisfies `keep`
+    /// (Python filters `usage["truncated_questions"]` and `usage["options"]`).
+    pub(crate) fn retain_usage_questions(&mut self, keep: impl Fn(&str) -> bool) {
+        if let Some(usage) = self.state_usage.as_mut() {
+            usage.truncated_questions.retain(|q| keep(q));
+            usage.options.retain(|k, _| keep(k));
+        }
     }
 
     /// The question ids, in the order they were asked.

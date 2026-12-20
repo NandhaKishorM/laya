@@ -376,12 +376,12 @@ public sealed class ConfidenceGateTests
     [Fact]
     public void TheRouterChecksStateAndQuestionsBeforeTheThreshold()
     {
-        // router.py:1335-1338: a missing state is the TypeError even when the threshold is also wrong.
+        // router.py:1616-1617: a missing state is the TypeError even when the threshold is also wrong.
         using var rig = new Rig();
         var bad = new LayaPredictOptions { MinConfidence = MinConfidence.Of(double.NaN) };
         var none = Assert.Throws<ArgumentNullException>(
             () => rig.Router.Predict(null, Questions(), null, null, null, null, bad));
-        Assert.Equal("state must not be None; pass a string, dict, or list", none.Message);
+        Assert.Equal("state must not be None; pass a string, dict, or list (or image=, audio=, video=)", none.Message);
         Assert.Throws<ArgumentNullException>(() => rig.Router.Predict("text", null!, null, null, null, null, bad));
     }
 

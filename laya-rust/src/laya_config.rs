@@ -43,7 +43,7 @@ pub struct LayaConfig {
 /// The value of a Unicode decimal digit (`Nd`), as Python's `int()`/`float()` read it. The `Nd`
 /// characters come in runs of ten starting at zero, and runs can touch (the mathematical digits),
 /// so the value is the distance from the start of the unbroken `Nd` stretch, modulo ten.
-fn decimal_digit_value(ch: char) -> Option<u32> {
+pub(crate) fn decimal_digit_value(ch: char) -> Option<u32> {
     let is_nd = |c: char| get_general_category(c) == GeneralCategory::DecimalNumber;
     if !is_nd(ch) {
         return None;
@@ -144,7 +144,7 @@ pub(crate) fn temperature_number(raw: &PyJson) -> Option<f64> {
 }
 
 /// Python's name for the type of a JSON value, as it appears in `TypeError` messages.
-fn python_type_name(value: &PyJson) -> &'static str {
+pub(crate) fn python_type_name(value: &PyJson) -> &'static str {
     match value {
         PyJson::Null => "NoneType",
         PyJson::Bool(_) => "bool",
@@ -156,21 +156,18 @@ fn python_type_name(value: &PyJson) -> &'static str {
     }
 }
 
-/// What `for t in cfg.get("temperature", [1.0, 1.0, 1.0])` visits: a list's items, the
-/// characters of a string, the keys of a dict (each a string), and for anything else
-/// (`5`, `2.5`, `true`, `null`) Python's `TypeError`, raised while the checkpoint loads.
-fn temperature_elements(root: &PyJson) -> Result<Vec<PyJson>> {
+/// `ONNXAgent.__init__`: the `temperature` list, which has to be exactly three values. Anything
+/// else (a short or long list, a string, a dict, a number, a bool, `null`) is a `ValueError` naming
+/// the model as the caller passed it (`None` when the config came from text). The elements are
+/// not checked here; clamping handles them.
+fn temperature_elements(root: &PyJson, model: Option<&str>) -> Result<Vec<PyJson>> {
     match root.get("temperature") {
         None => Ok(vec![PyJson::Float(1.0); 3]),
-        Some(PyJson::Array(items)) => Ok(items.clone()),
-        Some(PyJson::Str(text)) => Ok(text.chars().map(|c| PyJson::Str(c.to_string())).collect()),
-        Some(PyJson::Object(entries)) => Ok(entries
-            .iter()
-            .map(|(k, _)| PyJson::Str(k.clone()))
-            .collect()),
+        Some(PyJson::Array(items)) if items.len() == 3 => Ok(items.clone()),
         Some(other) => Err(LayaError::InvalidConfig(format!(
-            "TypeError: '{}' object is not iterable",
-            python_type_name(other)
+            "Incompatible model: {} temperature must be a list of 3 floats, got {}",
+            model.map_or_else(|| "None".to_string(), python_repr_str),
+            py_repr(other)
         ))),
     }
 }
@@ -269,14 +266,20 @@ fn temperature_warning(options: &[(String, PyJson)], elements: &[PyJson]) -> Opt
     ))
 }
 
-/// `ONNXAgent.__init__`: the exported graph takes the sequential layout only.
+/// Python's `uses_parallel_layout` (common.py) as `ONNXAgent.__init__` meets it: the exported
+/// graph takes the sequential layout only. A value that is neither layout is a different error
+/// from the parallel one.
 fn check_option_layout(root: &PyJson) -> Result<()> {
     match root.get("option_layout") {
         None => Ok(()),
         Some(PyJson::Str(layout)) if layout == "sequential" => Ok(()),
+        Some(PyJson::Str(layout)) if layout == "parallel" => Err(LayaError::InvalidConfig(
+            "option_layout='parallel' is not supported by the ONNX runtime; load this checkpoint \
+             with laya.Agent"
+                .to_string(),
+        )),
         Some(other) => Err(LayaError::InvalidConfig(format!(
-            "option_layout={} is not supported by the ONNX runtime; load this checkpoint with \
-             laya.Agent",
+            "option_layout must be one of sequential, parallel, got {}",
             py_repr(other)
         ))),
     }
@@ -324,14 +327,9 @@ fn length_type_error(kind: &str) -> String {
     }
 }
 
-/// What Python only discovers when a prediction needs it, kept by the engine (not part of the
-/// public [`LayaConfig`]).
+/// What the engine keeps from loading the config, apart from the public [`LayaConfig`].
 #[derive(Debug, Clone)]
 pub(crate) struct Deferred {
-    /// The real length of a `temperature` list shorter than three: Python indexes
-    /// `self.temperature[qtype]` for every question, so a question type at or past it raises
-    /// `IndexError`, however its bucket resolves.
-    pub(crate) short_temperature: Option<usize>,
     /// The resolved `lang_temperatures` option (Python's `self.lang_temperatures`).
     pub(crate) lang_temperatures: LangTemperatures,
 }
@@ -350,7 +348,21 @@ impl LayaConfig {
     /// Read a config from a `rl_agent_config.json` file.
     #[track_caller]
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        Self::parse(&python_text_mode(std::fs::read_to_string(path)?))
+        let path = path.as_ref();
+        let text = python_text_mode(std::fs::read_to_string(path)?);
+        let model = path.parent().map(|dir| dir.to_string_lossy().into_owned());
+        Self::parse_with(&text, &[], model.as_deref(), std::panic::Location::caller())
+            .map(|(config, _)| config)
+    }
+
+    /// [`Self::parse`] naming the model the way Python's `ONNXAgent` is given it, for the
+    /// `temperature` error. Hidden from the docs: it exists so a test can check the text without
+    /// a file.
+    #[doc(hidden)]
+    #[track_caller]
+    pub fn parse_for_model(json: &str, model: &str) -> Result<Self> {
+        Self::parse_with(json, &[], Some(model), std::panic::Location::caller())
+            .map(|(config, _)| config)
     }
 
     /// [`Self::parse`] with a `lang_temperatures` table resolved the way the engine resolves it:
@@ -362,7 +374,8 @@ impl LayaConfig {
         json: &str,
         table: &[(String, Option<LangTemperature>)],
     ) -> Result<Self> {
-        Self::parse_with(json, table, std::panic::Location::caller()).map(|(config, _)| config)
+        Self::parse_with(json, table, None, std::panic::Location::caller())
+            .map(|(config, _)| config)
     }
 
     /// [`Self::load`] for the engine, which also keeps what Python only discovers at prediction
@@ -371,10 +384,12 @@ impl LayaConfig {
     pub(crate) fn load_deferred(
         path: impl AsRef<Path>,
         table: &[(String, Option<LangTemperature>)],
+        model: &str,
     ) -> Result<(Self, Deferred)> {
         Self::parse_with(
             &python_text_mode(std::fs::read_to_string(path)?),
             table,
+            Some(model),
             std::panic::Location::caller(),
         )
     }
@@ -382,19 +397,20 @@ impl LayaConfig {
     /// Parse a config from JSON text.
     #[track_caller]
     pub fn parse(json: &str) -> Result<Self> {
-        Self::parse_with(json, &[], std::panic::Location::caller()).map(|(config, _)| config)
+        Self::parse_with(json, &[], None, std::panic::Location::caller()).map(|(config, _)| config)
     }
 
     fn parse_with(
         json: &str,
         table: &[(String, Option<LangTemperature>)],
+        model: Option<&str>,
         at: &std::panic::Location<'_>,
     ) -> Result<(Self, Deferred)> {
         let root = PyJson::parse(json)?;
         check_option_layout(&root)?;
         // Python builds `[clamp_temperature(t) for t in temperature]` and then the by-options dict,
         // so each container's error comes in that order.
-        let elements = temperature_elements(&root)?;
+        let elements = temperature_elements(&root, model)?;
         let options = temperature_options(&root)?;
 
         // `ONNXAgent.__init__` resolves `lang_temperatures` right after clamping the checkpoint's
@@ -406,15 +422,10 @@ impl LayaConfig {
             .unwrap_or_else(|| PyJson::Array(vec![PyJson::Float(1.0); 3]));
         let lang_temperatures = lang_temperatures::resolve_json(table, &temperature_base, at)?;
 
-        let mut temperature_raw: Vec<f64> = elements
+        let temperature_raw: Vec<f64> = elements
             .iter()
             .map(|v| temperature_number(v).unwrap_or(f64::NAN))
             .collect();
-        // Python indexes self.temperature[qtype] for qtype 0..2, so a short list would be an
-        // IndexError there; pad to 3 with the neutral value rather than failing later per-question.
-        while temperature_raw.len() < 3 {
-            temperature_raw.push(1.0);
-        }
 
         let temperature_by_options_raw: HashMap<String, f64> = options
             .iter()
@@ -455,10 +466,7 @@ impl LayaConfig {
             emit_warnings(&[warning], at);
         }
 
-        let deferred = Deferred {
-            short_temperature: (elements.len() < 3).then_some(elements.len()),
-            lang_temperatures,
-        };
+        let deferred = Deferred { lang_temperatures };
 
         Ok((
             LayaConfig {
@@ -532,29 +540,25 @@ mod tests {
     }
 
     #[test]
-    fn a_short_temperature_list_is_kept_for_the_engine_and_a_longer_one_is_ignored() {
-        // A `temperature` list shorter than three loads; the engine fails the question types whose
-        // index it lacks (checked against `_decode_answers`: choice needs 1 entry, score 2, noul
-        // 3, with or without a matching `temperature_by_options` bucket). Longer lists are fine.
-        for (config, short) in [
-            (r#"{"temperature": []}"#, Some(0)),
-            (r#"{"temperature": [1.0]}"#, Some(1)),
-            (r#"{"temperature": "ab"}"#, Some(2)),
-            (r#"{"temperature": {"a": 1, "b": 2}}"#, Some(2)),
-            (r#"{"temperature": [1.0, 1.0, 1.0]}"#, None),
-            (r#"{"temperature": [1.0, 2.0, 3.0, 4.0]}"#, None),
-            (r#"{}"#, None),
+    fn the_temperature_list_has_to_hold_exactly_three_values() {
+        for config in [
+            r#"{"temperature": []}"#,
+            r#"{"temperature": [1.0]}"#,
+            r#"{"temperature": "abc"}"#,
+            r#"{"temperature": {"a": 1, "b": 2}}"#,
+            r#"{"temperature": [1.0, 2.0, 3.0, 4.0]}"#,
         ] {
-            let (loaded, deferred) =
-                LayaConfig::parse_with(config, &[], std::panic::Location::caller()).unwrap();
-            assert_eq!(short, deferred.short_temperature, "{config}");
-            assert_eq!(3, loaded.temperature.len().min(3), "{config}");
+            let error = LayaConfig::parse(config).unwrap_err().to_string();
+            assert!(
+                error
+                    .starts_with("Incompatible model: None temperature must be a list of 3 floats"),
+                "{config}: {error}"
+            );
         }
-        let longer = LayaConfig::parse(r#"{"temperature": [1.0, 2.0, 3.0, 4.0]}"#).unwrap();
-        let noul = crate::questions::QuestionType::Noul;
-        assert_eq!(
-            3.0,
-            crate::calibration::Calibration::resolve_temperature(&longer, noul, 2)
-        );
+        for config in [r#"{"temperature": [1.0, 2.0, 3.0]}"#, r#"{}"#] {
+            let (loaded, _) =
+                LayaConfig::parse_with(config, &[], None, std::panic::Location::caller()).unwrap();
+            assert_eq!(3, loaded.temperature.len(), "{config}");
+        }
     }
 }

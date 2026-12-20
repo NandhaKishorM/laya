@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { clampTemperature, TEMP_MAX, TEMP_MIN } from "../src/common.js";
+import { clampTemperature, TEMP_MAX, TEMP_MIN, temperatureRejected } from "../src/common.js";
 import { Agent } from "../src/agent.js";
 
 // The reference asks "is this a number?" with `float()`, which refuses a string that holds nothing
@@ -70,6 +70,47 @@ describe("clampTemperature", () => {
     // A bigint is Python's int on the JSON-bigint path, not a value to fall back for.
     expect(clampTemperature(2n as never)).toBe(2.0);
   });
+
+  // Recorded from Python's `laya.common.clamp_temperature` and `temperature_rejected`.
+  it.each<[string, string, number, boolean]>([
+    ['"0b11"', "0b11", 1.0, true],
+    ['"0b1"', "0b1", 1.0, true],
+    ['"0x10"', "0x10", 1.0, true],
+    ['"0o10"', "0o10", 1.0, true],
+    ['"1_5"', "1_5", 5.0, true],
+    ['"1_2.3_4"', "1_2.3_4", 5.0, true],
+    ['"1_000"', "1_000", 5.0, true],
+    ['"1__5"', "1__5", 1.0, true],
+    ['"٢"', "\u0662", 2.0, false],
+    ['"٢.٥"', "\u0662.\u0665", 2.5, false],
+    ['"١_٥"', "\u0661_\u0665", 5.0, true],
+    ['""', "", 1.0, true],
+    ['" "', " ", 1.0, true],
+    ['"\\t\\n"', "\t\n", 1.0, true],
+    ['"\\u00852\\u0085"', "\u00852\u0085", 2.0, false],
+    ['"\\ufeff2"', "\ufeff2", 1.0, true],
+    ['"inf"', "inf", 1.0, true],
+    ['"+inf"', "+inf", 1.0, true],
+    ['"-inf"', "-inf", 1.0, true],
+    ['"Infinity"', "Infinity", 1.0, true],
+    ['"-Infinity"', "-Infinity", 1.0, true],
+    ['"nan"', "nan", 1.0, true],
+    ['"+nan"', "+nan", 1.0, true],
+    ['"-nan"', "-nan", 1.0, true],
+    ['"1e3"', "1e3", 5.0, true],
+    ['"1e-3"', "1e-3", 0.5, true],
+    ['"+2"', "+2", 2.0, false],
+    ['"-2"', "-2", 0.5, true],
+    ['"  2  "', "  2  ", 2.0, false],
+    ['"2."', "2.", 2.0, false],
+    ['".5"', ".5", 0.5, false],
+    ['".5_5"', ".5_5", 0.55, false],
+    ['"1e400"', "1e400", 1.0, true],
+  ])("matches Python float() for %s", (_label, raw, expected, rejected) => {
+    const applied = clampTemperature(raw);
+    expect(applied).toBe(expected);
+    expect(temperatureRejected(raw, applied)).toBe(rejected);
+  });
 });
 
 describe("checkpoint temperature loading", () => {
@@ -100,5 +141,22 @@ describe("checkpoint temperature loading", () => {
     const { agent, warnings } = loadWith([1.0, 2.0, 0.5]);
     expect(agent.temperature).toEqual([1.0, 2.0, 0.5]);
     expect(warnings).toEqual([]);
+  });
+
+  it("reports non-decimal radix strings like 0b11, 0b1, 0x10 and accepts Unicode digits like ٢", () => {
+    for (const bad of ["0b11", "0b1", "0x10"]) {
+      const { agent, warnings } = loadWith([bad, 2.0, 3.0]);
+      expect(agent.temperature).toEqual([1.0, 2.0, 3.0]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("temperature[0]");
+    }
+    const grouped = loadWith(["1_5", 2.0, 3.0]);
+    expect(grouped.agent.temperature).toEqual([5.0, 2.0, 3.0]);
+    expect(grouped.warnings).toHaveLength(1);
+    expect(grouped.warnings[0]).toContain("temperature[0]");
+
+    const arabic = loadWith(["\u0662", 2.0, 3.0]);
+    expect(arabic.agent.temperature).toEqual([2.0, 2.0, 3.0]);
+    expect(arabic.warnings).toEqual([]);
   });
 });

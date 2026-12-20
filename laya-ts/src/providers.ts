@@ -185,12 +185,17 @@ export async function verifyDigests(
       file = path.join(modelDir, normaliseDigestPath(rel));
     }
     let buf: Uint8Array;
+    // One handle for the check and the read, so the file verified is the file that was checked.
+    let handle: import("node:fs/promises").FileHandle | undefined;
     try {
-      if (!(await fs.stat(file)).isFile()) throw new Error("not a file");
-      buf = new Uint8Array(await fs.readFile(file));
+      handle = await fs.open(file, "r");
+      if (!(await handle.stat()).isFile()) throw new Error("not a file");
+      buf = new Uint8Array(await handle.readFile());
     } catch {
+      await handle?.close().catch(() => {});
       throw new DigestFileNotFoundError(`laya: cannot verify ${pyRepr(rel)}: no such file under ${modelDir}`);
     }
+    await handle?.close();
     const got = createHash("sha256").update(buf).digest("hex");
     if (got.toLowerCase() !== pyStr(want).trim().toLowerCase()) throw digestMismatch(rel, want, got);
   }
@@ -622,12 +627,18 @@ export async function createNodeProvider(
   // mismatch also should not pay for loading the runtime.
   for (const f of ["encoder.onnx", "head.onnx"]) {
     const p = path.join(modelDir, f);
+    // One handle for the existence check and the digest read (no check-then-read race).
+    let handle: import("node:fs/promises").FileHandle;
     try {
-      await fs.stat(p);
+      handle = await fs.open(p, "r");
     } catch {
       throw new Error(`Incompatible model: '${f}' not found in ${JSON.stringify(modelDir)} (expected ${p}).`);
     }
-    if (expectedSha256) await expectDigest(f, await fs.readFile(p), expectedSha256);
+    try {
+      if (expectedSha256) await expectDigest(f, await handle.readFile(), expectedSha256);
+    } finally {
+      await handle.close();
+    }
   }
   const spec = "onnxruntime-" + "node";
   const ort: any = await import(/* @vite-ignore */ spec);

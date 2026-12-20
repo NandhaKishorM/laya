@@ -28,6 +28,7 @@ Usage:
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import sys
@@ -109,6 +110,37 @@ CHECKPOINTS = {
     "multilingual": "multilingual",
     "typed-decisions": "typed-decisions",
 }
+
+# Case families, selectable with --family. `batch` and `long` are the SUCCESS cases that replay
+# predict_batch / predict_long, the two slow replays; `standard` is everything else, every error
+# case included (batch and long errors are refused before any forward pass, so they are cheap).
+# `split` records only the 10-case SplitLayoutSubset; `router` records only the 2 sample_app cases.
+FAMILIES = ("standard", "batch", "long")
+SELECTABLE_FAMILIES = FAMILIES + ("split", "router")
+SPLIT_SUBSET_NAMES = frozenset({
+    "quickstart",
+    "dict_state",
+    "list_state",
+    "single_option",
+    "many_options",
+    "batch_one_state",
+    "batch_sort_partial_window",
+    "batch_sorted",
+    "long_punctuation",
+    "long_list",
+})
+ROUTER_CASE_NAMES = frozenset({"sample_app_english", "sample_app_hindi"})
+
+
+def parse_families(values):
+    """The families to record, in canonical order: `values` (repeated --family), else all of them."""
+    if not values:
+        return FAMILIES
+    unknown = [v for v in values if v not in SELECTABLE_FAMILIES]
+    if unknown:
+        raise SystemExit("unknown --family %s; choose from %s" % (
+            ", ".join(map(repr, unknown)), ", ".join(SELECTABLE_FAMILIES)))
+    return tuple(f for f in SELECTABLE_FAMILIES if f in values)
 
 # Strings the C# tokenizer must encode identically with add_special_tokens=False. Anything
 # that diverges here shifts every marker position downstream, so this probe is the cheapest
@@ -201,6 +233,46 @@ JSON_PROBE = [
 ]
 
 
+class MemoizedSession:
+    """Caches exact-input ORT runs within one checkpoint recording.
+
+    Many cases (min_confidence, lang_temperatures, calibration, batch_size normalisation, decide)
+    feed identical tensors to the graph and differ only in post-processing. Returning fresh copies
+    for byte-identical feeds gives bit-identical goldens while skipping duplicate forward passes.
+    """
+
+    def __init__(self, session: ort.InferenceSession):
+        self._session = session
+        self._cache = {}
+        self.runs = 0
+        self.hits = 0
+
+    def get_inputs(self):
+        return self._session.get_inputs()
+
+    def get_outputs(self):
+        return self._session.get_outputs()
+
+    def run(self, output_names, input_feed, run_options=None):
+        h = hashlib.sha256()
+        h.update(repr(output_names).encode("utf-8"))
+        for name in sorted(input_feed):
+            arr = np.ascontiguousarray(input_feed[name])
+            h.update(name.encode("utf-8"))
+            h.update(str(arr.shape).encode("utf-8"))
+            h.update(arr.dtype.str.encode("utf-8"))
+            h.update(arr.tobytes())
+        key = h.digest()
+        hit = self._cache.get(key)
+        if hit is not None:
+            self.hits += 1
+            return [a.copy() for a in hit]
+        out = self._session.run(output_names, input_feed, run_options)
+        self.runs += 1
+        self._cache[key] = [a.copy() for a in out]
+        return out
+
+
 class OnnxForward:
     """Stands in for `DecisionModel.forward`, backed by the exported graph.
 
@@ -260,11 +332,11 @@ def build_agent(onnx_dir: str):
         cfg = json.load(f)
 
     tok = AutoTokenizer.from_pretrained(os.path.join(onnx_dir, "tokenizer"))
-    sess = ort.InferenceSession(
+    sess = MemoizedSession(ort.InferenceSession(
         os.path.join(onnx_dir, "model.onnx"),
         sess_options=ort.SessionOptions(),
         providers=["CPUExecutionProvider"],
-    )
+    ))
 
     agent = Agent.__new__(Agent)
     agent.cfg = cfg
@@ -754,13 +826,28 @@ def dump(obj, path: str):
     print("  wrote %-28s %8.1f KB" % (os.path.basename(path), os.path.getsize(path) / 1024.0))
 
 
-def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
+def drop_unrecorded_cases(out_dir: str, families) -> None:
+    """Before a filtered run, remove every case file and the index, so no case of a family that is
+    not recorded survives from an earlier (committed) copy and index.json lists what is on disk."""
+    if families == FAMILIES:
+        return
+    for name in os.listdir(out_dir):
+        if name.startswith("case_") and name.endswith(".json"):
+            os.remove(os.path.join(out_dir, name))
+    stale = os.path.join(out_dir, "index.json")
+    if os.path.exists(stale):
+        os.remove(stale)
+
+
+def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
     """Generate and write golden data for one checkpoint. Returns 0 on success."""
     onnx_dir = os.path.abspath(onnx_dir)
     out_dir = os.path.abspath(out_dir)
     if not os.path.isdir(onnx_dir):
         raise SystemExit("no such ONNX directory: %s" % onnx_dir)
+    families = parse_families(families)
     os.makedirs(out_dir, exist_ok=True)
+    drop_unrecorded_cases(out_dir, families)
 
     print("loading %s" % onnx_dir)
     agent = build_agent(onnx_dir)
@@ -792,6 +879,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
         },
         "onnx_self_check": check,
     }
+    if families != FAMILIES:
+        meta["families"] = list(families)
     dump(meta, os.path.join(out_dir, "meta.json"))
 
     dump(
@@ -821,11 +910,28 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     )
 
     index = []
+
+    def wanted_case(family, expects_error, name):
+        """Errors are always `standard`; success cases belong to their family, plus `split`/`router` subsets."""
+        if expects_error:
+            return "standard" in families
+        if family in families:
+            return True
+        if "split" in families and name in SPLIT_SUBSET_NAMES:
+            return True
+        if "router" in families and name in ROUTER_CASE_NAMES:
+            return True
+        return False
+
     for case in CASES:
+        if not wanted_case("standard", False, case["name"]):
+            continue
         rec = record_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": False})
     for case in ERROR_CASES:
+        if not wanted_case("standard", True, case["name"]):
+            continue
         rec = record_error_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": True})
@@ -833,6 +939,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # Appended last, after every pre-existing case, so the index entries above keep their
     # exact prior order and index.json's diff is a pure append.
     for case in SHORTLIST_E2E_CASES:
+        if not wanted_case("standard", False, case["name"]):
+            continue
         rec = record_shortlist_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({
@@ -842,6 +950,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
 
     for cases, expects_error in ((LONG_CASES, False), (LONG_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("long", expects_error, case["name"]):
+                continue
             rec = record_long_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({
@@ -851,6 +961,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
 
     for cases, expects_error in ((BATCH_CASES, False), (BATCH_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("batch", expects_error, case["name"]):
+                continue
             rec = record_batch_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({
@@ -862,6 +974,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # standard system_one cases whose recorded `options` the parity tests forward.
     for cases, expects_error in ((MIN_CONFIDENCE_CASES, False), (MIN_CONFIDENCE_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("standard", expects_error, case["name"]):
+                continue
             rec = (record_error_case if expects_error else record_case)(agent, case)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -872,17 +986,23 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # are forwarded by the parity tests), then the batch and long cases with their `kind`.
     for cases, expects_error in ((LANG_CASES, False), (BUDGET_CASES, False), (BUDGET_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("standard", expects_error, case["name"]):
+                continue
             rec = (record_error_case if expects_error else record_case)(agent, case)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                           "expects_error": expects_error})
     for cases, expects_error in ((LANG_BATCH_CASES, False), (LANG_BATCH_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("batch", expects_error, case["name"]):
+                continue
             rec = record_batch_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                           "expects_error": expects_error, "kind": "batch"})
     for case in LANG_LONG_CASES:
+        if not wanted_case("long", False, case["name"]):
+            continue
         rec = record_long_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -892,16 +1012,22 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # file reset by the next case; this puts the checkpoint's own temperatures back for whatever runs after.
     for cases, expects_error in ((CALIBRATION_CASES, False),):
         for case in cases:
+            if not wanted_case("standard", expects_error, case["name"]):
+                continue
             rec = (record_error_case if expects_error else record_case)(agent, case)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                           "expects_error": expects_error})
     for case in CALIBRATION_BATCH_CASES:
+        if not wanted_case("batch", False, case["name"]):
+            continue
         rec = record_batch_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": False, "kind": "batch"})
     for case in CALIBRATION_LONG_CASES:
+        if not wanted_case("long", False, case["name"]):
+            continue
         rec = record_long_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -911,6 +1037,8 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     for cases, expects_error in ((DECIDE_CASES, False), (DECIDE_ERROR_CASES, True),
                                  (DECIDE_BATCH_CASES, False), (DECIDE_BATCH_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("standard", expects_error, case["name"]):
+                continue
             rec = record_decide_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -921,23 +1049,31 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # append. Same kinds as their plain counterparts, so the existing parity tests pick them up.
     for case in OPTION_ORDER_CASES + OPTION_ORDER_ERROR_CASES:
         expects_error = case in OPTION_ORDER_ERROR_CASES
+        if not wanted_case("standard", expects_error, case["name"]):
+            continue
         rec = (record_error_case if expects_error else record_case)(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": expects_error})
     for case in OPTION_ORDER_SHORTLIST_CASES:
+        if not wanted_case("standard", False, case["name"]):
+            continue
         rec = record_shortlist_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": False, "kind": "shortlist"})
     for cases, expects_error in ((OPTION_ORDER_LONG_CASES, False), (OPTION_ORDER_LONG_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("long", expects_error, case["name"]):
+                continue
             rec = record_long_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                           "expects_error": expects_error, "kind": "long"})
     for cases, expects_error in ((OPTION_ORDER_BATCH_CASES, False), (OPTION_ORDER_BATCH_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("batch", expects_error, case["name"]):
+                continue
             rec = record_batch_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -948,18 +1084,24 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # and `build_sequence` read them from there, so `options` / `input_ids` / `markers` are the labelled text.
     for case in NOUL_LABELS_CASES + NOUL_LABELS_ERROR_CASES:
         expects_error = case in NOUL_LABELS_ERROR_CASES
+        if not wanted_case("standard", expects_error, case["name"]):
+            continue
         rec = (record_error_case if expects_error else record_case)(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": expects_error})
     for cases, expects_error in ((NOUL_LABELS_LONG_CASES, False), (NOUL_LABELS_LONG_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("long", expects_error, case["name"]):
+                continue
             rec = record_long_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                           "expects_error": expects_error, "kind": "long"})
     for cases, expects_error in ((NOUL_LABELS_BATCH_CASES, False), (NOUL_LABELS_BATCH_ERROR_CASES, True)):
         for case in cases:
+            if not wanted_case("batch", expects_error, case["name"]):
+                continue
             rec = record_batch_case(agent, case, expects_error)
             dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
             index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -969,11 +1111,15 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
     # append). `kind: "tournament"` keeps the plain parity tests off them: `result` is the final call's, over
     # finalists, and `calls` holds the rounds.
     for case in TOURNAMENT_CASES:
+        if not wanted_case("standard", False, case["name"]):
+            continue
         rec = record_tournament_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
                       "expects_error": False, "kind": "tournament"})
     for case in TOURNAMENT_ERROR_CASES:
+        if not wanted_case("standard", True, case["name"]):
+            continue
         rec = record_tournament_error_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"],
@@ -981,7 +1127,11 @@ def run_checkpoint(onnx_dir: str, out_dir: str) -> int:
 
     dump(index, os.path.join(out_dir, "index.json"))
 
-    print("done: %d cases -> %s" % (len(index), out_dir))
+    sess = getattr(getattr(agent, "model", None), "sess", None)
+    if sess is not None and hasattr(sess, "runs"):
+        print("done: %d cases (%d ORT runs, %d memo hits) -> %s" % (len(index), sess.runs, sess.hits, out_dir))
+    else:
+        print("done: %d cases -> %s" % (len(index), out_dir))
     return 0
 
 
@@ -1011,7 +1161,20 @@ def main() -> int:
             "Pass 'all' to regenerate all three in sequence."
         ),
     )
+    ap.add_argument(
+        "--family",
+        action="append",
+        choices=list(SELECTABLE_FAMILIES),
+        default=None,
+        help=(
+            "Record only these families of cases (repeatable; default: all). batch and long are the "
+            "success cases that replay predict_batch / predict_long; standard is everything else, "
+            "every error case included; split records only the SplitLayoutSubset; router records "
+            "only the two sample_app cases. Case files of unrecorded families are removed."
+        ),
+    )
     args = ap.parse_args()
+    families = parse_families(args.family)
 
     golden_root = os.path.join(REPO, "laya-dotnet", "tests", "Laya.Tests", "golden")
 
@@ -1021,7 +1184,7 @@ def main() -> int:
             print("\n=== checkpoint: %s ===" % name)
             onnx_dir = args.onnx or os.path.join(REPO, "onnx", name)
             out_dir = args.out or os.path.join(golden_root, name)
-            run_checkpoint(onnx_dir, out_dir)
+            run_checkpoint(onnx_dir, out_dir, families)
         return 0
 
     if args.checkpoint is not None:
@@ -1033,7 +1196,7 @@ def main() -> int:
         onnx_dir = args.onnx or os.path.join(REPO, "onnx", "multilingual")
         out_dir = args.out or os.path.join(golden_root, "multilingual")
 
-    return run_checkpoint(onnx_dir, out_dir)
+    return run_checkpoint(onnx_dir, out_dir, families)
 
 
 if __name__ == "__main__":

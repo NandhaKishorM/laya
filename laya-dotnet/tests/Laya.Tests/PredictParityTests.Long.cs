@@ -21,6 +21,7 @@ public sealed partial class PredictParityTests
 
     [Theory]
     [Trait(TestArtifacts.LayoutTrait, TestArtifacts.AnyLayout)]
+    [Trait(TestArtifacts.FamilyTrait, TestArtifacts.LongFamily)]
     [MemberData(nameof(LongSuccessCases))]
     public void ReproducesLongPredictions(LayaCheckpoint checkpoint, GoldenCaseInfo info, bool split)
     {

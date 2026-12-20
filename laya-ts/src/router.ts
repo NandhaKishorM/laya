@@ -1201,19 +1201,7 @@ export class Router extends HookRegistry {
         gate(started);
         // A failed checkpoint returns none of its results, even for a request
         // that hit the cache or whose question group already finished.
-        for (const ctx of started) {
-          ctx.error = err;
-          try {
-            await dispatchAsync(active, "onError", ctx, { raiseErrors, timeoutMs });
-          } catch {
-            // The batch failure remains the exception the caller receives.
-          }
-        }
-        try {
-          await this._endContexts(active, started, raiseErrors, timeoutMs);
-        } catch {
-          // A failing end hook is chained onto the batch failure, not raised instead.
-        }
+        await this._endContexts(active, started, raiseErrors, timeoutMs, { error: err });
         throw err;
       }
       gate(started);
@@ -1248,24 +1236,43 @@ export class Router extends HookRegistry {
    * `AsyncLocalStorage` frame, an in-flight counter) must unwind the last one first, or it
    * closes the wrong frame and every request after the first inherits a corrupted context.
    * Python's `Router.predict_batch` ends its contexts the same way and says so
-   * (`laya/router.py::_end_contexts`).
+   * (`laya/router.py::_end_contexts`). With `failed`, every context fails with that error and
+   * gets `onError` before its `onPredictEnd`, per context in the same reverse order; a hook
+   * failure on a failed context is chained onto the batch error as `cause`, last one winning
+   * as `__context__` does, and the batch error is still the one the caller receives.
    */
   private async _endContexts(
     active: Hook[],
     contexts: PredictContext[],
     raiseErrors: boolean,
     timeoutMs: number | null,
+    failed?: { error: unknown },
   ): Promise<void> {
     for (const ctx of contexts) {
       ctx.markElapsed();
-      if (ctx.results !== null) ctx.usage = aggregateUsage(ctx.results);
+      if (failed) ctx.error = failed.error;
+      else if (ctx.results !== null) ctx.usage = aggregateUsage(ctx.results);
     }
     let firstError: unknown = null;
     for (const ctx of [...contexts].reverse()) {
-      try {
-        await dispatchAsync(active, "onPredictEnd", ctx, { raiseErrors, timeoutMs });
-      } catch (hookErr) {
-        if (ctx.error === null && firstError === null) firstError = hookErr;
+      for (const event of ctx.error !== null ? (["onError", "onPredictEnd"] as const) : (["onPredictEnd"] as const)) {
+        try {
+          await dispatchAsync(active, event, ctx, { raiseErrors, timeoutMs });
+        } catch (hookErr) {
+          if (ctx.error !== null) {
+            // On a failed context a raising hook is chained onto its error (Python sets
+            // `ctx.error.__context__`), never raised instead of it.
+            if (ctx.error !== null && typeof ctx.error === "object" && ctx.error !== hookErr) {
+              try {
+                (ctx.error as { cause?: unknown }).cause = hookErr;
+              } catch {
+                // a frozen error cannot carry the chain
+              }
+            }
+          } else if (firstError === null) {
+            firstError = hookErr;
+          }
+        }
       }
     }
     if (firstError !== null) throw firstError;

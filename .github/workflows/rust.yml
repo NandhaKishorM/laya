@@ -25,7 +25,7 @@ env:
 
 jobs:
   parity:
-    name: parity (${{ matrix.name }})
+    name: rust parity (${{ matrix.name }})
     runs-on: ubuntu-latest
     continue-on-error: true
     # Sharded per checkpoint, and each checkpoint again into batch, long and rest cells (see the

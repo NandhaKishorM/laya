@@ -38,7 +38,7 @@ env:
 
 jobs:
   build:
-    name: build + model-free tests
+    name: dotnet build + model-free tests
     runs-on: ubuntu-latest
     continue-on-error: true   # advisory: see the header
     timeout-minutes: 20
@@ -135,7 +135,7 @@ jobs:
             ${{ env.GOLDEN }}/routing
 
   parity:
-    name: parity (${{ matrix.name }})
+    name: dotnet parity (${{ matrix.name }})
     runs-on: ubuntu-latest
     continue-on-error: true   # advisory: see the header
     # Per cell, from the matrix (see the derivation below). The single-cell limit went from 60 to

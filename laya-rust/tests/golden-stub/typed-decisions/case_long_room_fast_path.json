@@ -1,0 +1,117 @@
+{
+  "name": "long_room_fast_path",
+  "state": "a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a",
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {},
+  "state_tokens": 990,
+  "effective_window": 760,
+  "effective_stride": 380,
+  "effective_room": 990,
+  "windows": [],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "topic": {
+        "type": "choice",
+        "choice": "other",
+        "probabilities": {
+          "refund": 0.0109,
+          "technical": 0.0985,
+          "other": 0.8906
+        },
+        "confidence": 0.6534,
+        "answer_confidence": 0.8906,
+        "action": {
+          "act_probability": 0.1067
+        }
+      },
+      "urgency": {
+        "type": "score",
+        "score": 0.0601,
+        "legend": {
+          "0": "not urgent",
+          "1": "this week",
+          "2": "today"
+        },
+        "probabilities": {
+          "0": 0.9693,
+          "1": 0.0013,
+          "2": 0.0294
+        },
+        "confidence": 0.8701,
+        "answer_confidence": 0.9693,
+        "action": {
+          "act_probability": 1.0
+        }
+      },
+      "cancel": {
+        "type": "noul",
+        "noul": 0.8759,
+        "confidence": 0.8759,
+        "answer_confidence": 0.8759,
+        "action": {
+          "act_probability": 0.1067
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 3064,
+      "output_tokens": 0,
+      "state_tokens": 990,
+      "state_tokens_dropped": 0,
+      "truncated": false,
+      "truncated_questions": [],
+      "windows": 1
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 3,
+      "length": 1024,
+      "markers": 3,
+      "id_sums": [
+        708023,
+        675209,
+        644022
+      ],
+      "tokens": [
+        1020,
+        1020,
+        1024
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

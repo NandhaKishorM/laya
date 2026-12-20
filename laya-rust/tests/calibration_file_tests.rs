@@ -466,64 +466,47 @@ fn the_option_defaults_to_no_file_and_a_router_hands_it_to_every_engine() {
     );
 }
 
-/// The calibration cases are in each checkpoint's golden index once it is regenerated
-/// (`tools/regen_golden.py`), and from then on the ordinary parity suites run them on an engine
-/// loaded with the fixture. Until then there is nothing to run for a checkpoint, which this says
-/// rather than passes silently.
+/// The calibration cases are recorded for every checkpoint in the model-free stub goldens
+/// (`tools/regen_golden.py --stub`), where `parity_stub_tests` replays them on an engine loaded
+/// with the fixture. A checkpoint without stub goldens has nothing to check, which this says rather
+/// than passes silently.
 #[test]
-fn the_model_backed_cases_are_recorded_for_every_checkpoint() {
-    // Each name with the golden family it is recorded in (`--family` of tools/dump_golden.py).
-    const NAMES: [(&str, &str); 17] = [
-        ("standard", "calibration_plain"),
-        ("standard", "calibration_buckets"),
-        ("standard", "calibration_lang_override_skips_binning"),
-        ("standard", "calibration_lang_miss_bins"),
-        (
-            "standard",
-            "calibration_lang_null_entry_inherits_checkpoint",
-        ),
-        ("standard", "calibration_lang_buckets_skip_binning"),
-        ("standard", "calibration_table_without_lang"),
-        ("standard", "calibration_min_confidence"),
-        ("standard", "calibration_min_confidence_map"),
-        ("standard", "calibration_min_confidence_buckets"),
-        ("standard", "calibration_min_confidence_lang_override"),
-        ("batch", "calibration_batch"),
-        ("batch", "calibration_batch_lang_override"),
-        ("batch", "calibration_batch_min_confidence"),
-        ("long", "calibration_long_scan"),
-        ("long", "calibration_long_single_window"),
-        ("long", "calibration_long_lang_override"),
+fn the_calibration_cases_are_recorded_for_every_checkpoint() {
+    const NAMES: [&str; 17] = [
+        "calibration_plain",
+        "calibration_buckets",
+        "calibration_lang_override_skips_binning",
+        "calibration_lang_miss_bins",
+        "calibration_lang_null_entry_inherits_checkpoint",
+        "calibration_lang_buckets_skip_binning",
+        "calibration_table_without_lang",
+        "calibration_min_confidence",
+        "calibration_min_confidence_map",
+        "calibration_min_confidence_buckets",
+        "calibration_min_confidence_lang_override",
+        "calibration_batch",
+        "calibration_batch_lang_override",
+        "calibration_batch_min_confidence",
+        "calibration_long_scan",
+        "calibration_long_single_window",
+        "calibration_long_lang_override",
     ];
     for checkpoint in common::engines::checkpoints() {
-        let golden = common::golden_data::CheckpointGoldenData::for_checkpoint(checkpoint.subdir());
-        if !golden.available() {
-            eprintln!("skip: no golden data for '{}'", checkpoint.subdir());
+        let stub =
+            common::golden_data::CheckpointGoldenData::for_stub_checkpoint(checkpoint.subdir());
+        if !stub.available() {
+            eprintln!("skip: no stub golden data for '{}'", checkpoint.subdir());
             continue;
         }
-        let index = golden.index();
-        if golden.has_family("standard")
-            && !index.iter().any(|case| case.name == "calibration_plain")
-        {
-            eprintln!(
-                "skip: '{}' goldens predate the calibration cases; regenerate with \
-                 tools/regen_golden.py --checkpoint {}",
-                checkpoint.subdir(),
-                checkpoint.subdir()
-            );
-            continue;
-        }
-        for (family, name) in NAMES {
-            if !golden.has_family(family) {
-                continue;
-            }
+        let index = stub.index();
+        for name in NAMES {
             let case = index
                 .iter()
                 .find(|case| case.name == name)
                 .unwrap_or_else(|| {
                     panic!("{}: golden case {name} is missing", checkpoint.subdir())
                 });
-            let root = golden.load_case(case);
+            let root = stub.load_case(case);
             assert!(
                 common::engines::recorded_with_calibration(&root),
                 "{}/{name}: not recorded with the calibration file",

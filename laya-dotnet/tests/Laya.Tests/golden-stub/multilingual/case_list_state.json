@@ -1,0 +1,371 @@
+{
+  "name": "list_state",
+  "state": [
+    {
+      "role": "user",
+      "content": "where is my refund?"
+    },
+    {
+      "role": "assistant",
+      "content": "I can check that for you."
+    },
+    {
+      "role": "user",
+      "content": "you said that last week"
+    }
+  ],
+  "serialized_state": "[{\"role\": \"user\", \"content\": \"where is my refund?\"}, {\"role\": \"assistant\", \"content\": \"I can check that for you.\"}, {\"role\": \"user\", \"content\": \"you said that last week\"}]",
+  "questions": {
+    "resolved": {
+      "type": "noul",
+      "instructions": "The issue is resolved."
+    }
+  },
+  "per_question": [
+    {
+      "id": "resolved",
+      "type": "noul",
+      "qtype": 2,
+      "instructions": "The issue is resolved.",
+      "head_text": "noul question: The issue is resolved.",
+      "options": [
+        "false: no, the statement does not hold",
+        "true: yes, the statement holds"
+      ],
+      "input_ids": [
+        2,
+        552,
+        6311,
+        2872,
+        235292,
+        714,
+        4295,
+        603,
+        23341,
+        235265,
+        1,
+        4,
+        1566,
+        235292,
+        793,
+        235269,
+        573,
+        6218,
+        1721,
+        780,
+        3385,
+        4,
+        1382,
+        235292,
+        7778,
+        235269,
+        573,
+        6218,
+        12723,
+        1,
+        892,
+        9766,
+        8247,
+        1192,
+        664,
+        1645,
+        824,
+        664,
+        3312,
+        1192,
+        664,
+        2635,
+        603,
+        970,
+        19745,
+        3595,
+        789,
+        19946,
+        8247,
+        1192,
+        664,
+        105776,
+        824,
+        664,
+        3312,
+        1192,
+        664,
+        235285,
+        798,
+        2701,
+        674,
+        604,
+        692,
+        1464,
+        789,
+        19946,
+        8247,
+        1192,
+        664,
+        1645,
+        824,
+        664,
+        3312,
+        1192,
+        664,
+        4747,
+        1180,
+        674,
+        2001,
+        2788,
+        235281,
+        12765,
+        1
+      ],
+      "markers": [
+        11,
+        21
+      ]
+    }
+  ],
+  "batch": {
+    "input_ids": [
+      [
+        2,
+        552,
+        6311,
+        2872,
+        235292,
+        714,
+        4295,
+        603,
+        23341,
+        235265,
+        1,
+        4,
+        1566,
+        235292,
+        793,
+        235269,
+        573,
+        6218,
+        1721,
+        780,
+        3385,
+        4,
+        1382,
+        235292,
+        7778,
+        235269,
+        573,
+        6218,
+        12723,
+        1,
+        892,
+        9766,
+        8247,
+        1192,
+        664,
+        1645,
+        824,
+        664,
+        3312,
+        1192,
+        664,
+        2635,
+        603,
+        970,
+        19745,
+        3595,
+        789,
+        19946,
+        8247,
+        1192,
+        664,
+        105776,
+        824,
+        664,
+        3312,
+        1192,
+        664,
+        235285,
+        798,
+        2701,
+        674,
+        604,
+        692,
+        1464,
+        789,
+        19946,
+        8247,
+        1192,
+        664,
+        1645,
+        824,
+        664,
+        3312,
+        1192,
+        664,
+        4747,
+        1180,
+        674,
+        2001,
+        2788,
+        235281,
+        12765,
+        1
+      ]
+    ],
+    "attention_mask": [
+      [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    ],
+    "marker_pos": [
+      [
+        11,
+        21
+      ]
+    ],
+    "marker_mask": [
+      [
+        true,
+        true
+      ]
+    ],
+    "qtype": [
+      2
+    ]
+  },
+  "marker_axis_padded": false,
+  "logits": [
+    [
+      3.625,
+      -4.625
+    ]
+  ],
+  "act_logits": [
+    [
+      3.625,
+      5.75
+    ]
+  ],
+  "result": {
+    "model": "laya-rl-agent-onnx",
+    "answers": {
+      "resolved": {
+        "type": "noul",
+        "noul": 0.0003,
+        "confidence": 0.9997,
+        "answer_confidence": 0.9997,
+        "action": {
+          "act_probability": 0.1067
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 83,
+      "output_tokens": 0,
+      "state_tokens": 52,
+      "state_tokens_dropped": 0,
+      "truncated": false,
+      "truncated_questions": []
+    }
+  },
+  "stub_calls": [
+    {
+      "rows": 1,
+      "length": 83,
+      "markers": 2,
+      "id_sums": [
+        2234763
+      ],
+      "tokens": [
+        83
+      ],
+      "marker_sums": [
+        32
+      ],
+      "qtypes": [
+        2
+      ]
+    }
+  ]
+}

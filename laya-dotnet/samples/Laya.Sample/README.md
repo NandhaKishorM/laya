@@ -261,7 +261,9 @@ unmodified** `laya.Agent.system_one` to record
 [`case_sample_app_english.json`](../../tests/Laya.Tests/golden/multilingual/case_sample_app_english.json) and
 [`case_sample_app_hindi.json`](../../tests/Laya.Tests/golden/multilingual/case_sample_app_hindi.json).
 
-`PredictParityTests` replays those two cases through the C# engine and compares the results. The
+`PredictParityTests` replays the real-weights cases (the list in
+[`tools/parity_subset.json`](../../tools/parity_subset.json), including those two) through the C#
+engine, for all three checkpoints, and compares the results. The
 tolerance is **2e-4** on probabilities, confidences and act-probabilities, and **2e-3** on scores.
 Both sides are recorded to four decimal places. So the values printed above are not just what the
 port happens to produce: they are what the shipping Python code produces on the same bytes.

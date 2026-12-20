@@ -26,6 +26,12 @@ pub fn golden_base_dir() -> PathBuf {
     }
 }
 
+/// The base `golden-stub/` directory: what the Python stub recorded (`tools/regen_golden.py --stub`),
+/// one subdirectory per checkpoint. Default: `$CARGO_MANIFEST_DIR/tests/golden-stub`.
+pub fn golden_stub_base_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden-stub")
+}
+
 /// The `min_confidence` a recorded case passed to Python (`options.min_confidence`), written as
 /// the variant itself and not through the validating constructors, so an invalid recorded value
 /// reaches the engine's own validation. `None` when the case recorded no threshold.
@@ -174,6 +180,13 @@ impl CheckpointGoldenData {
     pub fn for_checkpoint(subdir: &str) -> Self {
         Self {
             dir: checkpoint_dir(subdir),
+        }
+    }
+
+    /// The stub goldens of one checkpoint subfolder (`tests/golden-stub/<subdir>`).
+    pub fn for_stub_checkpoint(subdir: &str) -> Self {
+        Self {
+            dir: golden_stub_base_dir().join(subdir),
         }
     }
 

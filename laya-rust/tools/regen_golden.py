@@ -8,6 +8,7 @@ goldens are ALWAYS rewritten, never read as an input or cached.
     python laya-rust/tools/regen_golden.py --checkpoint routing
     python laya-rust/tools/regen_golden.py --checkpoint repr
     python laya-rust/tools/regen_golden.py --checkpoint english --family batch
+    python laya-rust/tools/regen_golden.py --stub     # model-free: the stub goldens, config + tokenizer only
     python laya-rust/tools/regen_golden.py --checkpoint english --artifacts-root D:/laya-artifacts
 
 Install requirements-regen.txt and CPU torch first. The tests discover fused
@@ -43,10 +44,9 @@ FUSED_FILES = [
     os.path.join("tokenizer", "tokenizer.json"), "fixtures.npz",
 ]
 SPLIT_FILES = ["encoder.onnx", "head.onnx", "rl_agent_config.json", "tokenizer.json"]
-# Golden case families (dump_golden.FAMILIES). The CI shards each record only what they replay. The
-# selection is not part of the export stamp: the exports do not depend on it, and the shards of one
-# checkpoint share an export cache. It is recorded in the goldens themselves (meta.json "families"),
-# which are always rewritten, so a filtered directory cannot be mistaken for a full one.
+# Golden case families (dump_golden.FAMILIES), for recording only some of them. The selection is not part
+# of the export stamp: the exports do not depend on it. It is recorded in the goldens themselves (meta.json
+# "families"), which are always rewritten, so a filtered directory cannot be mistaken for a full one.
 FAMILIES = ["standard", "batch", "long"]
 
 
@@ -89,7 +89,11 @@ def run(cmd, env=None):
     subprocess.run(cmd, check=True, cwd=REPO, env=env)
 
 
-def snapshot(name, revision):
+STUB_FILES = ("rl_agent_config.json", "tokenizer/*")
+
+
+def snapshot(name, revision, files=("rl_agent_config.json", "model.safetensors", "config.json",
+                                    "tokenizer.json", "tokenizer/*", "encoder/*")):
     from huggingface_hub import snapshot_download
     from laya.router import DEFAULT_MODELS
 
@@ -97,10 +101,7 @@ def snapshot(name, revision):
     if repo != HF_REPO:
         raise SystemExit("checkpoint repository changed; update HF_REPO/HF_REVISION")
     prefix = subfolder + "/" if subfolder else ""
-    root = snapshot_download(repo, revision=revision, allow_patterns=[
-        prefix + n for n in ("rl_agent_config.json", "model.safetensors", "config.json",
-                            "tokenizer.json", "tokenizer/*", "encoder/*")
-    ])
+    root = snapshot_download(repo, revision=revision, allow_patterns=[prefix + n for n in files])
     return os.path.join(root, subfolder) if subfolder else root
 
 
@@ -144,6 +145,18 @@ def regen_checkpoint(name, root, revision, force, families=None):
          "--checkpoint", name, "--onnx", fused] + family_args(families))
 
 
+def regen_stub_checkpoint(name, root, revision):
+    """Stage rl_agent_config.json and the tokenizer of `name` under <root>/onnx-stub/<name> (the Rust stub tests
+    find them there with LAYA_ONNX_ROOT) and record the stub goldens from them. No export, no graph."""
+    model_dir = snapshot(name, revision, STUB_FILES)
+    staged = os.path.join(root, "onnx-stub", name)
+    shutil.rmtree(staged, ignore_errors=True)
+    os.makedirs(staged)
+    shutil.copy(os.path.join(model_dir, "rl_agent_config.json"), staged)
+    shutil.copytree(os.path.join(model_dir, "tokenizer"), os.path.join(staged, "tokenizer"))
+    run([sys.executable, os.path.join(TOOLS, "dump_golden.py"), "--checkpoint", name, "--stub", "--onnx", staged])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checkpoint", action="append", choices=CHECKPOINTS + ["routing", "repr", "all"])
@@ -154,7 +167,26 @@ def main():
                     help="record only these families of golden cases (repeatable; default: all). "
                          "batch and long are the success cases of predict_batch and predict_long; "
                          "standard is everything else, every error case included")
+    ap.add_argument("--stub", action="store_true",
+                    help="record the model-free stub goldens (tests/golden-stub) of the selected checkpoints "
+                         "(default: all three) from rl_agent_config.json and the tokenizer alone: no export, "
+                         "no graph; they are staged under <artifacts-root>/onnx-stub")
     args = ap.parse_args()
+    if args.stub:
+        if args.family or args.force_export:
+            ap.error("--stub records every family and exports nothing: no --family or --force-export")
+        chosen = [c for c in (args.checkpoint or ["all"]) if c in CHECKPOINTS + ["all"]]
+        if len(chosen) != len(args.checkpoint or ["all"]):
+            ap.error("--stub takes only the checkpoints english, multilingual and typed-decisions")
+        names = CHECKPOINTS if "all" in chosen else [c for c in CHECKPOINTS if c in chosen]
+        os.environ.setdefault("PYTHONUTF8", "1")
+        try:
+            for name in names:
+                regen_stub_checkpoint(name, os.path.abspath(args.artifacts_root), args.revision)
+        except subprocess.CalledProcessError as e:
+            print("FAILED: %s" % " ".join(e.cmd), file=sys.stderr)
+            return e.returncode or 1
+        return 0
     selected = args.checkpoint or ["all"]
     if "all" in selected:
         selected = CHECKPOINTS + ["routing"]

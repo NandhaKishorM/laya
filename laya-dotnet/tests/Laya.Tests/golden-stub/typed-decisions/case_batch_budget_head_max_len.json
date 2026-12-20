@@ -1,0 +1,664 @@
+{
+  "name": "batch_budget_head_max_len",
+  "states": [
+    "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    {
+      "subject": "Double charged on invoice 88213",
+      "body": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+    },
+    [
+      {
+        "role": "user",
+        "content": "Hi, I need help with my invoice."
+      },
+      {
+        "role": "assistant",
+        "content": "Of course, what is wrong?"
+      },
+      {
+        "role": "user",
+        "content": "Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account."
+      }
+    ],
+    "",
+    "Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Subject: Double charged on invoice 88213\n\nHi, I was billed twice this month for the Pro plan and the second charge has not been refunded. This is the third time I have written in. If it is not fixed today I am cancelling the account.",
+    "Thanks, that is all sorted now.",
+    {
+      "notes": "Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. Routine account check completed. ",
+      "message": "Please cancel my account today."
+    },
+    "Mein Konto wurde zweimal belastet. Bitte erstatten Sie den Betrag."
+  ],
+  "questions": {
+    "topic": {
+      "type": "choice",
+      "instructions": "What is the request about?",
+      "criteria": {
+        "refund": "money back, duplicate charge",
+        "technical": "bugs and outages",
+        "other": null
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgent is this request?",
+      "criteria": [
+        "not urgent",
+        "this week",
+        "today"
+      ]
+    },
+    "cancel": {
+      "type": "noul",
+      "instructions": "The customer threatens to cancel the account."
+    }
+  },
+  "options": {
+    "head_max_len": 40,
+    "batch_size": 3,
+    "sort_by_length": true
+  },
+  "state_widths": [
+    91,
+    110,
+    144,
+    34,
+    163,
+    42,
+    98,
+    56
+  ],
+  "results": [
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "technical",
+          "probabilities": {
+            "refund": 0.0988,
+            "technical": 0.893,
+            "other": 0.0082
+          },
+          "confidence": 0.6639,
+          "answer_confidence": 0.893,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.9529,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.002,
+            "1": 0.0432,
+            "2": 0.9549
+          },
+          "confidence": 0.8253,
+          "answer_confidence": 0.9549,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.0154,
+          "confidence": 0.9846,
+          "answer_confidence": 0.9846,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 265,
+        "output_tokens": 0,
+        "state_tokens": 57,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "technical",
+          "probabilities": {
+            "refund": 0.0988,
+            "technical": 0.893,
+            "other": 0.0082
+          },
+          "confidence": 0.6639,
+          "answer_confidence": 0.893,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.9529,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.002,
+            "1": 0.0432,
+            "2": 0.9549
+          },
+          "confidence": 0.8253,
+          "answer_confidence": 0.9549,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.0154,
+          "confidence": 0.9846,
+          "answer_confidence": 0.9846,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 322,
+        "output_tokens": 0,
+        "state_tokens": 76,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "refund",
+          "probabilities": {
+            "refund": 0.9153,
+            "technical": 0.0084,
+            "other": 0.0762
+          },
+          "confidence": 0.711,
+          "answer_confidence": 0.9153,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.9581,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.0432,
+            "1": 0.9555,
+            "2": 0.0013
+          },
+          "confidence": 0.8289,
+          "answer_confidence": 0.9555,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.8759,
+          "confidence": 0.8759,
+          "answer_confidence": 0.8759,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 424,
+        "output_tokens": 0,
+        "state_tokens": 110,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "other",
+          "probabilities": {
+            "refund": 0.0109,
+            "technical": 0.0985,
+            "other": 0.8906
+          },
+          "confidence": 0.6534,
+          "answer_confidence": 0.8906,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.0601,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.9693,
+            "1": 0.0013,
+            "2": 0.0294
+          },
+          "confidence": 0.8701,
+          "answer_confidence": 0.9693,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.8759,
+          "confidence": 0.8759,
+          "answer_confidence": 0.8759,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 94,
+        "output_tokens": 0,
+        "state_tokens": 0,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "other",
+          "probabilities": {
+            "refund": 0.0109,
+            "technical": 0.0985,
+            "other": 0.8906
+          },
+          "confidence": 0.6534,
+          "answer_confidence": 0.8906,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.0601,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.9693,
+            "1": 0.0013,
+            "2": 0.0294
+          },
+          "confidence": 0.8701,
+          "answer_confidence": 0.9693,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.8759,
+          "confidence": 0.8759,
+          "answer_confidence": 0.8759,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 481,
+        "output_tokens": 0,
+        "state_tokens": 129,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "technical",
+          "probabilities": {
+            "refund": 0.0988,
+            "technical": 0.893,
+            "other": 0.0082
+          },
+          "confidence": 0.6639,
+          "answer_confidence": 0.893,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 1.9529,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.002,
+            "1": 0.0432,
+            "2": 0.9549
+          },
+          "confidence": 0.8253,
+          "answer_confidence": 0.9549,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.0154,
+          "confidence": 0.9846,
+          "answer_confidence": 0.9846,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 118,
+        "output_tokens": 0,
+        "state_tokens": 8,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "other",
+          "probabilities": {
+            "refund": 0.0109,
+            "technical": 0.0985,
+            "other": 0.8906
+          },
+          "confidence": 0.6534,
+          "answer_confidence": 0.8906,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.0601,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.9693,
+            "1": 0.0013,
+            "2": 0.0294
+          },
+          "confidence": 0.8701,
+          "answer_confidence": 0.9693,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.8759,
+          "confidence": 0.8759,
+          "answer_confidence": 0.8759,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 286,
+        "output_tokens": 0,
+        "state_tokens": 64,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    },
+    {
+      "model": "laya-rl-agent-onnx",
+      "answers": {
+        "topic": {
+          "type": "choice",
+          "choice": "other",
+          "probabilities": {
+            "refund": 0.0109,
+            "technical": 0.0985,
+            "other": 0.8906
+          },
+          "confidence": 0.6534,
+          "answer_confidence": 0.8906,
+          "action": {
+            "act_probability": 0.1067
+          }
+        },
+        "urgency": {
+          "type": "score",
+          "score": 0.0601,
+          "legend": {
+            "0": "not urgent",
+            "1": "this week",
+            "2": "today"
+          },
+          "probabilities": {
+            "0": 0.9693,
+            "1": 0.0013,
+            "2": 0.0294
+          },
+          "confidence": 0.8701,
+          "answer_confidence": 0.9693,
+          "action": {
+            "act_probability": 1.0
+          }
+        },
+        "cancel": {
+          "type": "noul",
+          "noul": 0.8759,
+          "confidence": 0.8759,
+          "answer_confidence": 0.8759,
+          "action": {
+            "act_probability": 0.1067
+          }
+        }
+      },
+      "usage": {
+        "input_tokens": 160,
+        "output_tokens": 0,
+        "state_tokens": 22,
+        "state_tokens_dropped": 0,
+        "truncated": false,
+        "truncated_questions": []
+      }
+    }
+  ],
+  "runs": [
+    [
+      9,
+      56
+    ],
+    [
+      9,
+      110
+    ],
+    [
+      6,
+      163
+    ]
+  ],
+  "stub_calls": [
+    {
+      "rows": 9,
+      "length": 56,
+      "markers": 3,
+      "id_sums": [
+        463674,
+        430860,
+        399673,
+        493980,
+        461166,
+        429979,
+        610833,
+        578019,
+        546832
+      ],
+      "tokens": [
+        30,
+        30,
+        34,
+        38,
+        38,
+        42,
+        52,
+        52,
+        56
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 9,
+      "length": 110,
+      "markers": 3,
+      "id_sums": [
+        690400,
+        657586,
+        626399,
+        912208,
+        879394,
+        848207,
+        804953,
+        772139,
+        740952
+      ],
+      "tokens": [
+        87,
+        87,
+        91,
+        94,
+        94,
+        98,
+        106,
+        106,
+        110
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "rows": 6,
+      "length": 163,
+      "markers": 3,
+      "id_sums": [
+        916742,
+        883928,
+        852741,
+        1219790,
+        1186976,
+        1155789
+      ],
+      "tokens": [
+        140,
+        140,
+        144,
+        159,
+        159,
+        163
+      ],
+      "marker_sums": [
+        56,
+        51,
+        38,
+        56,
+        51,
+        38
+      ],
+      "qtypes": [
+        0,
+        1,
+        2,
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

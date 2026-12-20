@@ -91,7 +91,7 @@ public sealed class ShapeSweepTests(AllEnginesFixture fixture)
     }
 
     [Theory]
-    [MemberData(nameof(GoldenData.SuccessCases), MemberType = typeof(GoldenData))]
+    [MemberData(nameof(GoldenData.SubsetSuccessCases), MemberType = typeof(GoldenData))]
     public void ReproducesTheRecordedGraphOutputs(GoldenCaseInfo info)
     {
         var engine = fixture.Require(LayaCheckpoint.Multilingual);

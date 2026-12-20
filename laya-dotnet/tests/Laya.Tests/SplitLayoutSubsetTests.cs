@@ -22,6 +22,8 @@ public sealed class SplitLayoutSubsetTests
         "batch_sorted",
         "long_punctuation",
         "long_list",
+        "sample_app_english",
+        "sample_app_hindi",
     ];
 
     [Fact]

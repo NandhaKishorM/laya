@@ -154,16 +154,15 @@ jobs:
       # One cell per checkpoint, running both layouts (fused, then split: LAYA_TEST_LAYOUTS unset), plus the
       # router. Each cell regenerates its checkpoint's goldens from Python at this commit (nothing is shared
       # between cells and goldens are never cached). Real weights replay only the named subset
-      # (parity_subset.json: 10 cases, plus the router's two to compare against); every other case, the
+      # (parity_subset.json: 12 cases, the sample app's two states among them); every other case, the
       # refusals included, runs on the model-free stub (`parity (stub)`, below).
       #
       # `min-passed` is each cell's executed count: a floor against a wrong filter or a dropped group. A cell
       # skips the other checkpoints' theory rows, so the count is what `check_test_skips.py` reports as passed
       # for that cell's own command, not a sum over checkpoints. A layout whose artifacts are missing is caught
       # by the skip guard. Executed counts, measured locally with each cell's exact test command and only that
-      # checkpoint's fused and split exports visible, as on CI: multilingual 205, english 118, typed-decisions 124
-      # (the other checkpoints' rows and the multilingual-only tests skip, as the guard expects). With every export
-      # visible the same commands pass 207 / 201 / 207.
+      # checkpoint's fused and split exports visible, as on CI: multilingual 262, english 217, typed-decisions 179
+      # (the other checkpoints' rows and the multilingual-only tests skip, as the guard expects).
       #
       # `timeout`: install + regen (17 / 19 / 4.5 minutes on a slow host for english / typed-decisions /
       # multilingual, both exports on a cold cache about 3 more per checkpoint) + the replays of both layouts
@@ -175,13 +174,13 @@ jobs:
             cache: typed-decisions
             checkpoints: typed-decisions
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests
-            min-passed: 124
+            min-passed: 179
             timeout: 60
           - name: english
             cache: english
             checkpoints: english
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests
-            min-passed: 118
+            min-passed: 217
             timeout: 60
           # The router end-to-end tests load english and multilingual side by side.
           - name: router
@@ -194,7 +193,7 @@ jobs:
             cache: multilingual
             checkpoints: multilingual
             filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests
-            min-passed: 205
+            min-passed: 262
             timeout: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -402,12 +401,12 @@ jobs:
           --results-directory "$RUNNER_TEMP/trx" --report-xunit-trx --report-xunit-trx-filename stub.trx
           --filter-class Laya.Tests.ParityStubTests
       # A missing tokenizer or golden makes a test skip, and a skip is not a failure to `dotnet test`.
-      # The floor is this cell's own: the executed count, 889 (3 checkpoints x 296 tests, and 1 port test).
+      # The floor is this cell's own: the executed count, 1150 (3 checkpoints x 383 tests, and 1 port test).
       - name: No stub test was skipped
         if: ${{ !cancelled() }}
         run: >
           python laya-dotnet/tools/check_test_skips.py "$RUNNER_TEMP/trx/stub.trx"
-          --have english multilingual typed-decisions --min-passed 889
+          --have english multilingual typed-decisions --min-passed 1150
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:

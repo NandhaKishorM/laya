@@ -50,7 +50,7 @@ jobs:
         include:
           # --workspace: the model-free tests run in every checkpoint cell (seconds); the engine hook tests
           # (`engine_hooks::`) are the same on every checkpoint, so only english runs them. min-passed is the
-          # executed test count of the cell's own command, as the guard counts it: 388 measured
+          # executed test count of the cell's own command, as the guard counts it: 764 measured
           # locally on each checkpoint (a test that loops over checkpoints passes having replayed
           # the selected one).
           - name: english
@@ -58,7 +58,7 @@ jobs:
             checkpoints: english
             test-args: --workspace
             timeout: 60
-            min-passed: 388
+            min-passed: 764
           - name: multilingual
             cache: multilingual
             checkpoints: multilingual
@@ -66,7 +66,7 @@ jobs:
             test-filter: "--skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 40
-            min-passed: 388
+            min-passed: 707
           - name: typed-decisions
             cache: typed-decisions
             checkpoints: typed-decisions
@@ -74,7 +74,7 @@ jobs:
             test-filter: "--skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 388
+            min-passed: 707
           # The router end-to-end tests load english and multilingual side by side, so they run
           # only in a cell that selects both. Only that test binary runs here: the checkpoint
           # cells above own everything else.
@@ -277,7 +277,7 @@ jobs:
       # executed count of the command above.
       - name: No stub test was skipped
         if: ${{ success() }}
-        run: python laya-rust/tools/check_test_skips.py laya-rust/cargo-test.log --min-passed 140
+        run: python laya-rust/tools/check_test_skips.py laya-rust/cargo-test.log --min-passed 182
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:

@@ -178,6 +178,45 @@ def render():
     mark = ranges(lambda cp: unicodedata.category(chr(cp)).startswith("M"))
     initial = ranges(lambda cp: unicodedata.category(chr(cp)) in ("Lu", "Lt", "Lo"))
 
+    # CPython's `_PyUnicode_IsCased` and `_PyUnicode_IsCaseIgnorable`, which `handle_capital_sigma`
+    # in `Objects/unicodeobject.c` uses for Final_Sigma. CPython does not expose
+    # `_PyUnicode_IsCaseIgnorable` directly, so derive it from `str.lower()` itself:
+    #   * `X + "Σ"` ends with `"ς"` iff `not case_ignorable(X) and cased(X)`
+    #   * `"Α" + X + "Σ"` ends with `"ς"` iff `case_ignorable(X) or cased(X)`
+    #   * `"ΑΣ" + X` has `"ς"` at index 1 iff `case_ignorable(X) or not cased(X)`
+    # Thus `case_ignorable(X)` holds iff probe 2 is `"ς"` and probe 1 is not. Every non-surrogate
+    # code point is checked against both `_PyUnicode_IsCased` (via `isupper`/`islower` with an
+    # opposite-case neighbour) and all three Final_Sigma probes before emitting the tables.
+    cased_set = set()
+    case_ignorable_set = set()
+    for cp in range(MAX):
+        if cp in SURROGATES:
+            continue
+        ch = chr(cp)
+        is_cased = ch.isupper() or ch.islower() or unicodedata.category(ch) == "Lt"
+        p1 = (ch + "\u03A3").lower()[-1] == "\u03C2"
+        p2 = ("\u0391" + ch + "\u03A3").lower()[-1] == "\u03C2"
+        p3 = ("\u0391\u03A3" + ch).lower()[1] == "\u03C2"
+        is_ign = (not p1) and p2
+        if is_cased != ((not ("A" + ch).isupper()) or (not ("a" + ch).islower())):
+            raise SystemExit(
+                "gen_unicode_tables: is_cased disagrees with CPython at U+%04X" % cp)
+        if p1 != ((not is_ign) and is_cased):
+            raise SystemExit(
+                "gen_unicode_tables: Final_Sigma probe X+\\u03A3 mismatch at U+%04X" % cp)
+        if p2 != (is_ign or is_cased):
+            raise SystemExit(
+                "gen_unicode_tables: Final_Sigma probe \\u0391+X+\\u03A3 mismatch at U+%04X" % cp)
+        if p3 != (is_ign or not is_cased):
+            raise SystemExit(
+                "gen_unicode_tables: Final_Sigma probe \\u0391\\u03A3+X mismatch at U+%04X" % cp)
+        if is_cased:
+            cased_set.add(cp)
+        if is_ign:
+            case_ignorable_set.add(cp)
+    cased = ranges(lambda cp: cp in cased_set)
+    case_ignorable = ranges(lambda cp: cp in case_ignorable_set)
+
     # Every code point whose lowercase is more than one code point. In Unicode 15 there is
     # exactly one, and `laya/lang.py` depends on it: it replaces U+0130 before lowering, because
     # otherwise the line-length reasoning in `_leaf_non_english` would be wrong.
@@ -248,6 +287,14 @@ public final class UnicodeTables {
         + "\n"
         + table("LOWER", lower, "Python's {@code str.islower()} for one character.")
         + "\n"
+        + table("CASED", cased,
+                "CPython's {@code _PyUnicode_IsCased}: {@code Uppercase}, {@code Lowercase}, or\n"
+                "     * {@code General_Category=Titlecase_Letter} ({@code Lt}).")
+        + "\n"
+        + table("CASE_IGNORABLE", case_ignorable,
+                "CPython's {@code _PyUnicode_IsCaseIgnorable}: code points skipped when scanning\n"
+                "     * for a cased neighbour in {@link #pythonLower}'s Final_Sigma rule.")
+        + "\n"
         + table("SPACE", space,
                 "Python's {@code str.isspace()}, which is the set {@code str.strip()} and\n"
                 "     * {@code str.split()} separate on.")
@@ -281,6 +328,8 @@ public final class UnicodeTables {
             ("DIGIT", lambda cp: DIGIT.fullmatch(chr(cp)) is not None),
             ("UPPER", lambda cp: chr(cp).isupper()),
             ("LOWER", lambda cp: chr(cp).islower()),
+            ("CASED", lambda cp: cp in cased_set),
+            ("CASE_IGNORABLE", lambda cp: cp in case_ignorable_set),
             ("SPACE", lambda cp: chr(cp).isspace()),
             ("PRINTABLE", lambda cp: chr(cp).isprintable()),
             ("MARK", lambda cp: unicodedata.category(chr(cp)).startswith("M")),
@@ -350,10 +399,22 @@ public final class UnicodeTables {
         return contains(LOWER, codePoint);
     }
 
-    /** Whether a code point has case at all, which is what {@code str.isupper()} requires one of. */
+    /**
+     * CPython's {@code _PyUnicode_IsCased} for one code point: {@code Uppercase},
+     * {@code Lowercase}, or {@code General_Category=Titlecase_Letter} ({@code Lt}).
+     *
+     * <p>Used by {@link #isUpperString} and by the Final_Sigma rule in {@link #pythonLower}.
+     */
     public static boolean isCased(int codePoint) {
-        return isUpper(codePoint) || isLower(codePoint)
-                || Character.getType(codePoint) == Character.TITLECASE_LETTER;
+        return contains(CASED, codePoint);
+    }
+
+    /**
+     * CPython's {@code _PyUnicode_IsCaseIgnorable} for one code point: characters skipped when
+     * scanning for a cased neighbour in {@link #pythonLower}'s Final_Sigma rule.
+     */
+    public static boolean isCaseIgnorable(int codePoint) {
+        return contains(CASE_IGNORABLE, codePoint);
     }
 
     /**
@@ -512,29 +573,71 @@ public final class UnicodeTables {
     /**
      * Python's {@code str.lower()}, which is not Java's.
      *
-     * <p>Two things make this not {@link String#toLowerCase}. It applies the contextual rules,
-     * so the Greek capital sigma at the end of a word lowercases to a FINAL sigma where Python
-     * gives an ordinary one -- mapping one code point at a time removes the context and therefore
-     * the rule. And {@link Character#toLowerCase} follows the JDK's Unicode version: at 13.0 it
-     * does not know the lowercase of %d code points CPython 15.0 maps, among them all of
-     * Vithkuqi, and returns them unchanged. So the mapping is a table here as well, which is what
-     * makes a routing decision the same on every JDK. A test compares a digest over all
-     * 1,114,112 code points against one recorded from CPython.
+     * <p>{@link String#toLowerCase} follows the JDK's Unicode version (and, without
+     * {@code Locale.ROOT}, the default locale): at Unicode 13.0 it does not know the lowercase of
+     * %d code points CPython 15.0 maps, among them all of Vithkuqi, and returns them unchanged.
+     * So the mapping is a table here as well, which is what makes a routing decision the same on
+     * every JDK.
+     *
+     * <p>Like CPython's {@code handle_capital_sigma} in {@code Objects/unicodeobject.c}, Greek
+     * capital sigma ({@code U+03A3}) follows Unicode's Final_Sigma rule: it lowercases to final
+     * sigma ({@code U+03C2}) when scanning backwards across case-ignorable code points finds a
+     * cased code point and scanning forwards across case-ignorable code points finds no cased
+     * code point, and to ordinary sigma ({@code U+03C3}) otherwise. A test compares digests over
+     * all 1,114,112 code points (single-character lowering and the Final_Sigma neighbour probes)
+     * against digests recorded from CPython.
      */
     public static String pythonLower(String text) {
         StringBuilder out = new StringBuilder(text.length());
         int i = 0;
-        while (i < text.length()) {
+        int length = text.length();
+        while (i < length) {
             int codePoint = text.codePointAt(i);
-            i += Character.charCount(codePoint);
-            String expanded = multiCharLower(codePoint);
-            if (expanded != null) {
-                out.append(expanded);
+            int charCount = Character.charCount(codePoint);
+            if (codePoint == 0x03A3) {
+                out.appendCodePoint(isFinalSigma(text, i, i + charCount) ? 0x03C2 : 0x03C3);
             } else {
-                out.appendCodePoint(lowerCodePoint(codePoint));
+                String expanded = multiCharLower(codePoint);
+                if (expanded != null) {
+                    out.append(expanded);
+                } else {
+                    out.appendCodePoint(lowerCodePoint(codePoint));
+                }
             }
+            i += charCount;
         }
         return out.toString();
+    }
+
+    /**
+     * CPython's {@code handle_capital_sigma}: whether {@code U+03A3} at {@code [sigmaStart,
+     * sigmaEnd)} is in Final_Sigma context ({@code \\p{Cased}\\p{Case_Ignorable}*Σ} not followed by
+     * {@code \\p{Case_Ignorable}*\\p{Cased}}).
+     */
+    private static boolean isFinalSigma(String text, int sigmaStart, int sigmaEnd) {
+        int j = sigmaStart;
+        int before = -1;
+        while (j > 0) {
+            int cp = text.codePointBefore(j);
+            j -= Character.charCount(cp);
+            if (!isCaseIgnorable(cp)) {
+                before = cp;
+                break;
+            }
+        }
+        if (before < 0 || !isCased(before)) {
+            return false;
+        }
+        int length = text.length();
+        j = sigmaEnd;
+        while (j < length) {
+            int cp = text.codePointAt(j);
+            j += Character.charCount(cp);
+            if (!isCaseIgnorable(cp)) {
+                return !isCased(cp);
+            }
+        }
+        return true;
     }
 
     /**
@@ -601,8 +704,8 @@ public final class UnicodeTables {
     # Splice the ASCII fast path into each accessor. Done here rather than in the template so the
     # template stays readable, and asserted so a renamed accessor cannot silently lose its fast
     # path and quietly become ten times slower on ordinary Latin text.
-    for name in ("ALPHA", "WORD", "COMBINING", "DIGIT", "UPPER", "LOWER", "SPACE",
-                 "PRINTABLE"):
+    for name in ("ALPHA", "WORD", "COMBINING", "DIGIT", "UPPER", "LOWER", "CASED",
+                 "CASE_IGNORABLE", "SPACE", "PRINTABLE"):
         marker = "        return contains(%s, codePoint);\n" % name
         if methods.count(marker) != 1:
             raise SystemExit(

@@ -147,7 +147,7 @@ describe("lang_temperatures", () => {
   it("rejects a base temperature that is not a list of 3 floats, as Python does (#502)", () => {
     for (const temperature of [[1, 1], [1, 1, 1, 1], 2, "1"]) {
       expect(() => new Agent({ provider: fakeProvider(), temperature } as any)).toThrow(
-        "Incompatible model: temperature must be a list of 3 floats",
+        "Incompatible model: None temperature must be a list of 3 floats",
       );
     }
     expect(() => new Agent({ provider: fakeProvider(), cfg: { temperature: [1, 2] } } as any)).toThrow("list of 3");

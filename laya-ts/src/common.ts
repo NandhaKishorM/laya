@@ -545,6 +545,30 @@ export function pyRepr(v: unknown): string {
   return String(v);
 }
 
+/** The option layouts a checkpoint config may name (`laya/common.py::OPTION_LAYOUTS`). */
+export const OPTION_LAYOUTS = ["sequential", "parallel"] as const;
+
+/**
+ * Refuse a checkpoint config whose `option_layout` this runtime cannot run, as Python's ONNX
+ * agent does at load (`laya/onnx_agent.py`, through `common.py::uses_parallel_layout`).
+ *
+ * A misspelled value (or a non-string) is a broken config; `"parallel"` is a layout the exported
+ * graph lacks, since it takes the five sequential-layout inputs only and would run the checkpoint
+ * without the masks it was trained with. An absent key means the sequential layout.
+ */
+export function refuseUnsupportedOptionLayout(cfg: unknown): void {
+  if (cfg === null || typeof cfg !== "object" || !Object.prototype.hasOwnProperty.call(cfg, "option_layout")) return;
+  const layout = (cfg as Record<string, unknown>).option_layout;
+  if (!(OPTION_LAYOUTS as readonly unknown[]).includes(layout)) {
+    throw new Error(`option_layout must be one of ${OPTION_LAYOUTS.join(", ")}, got ${pyRepr(layout)}`);
+  }
+  if (layout === "parallel") {
+    throw new Error(
+      `option_layout=${pyRepr(layout)} is not supported by the ONNX runtime; load this checkpoint with laya.Agent`,
+    );
+  }
+}
+
 /**
  * CPython's `str.isprintable()` is False for general categories Cc, Cf, Cs, Co, Cn, Zl, Zp, and
  * Zs (except ASCII space U+0020); `repr(str)` escapes every such code point as `\xhh`, `\uhhhh`,

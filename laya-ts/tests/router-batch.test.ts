@@ -477,7 +477,7 @@ describe("Router.routeBatch / predictBatch", () => {
       router.predictBatch([req("first"), req("raise", { lang: "ar" }), req("unreached", { lang: "ar" })]),
     ).rejects.toThrow("inference failed");
     // only the failed group's started-without-result requests see onError
-    expect(errors).toEqual(["raise:inference failed", "unreached:inference failed"]);
+    expect(errors).toEqual(["unreached:inference failed", "raise:inference failed"]);
     expect([...ends].sort()).toEqual(["first", "raise", "unreached"]);
   });
 
@@ -515,13 +515,95 @@ describe("Router.routeBatch / predictBatch", () => {
     } catch (error) {
       failure = error;
     }
-    expect(failure).toEqual(new Error("inference failed"));
+    expect((failure as Error).message).toBe("inference failed");
+    // the cache hit's failing hooks are chained on, not raised instead (Python __context__)
+    expect((failure as Error).cause).toBe(secondary);
     expect(calls.map(([, states]) => states)).toEqual([["earlier"], ["completed"], ["raise"]]);
-    expect(errors.map(([state]) => state)).toEqual(["cached", "completed", "raise"]);
+    expect(errors.map(([state]) => state)).toEqual(["raise", "completed", "cached"]);
     for (const [, error] of errors) expect(error).toBe(failure);
     expect(ends.map(([state]) => state)).toEqual(["earlier", "raise", "completed", "cached"]);
     expect(ends[0][1]).toBeNull();
     for (const [, error] of ends.slice(1)) expect(error).toBe(failure);
+  });
+
+  // Python's Router._end_contexts (laya/router.py at upstream/main), read line by line and
+  // replayed with a model-free script: elapsed is stamped on every context first, then each
+  // context in REVERSE start order gets on_error and then on_predict_end.
+  describe("failed group hook order (Python _end_contexts)", () => {
+    const trio = [req("a", { model: "english" }), req("cached", { model: "english" }), req("raise", { model: "english" })];
+    const build = (events: string[], throwOn: Set<string>, hooksRaise: boolean) =>
+      makeRouter({
+        maxLoaded: 2,
+        hooksRaise,
+        hooks: [{
+          onPredictStart(ctx: PredictContext) {
+            if (ctx.states[0] === "cached") ctx.skip([{ model: "c", answers: {}, usage: {} }]);
+          },
+          onError(ctx: PredictContext) {
+            events.push(`error:${ctx.states[0]}:${ctx.elapsedMs !== null}`);
+            if (throwOn.has(`error:${ctx.states[0]}`)) throw new Error(`hook error ${ctx.states[0]}`);
+          },
+          onPredictEnd(ctx: PredictContext) {
+            events.push(`end:${ctx.states[0]}`);
+            if (throwOn.has(`end:${ctx.states[0]}`)) throw new Error(`hook end ${ctx.states[0]}`);
+          },
+        }],
+      }).router;
+
+    it("runs onError then onPredictEnd per context, last started first", async () => {
+      const events: string[] = [];
+      await expect(build(events, new Set(), true).predictBatch(trio)).rejects.toThrow("inference failed");
+      expect(events).toEqual([
+        "error:raise:true", "end:raise", "error:cached:true", "end:cached", "error:a:true", "end:a",
+      ]);
+    });
+
+    it("stamps elapsedMs on every context before the first onError", async () => {
+      const seen: number[] = [];
+      const { router } = makeRouter({
+        maxLoaded: 2,
+        hooks: [{
+          async onError(ctx: PredictContext) {
+            seen.push(ctx.elapsedMs ?? -1);
+            await new Promise((r) => setTimeout(r, 300));
+          },
+        }],
+      });
+      await expect(router.predictBatch([req("a"), req("raise")])).rejects.toThrow("inference failed");
+      // the second hook to run did not inherit the first one's 300 ms sleep (wide margin for slow runners)
+      expect(seen[1] - seen[0]).toBeLessThan(150);
+    });
+
+    it("hooksRaise: a failing onError or onPredictEnd hook is chained onto the batch error", async () => {
+      const events: string[] = [];
+      let failure: unknown;
+      try {
+        await build(events, new Set(["error:raise", "end:cached"]), true).predictBatch(trio);
+      } catch (e) {
+        failure = e;
+      }
+      expect((failure as Error).message).toBe("inference failed");
+      // every context is still ended after a hook failed
+      expect(events).toEqual([
+        "error:raise:true", "end:raise", "error:cached:true", "end:cached", "error:a:true", "end:a",
+      ]);
+      // last hook failure wins, as `ctx.error.__context__ = hook_exc` does
+      expect(((failure as Error).cause as Error).message).toBe("hook end cached");
+    });
+
+    it("hooksRaise false: hook failures are reported, the batch error is still raised", async () => {
+      const events: string[] = [];
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await expect(
+          build(events, new Set(["error:raise", "end:cached"]), false).predictBatch(trio),
+        ).rejects.toThrow("inference failed");
+        expect(warn).toHaveBeenCalled();
+        expect(events).toHaveLength(6);
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it("splits groups when start hooks set different token-budget overrides", async () => {

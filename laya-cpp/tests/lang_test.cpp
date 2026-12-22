@@ -34,7 +34,7 @@ void ExpectProfile(const Value& want, const lg::Profile& got, const std::string&
 class DetectRow : public ::testing::TestWithParam<int> {};
 TEST_P(DetectRow, MatchesPython) {
   LAYA_GOLDEN_LIST(rows, "lang_detect.json", "cases");
-  LAYA_EXPECT_ROWS(rows, 106);
+  LAYA_EXPECT_ROWS(rows, 107);
   const Value& row = rows->value(size_t(GetParam()));
   const std::string name = row.Find("name")->as_string();
   pv::Value state = StateOf(*row.Find("state"));

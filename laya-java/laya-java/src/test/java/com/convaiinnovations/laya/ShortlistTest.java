@@ -732,6 +732,136 @@ class ShortlistTest {
         return tests;
     }
 
+    @TestFactory
+    @DisplayName("the cache narrows rows to float32 and zeros float32 overflow, bit for bit")
+    List<DynamicTest> cacheNarrowsToFloat32() {
+        Map<String, Object> section = map(fixture().get("cache_float32"));
+        List<DynamicTest> tests = new ArrayList<>();
+        boolean sawRounding = false;
+        boolean sawFiniteOverflow = false;
+        boolean sawNegativeZero = false;
+        boolean sawNonFinite = false;
+        for (Object entry : list(section.get("rows"))) {
+            Map<String, Object> row = map(entry);
+            String name = (String) row.get("name");
+            List<Object> rawInput = list(row.get("input"));
+            List<Object> rawExpected = list(row.get("expected"));
+            double[] input = new double[rawInput.size()];
+            double[] expected = new double[rawExpected.size()];
+            for (int i = 0; i < input.length; i++) {
+                input[i] = number(rawInput.get(i));
+                expected[i] = number(rawExpected.get(i));
+                if (Double.isFinite(input[i]) && expected[i] != 0.0 && input[i] != expected[i]) {
+                    sawRounding = true;
+                }
+                if (Double.isFinite(input[i]) && input[i] != 0.0 && expected[i] == 0.0) {
+                    sawFiniteOverflow = true;
+                }
+                if (Double.doubleToLongBits(input[i]) == Double.doubleToLongBits(-0.0)
+                        && Double.doubleToLongBits(expected[i]) == Double.doubleToLongBits(-0.0)) {
+                    sawNegativeZero = true;
+                }
+                if (!Double.isFinite(input[i])) {
+                    sawNonFinite = true;
+                }
+            }
+            tests.add(DynamicTest.dynamicTest(name, () -> {
+                Shortlist.CachedEmbedder cached = Shortlist.cached(texts -> {
+                    double[][] out = new double[texts.size()][];
+                    for (int r = 0; r < out.length; r++) {
+                        out[r] = input.clone();
+                    }
+                    return out;
+                }, 16);
+                double[][] first = cached.embed(List.of("x"));
+                double[][] second = cached.embed(List.of("x"));
+                for (double[] actual : new double[][] {first[0], second[0]}) {
+                    assertEquals(expected.length, actual.length, name + ": width");
+                    for (int i = 0; i < expected.length; i++) {
+                        assertEquals(Double.doubleToLongBits(expected[i]),
+                                Double.doubleToLongBits(actual[i]),
+                                name + ": component " + i + " expected " + expected[i]
+                                + " got " + actual[i]);
+                    }
+                }
+            }));
+        }
+        assertTrue(sawRounding, "no recorded float32 case exercises non-exact rounding");
+        assertTrue(sawFiniteOverflow, "no recorded float32 case exercises finite double overflow");
+        assertTrue(sawNegativeZero, "no recorded float32 case checks -0.0 preservation");
+        assertTrue(sawNonFinite, "no recorded float32 case checks NaN/inf inputs");
+        assertTrue(tests.size() >= 2, "only " + tests.size() + " recorded float32 row cases");
+        return tests;
+    }
+
+    @TestFactory
+    @DisplayName("cached shortlist rankings match Python's float32 scores and label order")
+    List<DynamicTest> cacheFloat32RankingMatchesReference() {
+        Map<String, Object> section = map(fixture().get("cache_float32"));
+        List<DynamicTest> tests = new ArrayList<>();
+        boolean sawOrderChange = false;
+        boolean sawScoreShift = false;
+        for (Object entry : list(section.get("rankings"))) {
+            Map<String, Object> row = map(entry);
+            String name = (String) row.get("name");
+            String state = (String) row.get("state");
+            Map<String, Object> criteria = criteriaOf(row.get("criteria"));
+            int k = ((Number) row.get("k")).intValue();
+            Map<String, double[]> vectors = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> vec : map(row.get("vectors")).entrySet()) {
+                List<Object> coords = list(vec.getValue());
+                double[] vals = new double[coords.size()];
+                for (int i = 0; i < vals.length; i++) {
+                    vals[i] = number(coords.get(i));
+                }
+                vectors.put(vec.getKey(), vals);
+            }
+            Map<String, Object> unwrappedExp = map(row.get("unwrapped"));
+            Map<String, Object> cachedExp = map(row.get("cached"));
+            List<Object> unwrappedLabels = list(unwrappedExp.get("labels"));
+            List<Object> cachedLabels = list(cachedExp.get("labels"));
+            if (!unwrappedLabels.equals(cachedLabels)) {
+                sawOrderChange = true;
+            } else if (!list(unwrappedExp.get("scores")).equals(list(cachedExp.get("scores")))) {
+                sawScoreShift = true;
+            }
+            tests.add(DynamicTest.dynamicTest(name, () -> {
+                Shortlist.Embedder stub = texts -> {
+                    double[][] out = new double[texts.size()][];
+                    for (int i = 0; i < texts.size(); i++) {
+                        double[] vec = vectors.get(texts.get(i));
+                        assertNotNull(vec, name + ": unexpected text " + texts.get(i));
+                        out[i] = vec.clone();
+                    }
+                    return out;
+                };
+                assertRankingMatches(name + " (unwrapped)", unwrappedExp,
+                        Shortlist.rank(state, criteria, stub, k, null));
+                assertRankingMatches(name + " (cached)", cachedExp,
+                        Shortlist.rank(state, criteria, Shortlist.cached(stub, 16), k, null));
+            }));
+        }
+        assertTrue(sawOrderChange, "no recorded ranking flips label order between unwrapped and cached");
+        assertTrue(sawScoreShift, "no recorded ranking shifts scores between unwrapped and cached");
+        assertTrue(tests.size() >= 2, "only " + tests.size() + " recorded float32 ranking cases");
+        return tests;
+    }
+
+    private static void assertRankingMatches(String what, Map<String, Object> expected,
+            Shortlist.Ranking actual) {
+        List<String> expectedLabels = new ArrayList<>();
+        for (Object label : list(expected.get("labels"))) {
+            expectedLabels.add((String) label);
+        }
+        assertEquals(expectedLabels, actual.labels(), what + ": labels");
+        List<Object> expectedScores = list(expected.get("scores"));
+        assertNotNull(actual.scores(), what + ": scores");
+        assertEquals(expectedScores.size(), actual.scores().length, what + ": score count");
+        for (int i = 0; i < expectedScores.size(); i++) {
+            assertScore(number(expectedScores.get(i)), actual.scores()[i], what + ": score " + i);
+        }
+    }
+
     @Test
     @DisplayName("editing what the cache returned cannot corrupt the cache")
     void returnedRowsAreIsolated() {

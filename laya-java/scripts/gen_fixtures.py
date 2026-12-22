@@ -1148,6 +1148,7 @@ def shortlist():
         "cosine": cosine_cases,
         "nonfinite": nonfinite,
         "cache_counters": _cache_counter_cases(),
+        "cache_float32": _cache_float32_cases(),
         "refusals": refusals,
         "predicts": predicts,
     }
@@ -1477,6 +1478,87 @@ def _cache_counter_cases():
         calls.append({"texts": list(texts), "size": info["size"], "maxsize": info["maxsize"],
                       "hits": info["hits"], "misses": info["misses"]})
     return calls
+
+
+def _cache_float32_cases():
+    """Rows and rankings from `cached_embed_fn`, pinning its float32 narrowing and overflow.
+
+    Python's `cached_embed_fn` casts freshly embedded rows with `np.asarray(raw, dtype=np.float32)`
+    and then runs `np.nan_to_num(..., nan=0.0, posinf=0.0, neginf=0.0)`. A port that keeps float64
+    rows differs on values not exactly representable in float32 (0.1, 1/3, float32 subnormals) and
+    keeps finite doubles beyond float32 range (3.4028235677973366e38, 1e300) instead of overflowing
+    them to inf and zeroing them.
+    """
+    import warnings
+    import numpy as np
+    from laya import shortlist as mod
+
+    row_inputs = [
+        ("rounding", [0.1, 1.0 / 3.0, -0.1, 1e-40]),
+        ("overflow-and-specials", [
+            3.4028235677973366e38, 1e300, -1e300, -0.0,
+            float("nan"), float("inf"), float("-inf"),
+        ]),
+    ]
+    rows = []
+    for name, values in row_inputs:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            wrapped = mod.cached_embed_fn(
+                lambda texts, vals=values: np.asarray([vals for _ in texts], dtype=np.float64),
+                maxsize=16,
+            )
+            first = wrapped(["x"])[0]
+            second = wrapped(["x"])[0]
+        assert np.array_equal(first, second), "%s: cached repeat differed" % name
+        rows.append({
+            "name": name,
+            "input": [_json_float(v) for v in values],
+            "expected": [_json_float(float(v)) for v in first],
+        })
+
+    ranking_specs = [
+        ("overflow-changes-order", "s", {"huge": "h", "neg": "n", "pos": "p"}, 2, {
+            "s": [1.0, 0.0],
+            "huge: h": [1e40, 0.0],
+            "neg: n": [-1.0, 0.0],
+            "pos: p": [0.1, 1.0 / 3.0],
+        }),
+        ("rounding-shifts-scores", "s", {"a": "a", "b": "b", "c": "c"}, 2, {
+            "s": [0.1, 1.0 / 3.0],
+            "a: a": [0.3, 0.7],
+            "b: b": [0.7, 0.3],
+            "c: c": [1e-40, 1.0],
+        }),
+    ]
+    rankings = []
+    for name, state, criteria, k, vectors in ranking_specs:
+        def stub(texts, vecs=vectors):
+            return np.asarray([vecs[t] for t in texts], dtype=np.float64)
+
+        u_labels, u_scores, _, _ = mod._rank(state, criteria, stub, k, None)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            c_labels, c_scores, _, _ = mod._rank(
+                state, criteria, mod.cached_embed_fn(stub, maxsize=16), k, None
+            )
+        rankings.append({
+            "name": name,
+            "state": state,
+            "criteria": criteria,
+            "k": k,
+            "vectors": vectors,
+            "unwrapped": {
+                "labels": u_labels,
+                "scores": [_round_score(v) for v in u_scores],
+            },
+            "cached": {
+                "labels": c_labels,
+                "scores": [_round_score(v) for v in c_scores],
+            },
+        })
+
+    return {"rows": rows, "rankings": rankings}
 
 
 def _round_shortlist(shortlist):

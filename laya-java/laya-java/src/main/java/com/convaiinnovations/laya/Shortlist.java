@@ -613,6 +613,11 @@ public final class Shortlist {
      * misses are deduplicated and embedded in one call. Nothing is cached when the embedder
      * throws or returns a bad shape, so a transient failure cannot poison the cache.
      *
+     * <p>Rows are narrowed to float32 before caching and returning, matching Python's
+     * {@code cached_embed_fn}: any value that is non-finite after narrowing (including finite
+     * doubles outside float32 range) becomes {@code 0.0}. Because of float32 rounding, a wrapped
+     * first call can differ from the unwrapped one in its last digits.
+     *
      * <p>Safe to share between threads. The lock covers cache reads and writes only, never the
      * embedding call, so one slow embed does not block every other caller's cache hits.
      */
@@ -669,6 +674,18 @@ public final class Shortlist {
             // the unwrapped embedder costs and a slow embed does not block other callers' hits.
             List<String> toEmbed = new ArrayList<>(wanted);
             double[][] fresh = embeddings(delegate, toEmbed);
+            // Narrow to float32 before checking width, caching, or returning, matching Python's
+            // `cached_embed_fn` (`np.asarray(raw, dtype=np.float32)` then `nan_to_num`): finite
+            // doubles outside float32 range overflow to +/-Infinity and then become 0.0.
+            for (double[] row : fresh) {
+                for (int i = 0; i < row.length; i++) {
+                    double v = (float) row[i];
+                    if (!Double.isFinite(v)) {
+                        v = 0.0;
+                    }
+                    row[i] = v;
+                }
+            }
 
             // Rows of one width cannot be stacked against rows of another, and `rank` reads the
             // result as one matrix. A changed embedder -- a swapped or reloaded bi-encoder -- is

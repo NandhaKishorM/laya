@@ -247,6 +247,16 @@ export interface RouteOptions {
   lang_guess?: LangGuess;
   hooks?: HookArg;
   hooksRaise?: boolean;
+  /**
+   * Per-call limit in seconds for this call's hooks (null/absent = the Router's `hooksTimeout`), as
+   * Python's `hooks_timeout=`; validated the same way, so a bad value is refused even with no hook
+   * installed. It only bounds a hook that can be waited on: `Router.predictBatch` and `predict` race
+   * their async start, end and error hooks against it. `route` and `routeBatch` are synchronous, so
+   * they validate the value but cannot interrupt a synchronous `onRoute` hook.
+   */
+  hooksTimeout?: number | null;
+  /** Python-parity snake_case alias for `hooksTimeout`. */
+  hooks_timeout?: number | null;
 }
 
 /**
@@ -267,6 +277,16 @@ export interface PredictBatchOptions {
   onPredictStart?: PredictHookArg;
   onPredictEnd?: PredictHookArg;
   hooksRaise?: boolean;
+  /**
+   * Per-call limit in seconds for this call's hooks (null/absent = the Router's `hooksTimeout`), as
+   * Python's `hooks_timeout=`; validated the same way, so a bad value is refused even with no hook
+   * installed. It only bounds a hook that can be waited on: `Router.predictBatch` and `predict` race
+   * their async start, end and error hooks against it. `route` and `routeBatch` are synchronous, so
+   * they validate the value but cannot interrupt a synchronous `onRoute` hook.
+   */
+  hooksTimeout?: number | null;
+  /** Python-parity snake_case alias for `hooksTimeout`. */
+  hooks_timeout?: number | null;
   minConfidence?: PredictOptions["minConfidence"];
   /** Python parity alias for minConfidence. */
   min_confidence?: PredictOptions["min_confidence"];
@@ -489,6 +509,14 @@ export class Router extends HookRegistry {
     } else if (Array.isArray(opts.preload)) {
       void this.preload(opts.preload);
     }
+  }
+
+  /**
+   * `self.hooks_timeout if hooks_timeout is None else validate_timeout(hooks_timeout)`: a per-call
+   * value replaces the Router's and is validated even when no hook is installed.
+   */
+  private _callTimeout(opts: { hooksTimeout?: number | null; hooks_timeout?: number | null }): number | null {
+    return validateHooksTimeout(opts.hooksTimeout ?? opts.hooks_timeout ?? this.hooksTimeout);
   }
 
   /** `hooksTimeout` in the milliseconds `dispatchAsync` races against; null starts no timer. */
@@ -902,6 +930,9 @@ export class Router extends HookRegistry {
     const decision = this._route(state, questions, opts);
     const raiseErrors = opts.hooksRaise ?? this.hooksRaise;
     const active = composeHooks(this.hooks, opts.hooks);
+    // Validated after routing and after composing the hooks, in Python's `route` order. The
+    // dispatch below is synchronous, so the value cannot interrupt a hook; it is refused when invalid.
+    this._callTimeout(opts);
     const ctx = new PredictContext({
       states: [state],
       questions: (questions ?? {}) as Record<string, unknown>,
@@ -1073,7 +1104,7 @@ export class Router extends HookRegistry {
     // One read covers both paths because `predictLong` hands the same object as `opts` and `scan`,
     // and it gives the long path the Router default it did not have -- before, a limit there came
     // only from `scan.hooksTimeout`, never from the Router the caller built.
-    const hooksTimeout = validateHooksTimeout(opts.hooksTimeout ?? this.hooksTimeout);
+    const hooksTimeout = this._callTimeout(opts);
     const timeoutMs = hooksTimeout === null ? null : hooksTimeout * 1000;
     const hasStart = active.some((h) => typeof h.onPredictStart === "function");
     // The per-call token-budget overrides seed the context, so a start hook can read and rewrite
@@ -1267,6 +1298,9 @@ export class Router extends HookRegistry {
     if (!Array.isArray(requests)) {
       throw new TypeError("requests must be an array of request objects");
     }
+    // Python: an empty batch returns before the limit is read; otherwise it is refused here, before
+    // any request routes. Each `route` call below receives it, as Python's `route_batch` forwards it.
+    if (requests.length > 0) this._callTimeout(opts);
     const decisions: RouteDecision[] = [];
     for (let i = 0; i < requests.length; i++) {
       const request = requests[i];
@@ -1297,6 +1331,8 @@ export class Router extends HookRegistry {
           langGuess: request.langGuess ?? request.lang_guess ?? null,
           hooks: opts.hooks,
           hooksRaise: opts.hooksRaise,
+          hooksTimeout: opts.hooksTimeout,
+          hooks_timeout: opts.hooks_timeout,
           explain,
         }),
       );
@@ -1370,6 +1406,10 @@ export class Router extends HookRegistry {
     // `opts.hooks`; start and end are validated here, after routing and before a checkpoint loads.
     const active = composeHooks(this.hooks, opts.hooks, opts.onPredictStart, opts.onPredictEnd);
     const raiseErrors = opts.hooksRaise ?? this.hooksRaise;
+    // Python reads it here, after `route_batch`: the start, end and error hooks below are awaited
+    // against it, replacing the Router's value for this call.
+    const hooksTimeout = this._callTimeout(opts);
+    const timeoutMs = hooksTimeout === null ? null : hooksTimeout * 1000;
     // Marks every request that has results, once its group settles and before any end hook runs,
     // so a request skipped by a start hook and one that just ran through inference read the same
     // `low_confidence` the caller does. Python's `Router.predict_batch` gates `ctx.results` from
@@ -1416,7 +1456,7 @@ export class Router extends HookRegistry {
             headMaxLen: requests[i].headMaxLen ?? null,
           });
           started.push(ctx);
-          dispatch(active, "onPredictStart", ctx, { raiseErrors });
+          await dispatchAsync(active, "onPredictStart", ctx, { raiseErrors, timeoutMs });
         }
 
         // Order-sensitive at every nesting level (#166): options are positional, so two
@@ -1549,20 +1589,20 @@ export class Router extends HookRegistry {
         for (const ctx of started) {
           ctx.error = err;
           try {
-            dispatch(active, "onError", ctx, { raiseErrors });
+            await dispatchAsync(active, "onError", ctx, { raiseErrors, timeoutMs });
           } catch {
             // The batch failure remains the exception the caller receives.
           }
         }
         try {
-          this._endContexts(active, started, raiseErrors);
+          await this._endContexts(active, started, raiseErrors, timeoutMs);
         } catch {
           // A failing end hook is chained onto the batch failure, not raised instead.
         }
         throw err;
       }
       gate(started);
-      this._endContexts(active, started, raiseErrors);
+      await this._endContexts(active, started, raiseErrors, timeoutMs);
       for (let s = 0; s < indices.length; s++) {
         results[indices[s]] = started[s].results![0] as unknown as RoutedResult;
       }
@@ -1596,7 +1636,12 @@ export class Router extends HookRegistry {
    * Python's `Router.predict_batch` ends its contexts the same way and says so
    * (`laya/router.py::_end_contexts`).
    */
-  private _endContexts(active: Hook[], contexts: PredictContext[], raiseErrors: boolean): void {
+  private async _endContexts(
+    active: Hook[],
+    contexts: PredictContext[],
+    raiseErrors: boolean,
+    timeoutMs: number | null,
+  ): Promise<void> {
     for (const ctx of contexts) {
       ctx.markElapsed();
       if (ctx.results !== null) ctx.usage = aggregateUsage(ctx.results);
@@ -1604,7 +1649,7 @@ export class Router extends HookRegistry {
     let firstError: unknown = null;
     for (const ctx of [...contexts].reverse()) {
       try {
-        dispatch(active, "onPredictEnd", ctx, { raiseErrors });
+        await dispatchAsync(active, "onPredictEnd", ctx, { raiseErrors, timeoutMs });
       } catch (hookErr) {
         if (ctx.error === null && firstError === null) firstError = hookErr;
       }

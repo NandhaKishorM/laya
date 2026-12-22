@@ -117,6 +117,7 @@ final class OptionStabilityParityTest {
         boolean sawNoProbe = false;
         boolean sawAlreadyLettered = false;
         boolean sawCompensatedSum = false;
+        Set<String> seenNonStringStateCases = new HashSet<>();
 
         for (Map<String, Object> c : cases) {
             String name = (String) c.get("name");
@@ -125,6 +126,9 @@ final class OptionStabilityParityTest {
             }
             if (name.startsWith("compensated-sum")) {
                 sawCompensatedSum = true;
+            }
+            if (name.startsWith("state-")) {
+                seenNonStringStateCases.add(name);
             }
             String layout = (String) c.get("layout");
             seenLayouts.add(layout);
@@ -191,6 +195,9 @@ final class OptionStabilityParityTest {
         assertTrue(sawNoProbe, "fixture must cover no-probe case");
         assertTrue(sawAlreadyLettered, "fixture must cover #1493 already-lettered suppression");
         assertTrue(sawCompensatedSum, "fixture must cover #1736 compensated float sum");
+        assertTrue(seenNonStringStateCases.containsAll(
+                        List.of("state-dict", "state-list", "state-true", "state-none", "state-int", "state-nested")),
+                "fixture must cover #1738 non-string state repr seeding, saw " + seenNonStringStateCases);
     }
 
     @Test

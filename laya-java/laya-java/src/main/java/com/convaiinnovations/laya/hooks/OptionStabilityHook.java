@@ -45,11 +45,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code OptionStabilityHook._detect_layout}. An unrecognised string logs a warning and defaults to
  * {@code "sequential"}.
  *
- * <p><b>Seed parity.</b> String states, multi-state batches ({@code "batch"}), and explicit seeds
- * reproduce Python's CRC32 + MT19937 shuffles bit for bit. For single structured (non-string)
- * states without an explicit seed, Python hashes {@code repr(state)} while Java hashes
- * {@link PythonJson#dumps(Object)}; pass an explicit {@link Builder#seed(String)} when
- * cross-language parity is required on structured states.
+ * <p><b>Seed parity.</b> String states, JSON-shaped non-string states (seeded via
+ * {@link PythonJson#repr(Object)}, matching Python's {@code repr(state)}), multi-state batches
+ * ({@code "batch"}), and explicit seeds reproduce Python's CRC32 + MT19937 shuffles bit for bit.
+ * Non-JSON Java objects fall back to {@link String#valueOf(Object)}; pass an explicit
+ * {@link Builder#seed(String)} if cross-language parity is needed on custom object types.
  */
 public final class OptionStabilityHook implements Hook {
 
@@ -847,11 +847,7 @@ public final class OptionStabilityHook implements Hook {
         if (state instanceof String s) {
             return s;
         }
-        try {
-            return PythonJson.dumps(state);
-        } catch (RuntimeException ignored) {
-            return String.valueOf(state);
-        }
+        return PythonJson.repr(state);
     }
 
     private static Map<String, String> identityMap(List<String> labels) {

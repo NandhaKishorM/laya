@@ -162,6 +162,13 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
+  `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
+  `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and
+  scientific notation, with `String.valueOf` fallback for non-JSON objects) instead of
+  `PythonJson.dumps(state)`, restoring bit-for-bit variant-shuffle parity with Python on
+  single structured states without an explicit seed (#1738). Also consolidated
+  `CalibrationFile.pyRepr` onto `PythonJson.repr(Object)`.
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value

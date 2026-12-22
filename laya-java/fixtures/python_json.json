@@ -2213,6 +2213,211 @@
       "dumps": "{}"
     }
   ],
+  "repr_values": [
+    {
+      "value": null,
+      "repr": "None"
+    },
+    {
+      "value": true,
+      "repr": "True"
+    },
+    {
+      "value": false,
+      "repr": "False"
+    },
+    {
+      "value": 0,
+      "repr": "0"
+    },
+    {
+      "value": -7,
+      "repr": "-7"
+    },
+    {
+      "value": 42,
+      "repr": "42"
+    },
+    {
+      "value": 9223372036854775807,
+      "repr": "9223372036854775807"
+    },
+    {
+      "value": -9223372036854775808,
+      "repr": "-9223372036854775808"
+    },
+    {
+      "value": 123456789012345678901234567890,
+      "repr": "123456789012345678901234567890"
+    },
+    {
+      "value": 0.0,
+      "repr": "0.0"
+    },
+    {
+      "value": -0.0,
+      "repr": "-0.0"
+    },
+    {
+      "value": 0.1,
+      "repr": "0.1"
+    },
+    {
+      "value": 0.2,
+      "repr": "0.2"
+    },
+    {
+      "value": 0.3,
+      "repr": "0.3"
+    },
+    {
+      "value": 1e+16,
+      "repr": "1e+16"
+    },
+    {
+      "value": 1e-05,
+      "repr": "1e-05"
+    },
+    {
+      "value": 0.0001,
+      "repr": "0.0001"
+    },
+    {
+      "value": 1e+23,
+      "repr": "1e+23"
+    },
+    {
+      "value": {
+        "$float": "nan"
+      },
+      "repr": "nan"
+    },
+    {
+      "value": {
+        "$float": "inf"
+      },
+      "repr": "inf"
+    },
+    {
+      "value": {
+        "$float": "-inf"
+      },
+      "repr": "-inf"
+    },
+    {
+      "value": "",
+      "repr": "''"
+    },
+    {
+      "value": "plain",
+      "repr": "'plain'"
+    },
+    {
+      "value": "single'quote",
+      "repr": "\"single'quote\""
+    },
+    {
+      "value": "double\"quote",
+      "repr": "'double\"quote'"
+    },
+    {
+      "value": "both'and\"quotes",
+      "repr": "'both\\'and\"quotes'"
+    },
+    {
+      "value": "back\\slash",
+      "repr": "'back\\\\slash'"
+    },
+    {
+      "value": "line1\nline2\r\t",
+      "repr": "'line1\\nline2\\r\\t'"
+    },
+    {
+      "value": "\u0000\u0007\u001f ",
+      "repr": "'\\x00\\x07\\x1f\\x7f\\xa0'"
+    },
+    {
+      "value": "café 中文 😀",
+      "repr": "'café 中文 😀'"
+    },
+    {
+      "value": [],
+      "repr": "[]"
+    },
+    {
+      "value": {},
+      "repr": "{}"
+    },
+    {
+      "value": [
+        1,
+        "two",
+        3.0,
+        true,
+        false,
+        null
+      ],
+      "repr": "[1, 'two', 3.0, True, False, None]"
+    },
+    {
+      "value": {
+        "a": "b"
+      },
+      "repr": "{'a': 'b'}"
+    },
+    {
+      "value": {
+        "b": 1,
+        "a": 2,
+        "z": [
+          1,
+          "x'y",
+          "p\"q",
+          null,
+          true,
+          2.5,
+          1e+16,
+          1e-05
+        ]
+      },
+      "repr": "{'b': 1, 'a': 2, 'z': [1, \"x'y\", 'p\"q', None, True, 2.5, 1e+16, 1e-05]}"
+    },
+    {
+      "value": {
+        "nested": {
+          "k": {
+            "deep": [
+              [],
+              {},
+              0.1,
+              -0.0,
+              {
+                "$float": "nan"
+              },
+              {
+                "$float": "inf"
+              },
+              {
+                "$float": "-inf"
+              },
+              123456789012345678901234567890
+            ]
+          }
+        }
+      },
+      "repr": "{'nested': {'k': {'deep': [[], {}, 0.1, -0.0, nan, inf, -inf, 123456789012345678901234567890]}}}"
+    },
+    {
+      "value": {
+        "café": "中文",
+        "ctrl\n\u0000": [
+          "a\\b",
+          "c'd"
+        ]
+      },
+      "repr": "{'café': '中文', 'ctrl\\n\\x00': ['a\\\\b', \"c'd\"]}"
+    }
+  ],
   "round4": {
     "distribution": [
       {

@@ -7100,8 +7100,8 @@
                   "rename"
                 ],
                 "option_layout": "sequential",
-                "decision": "VERIFY",
-                "soft_stability": 0.7999999999999999,
+                "decision": "ACCEPT",
+                "soft_stability": 0.8000000000000002,
                 "stability": 1.0,
                 "rename_stability": 1.0,
                 "reorder_stability": 1.0,
@@ -7251,8 +7251,8 @@
                   "rename"
                 ],
                 "option_layout": "sequential",
-                "decision": "ACCEPT",
-                "soft_stability": 0.7000000000000001,
+                "decision": "VERIFY",
+                "soft_stability": 0.6999999999999998,
                 "stability": 1.0,
                 "rename_stability": 1.0,
                 "reorder_stability": 1.0,
@@ -7402,8 +7402,8 @@
                   "rename"
                 ],
                 "option_layout": "sequential",
-                "decision": "ESCALATE",
-                "soft_stability": 0.39999999999999997,
+                "decision": "VERIFY",
+                "soft_stability": 0.4000000000000001,
                 "stability": 0.0,
                 "rename_stability": 0.0,
                 "reorder_stability": 0.0,
@@ -7435,6 +7435,1761 @@
               "q": {
                 "total": 2,
                 "distinct": 2
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "state-dict",
+      "states": [
+        {
+          "a": "b"
+        }
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "north": "North",
+            "south": "South",
+            "east": "East",
+            "west": "West"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "north: North",
+            "south: South",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "north: North",
+            "east: East",
+            "west: West",
+            "south: South"
+          ]
+        },
+        {
+          "key": "q::rel3",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "north: North",
+            "south: South"
+          ]
+        },
+        {
+          "key": "q::rel4",
+          "rendered": [
+            "east: East",
+            "north: North",
+            "west: West",
+            "south: South"
+          ]
+        },
+        {
+          "key": "q::rel5",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: East",
+            "D: West"
+          ]
+        },
+        {
+          "key": "q::rel6",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: South",
+            "D: North"
+          ]
+        },
+        {
+          "key": "q::rel7",
+          "rendered": [
+            "A: West",
+            "B: South",
+            "C: East",
+            "D: North"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.7,
+                "south": 0.30000000000000004,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel3": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel4": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel5": {
+              "type": "choice",
+              "choice": "A",
+              "probabilities": {
+                "A": 0.7,
+                "B": 0.30000000000000004,
+                "C": 0.0,
+                "D": 0.0
+              }
+            },
+            "q::rel6": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "D": 0.8,
+                "C": 0.19999999999999996,
+                "B": 0.0,
+                "A": 0.0
+              }
+            },
+            "q::rel7": {
+              "type": "choice",
+              "choice": "B",
+              "probabilities": {
+                "D": 0.25,
+                "B": 0.75,
+                "C": 0.0,
+                "A": 0.0
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2",
+              "q::rel3",
+              "q::rel4",
+              "q::rel5",
+              "q::rel6",
+              "q::rel7"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel1": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel2": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel3": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel4": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel5": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel6": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel7": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "ESCALATE",
+                "soft_stability": 0.56875,
+                "stability": 0.5714,
+                "rename_stability": 0.6667,
+                "reorder_stability": 0.5,
+                "n_variants": 8,
+                "distinct_choices": [
+                  "north",
+                  "south"
+                ],
+                "variant_choices": {
+                  "original": "north",
+                  "reversed": "south",
+                  "shuffle1": "north",
+                  "shuffle2": "north",
+                  "shuffle3": "south",
+                  "letters": "north",
+                  "letters_reversed": "north",
+                  "letters_shuffle": "south"
+                },
+                "variant_support": {
+                  "original": 0.8,
+                  "reversed": 0.25,
+                  "shuffle1": 0.7,
+                  "shuffle2": 0.8,
+                  "shuffle3": 0.25,
+                  "letters": 0.7,
+                  "letters_reversed": 0.8,
+                  "letters_shuffle": 0.25
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "state-list",
+      "states": [
+        [
+          1,
+          "two",
+          3.0
+        ]
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "north": "North",
+            "south": "South",
+            "east": "East",
+            "west": "West"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "north: North",
+            "south: South",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "south: South",
+            "east: East",
+            "west: West",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel3",
+          "rendered": [
+            "west: West",
+            "north: North",
+            "south: South",
+            "east: East"
+          ]
+        },
+        {
+          "key": "q::rel4",
+          "rendered": [
+            "south: South",
+            "north: North",
+            "west: West",
+            "east: East"
+          ]
+        },
+        {
+          "key": "q::rel5",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: East",
+            "D: West"
+          ]
+        },
+        {
+          "key": "q::rel6",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: South",
+            "D: North"
+          ]
+        },
+        {
+          "key": "q::rel7",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: North",
+            "D: South"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.7,
+                "south": 0.30000000000000004,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel3": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel4": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel5": {
+              "type": "choice",
+              "choice": "A",
+              "probabilities": {
+                "A": 0.7,
+                "B": 0.30000000000000004,
+                "C": 0.0,
+                "D": 0.0
+              }
+            },
+            "q::rel6": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "D": 0.8,
+                "C": 0.19999999999999996,
+                "B": 0.0,
+                "A": 0.0
+              }
+            },
+            "q::rel7": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "C": 0.25,
+                "D": 0.75,
+                "B": 0.0,
+                "A": 0.0
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2",
+              "q::rel3",
+              "q::rel4",
+              "q::rel5",
+              "q::rel6",
+              "q::rel7"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel1": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel2": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel3": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel4": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel5": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel6": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel7": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "ESCALATE",
+                "soft_stability": 0.56875,
+                "stability": 0.5714,
+                "rename_stability": 0.6667,
+                "reorder_stability": 0.5,
+                "n_variants": 8,
+                "distinct_choices": [
+                  "north",
+                  "south"
+                ],
+                "variant_choices": {
+                  "original": "north",
+                  "reversed": "south",
+                  "shuffle1": "north",
+                  "shuffle2": "north",
+                  "shuffle3": "south",
+                  "letters": "north",
+                  "letters_reversed": "north",
+                  "letters_shuffle": "south"
+                },
+                "variant_support": {
+                  "original": 0.8,
+                  "reversed": 0.25,
+                  "shuffle1": 0.7,
+                  "shuffle2": 0.8,
+                  "shuffle3": 0.25,
+                  "letters": 0.7,
+                  "letters_reversed": 0.8,
+                  "letters_shuffle": 0.25
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "state-true",
+      "states": [
+        true
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "north": "North",
+            "south": "South",
+            "east": "East",
+            "west": "West"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "north: North",
+            "south: South",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "south: South",
+            "north: North",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel3",
+          "rendered": [
+            "east: East",
+            "west: West",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel4",
+          "rendered": [
+            "south: South",
+            "north: North",
+            "west: West",
+            "east: East"
+          ]
+        },
+        {
+          "key": "q::rel5",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: East",
+            "D: West"
+          ]
+        },
+        {
+          "key": "q::rel6",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: South",
+            "D: North"
+          ]
+        },
+        {
+          "key": "q::rel7",
+          "rendered": [
+            "A: North",
+            "B: East",
+            "C: South",
+            "D: West"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.7,
+                "south": 0.30000000000000004,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel3": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel4": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel5": {
+              "type": "choice",
+              "choice": "A",
+              "probabilities": {
+                "A": 0.7,
+                "B": 0.30000000000000004,
+                "C": 0.0,
+                "D": 0.0
+              }
+            },
+            "q::rel6": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "D": 0.8,
+                "C": 0.19999999999999996,
+                "B": 0.0,
+                "A": 0.0
+              }
+            },
+            "q::rel7": {
+              "type": "choice",
+              "choice": "C",
+              "probabilities": {
+                "A": 0.25,
+                "C": 0.75,
+                "B": 0.0,
+                "D": 0.0
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2",
+              "q::rel3",
+              "q::rel4",
+              "q::rel5",
+              "q::rel6",
+              "q::rel7"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel1": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel2": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel3": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel4": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel5": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel6": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel7": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "ESCALATE",
+                "soft_stability": 0.56875,
+                "stability": 0.5714,
+                "rename_stability": 0.6667,
+                "reorder_stability": 0.5,
+                "n_variants": 8,
+                "distinct_choices": [
+                  "north",
+                  "south"
+                ],
+                "variant_choices": {
+                  "original": "north",
+                  "reversed": "south",
+                  "shuffle1": "north",
+                  "shuffle2": "north",
+                  "shuffle3": "south",
+                  "letters": "north",
+                  "letters_reversed": "north",
+                  "letters_shuffle": "south"
+                },
+                "variant_support": {
+                  "original": 0.8,
+                  "reversed": 0.25,
+                  "shuffle1": 0.7,
+                  "shuffle2": 0.8,
+                  "shuffle3": 0.25,
+                  "letters": 0.7,
+                  "letters_reversed": 0.8,
+                  "letters_shuffle": 0.25
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "state-none",
+      "states": [
+        null
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "north": "North",
+            "south": "South",
+            "east": "East",
+            "west": "West"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "north: North",
+            "south: South",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "north: North",
+            "south: South"
+          ]
+        },
+        {
+          "key": "q::rel3",
+          "rendered": [
+            "east: East",
+            "north: North",
+            "south: South",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel4",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: East",
+            "D: West"
+          ]
+        },
+        {
+          "key": "q::rel5",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: South",
+            "D: North"
+          ]
+        },
+        {
+          "key": "q::rel6",
+          "rendered": [
+            "A: South",
+            "B: North",
+            "C: West",
+            "D: East"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.7,
+                "south": 0.30000000000000004,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel3": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel4": {
+              "type": "choice",
+              "choice": "B",
+              "probabilities": {
+                "A": 0.25,
+                "B": 0.75,
+                "C": 0.0,
+                "D": 0.0
+              }
+            },
+            "q::rel5": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "D": 0.7,
+                "C": 0.30000000000000004,
+                "B": 0.0,
+                "A": 0.0
+              }
+            },
+            "q::rel6": {
+              "type": "choice",
+              "choice": "B",
+              "probabilities": {
+                "B": 0.8,
+                "A": 0.19999999999999996,
+                "D": 0.0,
+                "C": 0.0
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 700,
+            "output_tokens": 7,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2",
+              "q::rel3",
+              "q::rel4",
+              "q::rel5",
+              "q::rel6"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel1": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel2": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel3": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel4": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel5": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel6": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "VERIFY",
+                "soft_stability": 0.6142857142857142,
+                "stability": 0.6667,
+                "rename_stability": 0.6667,
+                "reorder_stability": 0.6667,
+                "n_variants": 7,
+                "distinct_choices": [
+                  "north",
+                  "south"
+                ],
+                "variant_choices": {
+                  "original": "north",
+                  "reversed": "south",
+                  "shuffle1": "north",
+                  "shuffle3": "north",
+                  "letters": "south",
+                  "letters_reversed": "north",
+                  "letters_shuffle": "north"
+                },
+                "variant_support": {
+                  "original": 0.8,
+                  "reversed": 0.25,
+                  "shuffle1": 0.7,
+                  "shuffle3": 0.8,
+                  "letters": 0.25,
+                  "letters_reversed": 0.7,
+                  "letters_shuffle": 0.8
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 700,
+            "output_tokens": 7,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "state-int",
+      "states": [
+        7
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "north": "North",
+            "south": "South",
+            "east": "East",
+            "west": "West"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "north: North",
+            "south: South",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "south: South",
+            "east: East",
+            "west: West",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel3",
+          "rendered": [
+            "west: West",
+            "north: North",
+            "south: South",
+            "east: East"
+          ]
+        },
+        {
+          "key": "q::rel4",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: East",
+            "D: West"
+          ]
+        },
+        {
+          "key": "q::rel5",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: South",
+            "D: North"
+          ]
+        },
+        {
+          "key": "q::rel6",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: West",
+            "D: East"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.7,
+                "south": 0.30000000000000004,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel3": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel4": {
+              "type": "choice",
+              "choice": "B",
+              "probabilities": {
+                "A": 0.25,
+                "B": 0.75,
+                "C": 0.0,
+                "D": 0.0
+              }
+            },
+            "q::rel5": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "D": 0.7,
+                "C": 0.30000000000000004,
+                "B": 0.0,
+                "A": 0.0
+              }
+            },
+            "q::rel6": {
+              "type": "choice",
+              "choice": "A",
+              "probabilities": {
+                "A": 0.8,
+                "B": 0.19999999999999996,
+                "D": 0.0,
+                "C": 0.0
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 700,
+            "output_tokens": 7,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2",
+              "q::rel3",
+              "q::rel4",
+              "q::rel5",
+              "q::rel6"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel1": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel2": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel3": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel4": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel5": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel6": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "VERIFY",
+                "soft_stability": 0.6142857142857142,
+                "stability": 0.6667,
+                "rename_stability": 0.6667,
+                "reorder_stability": 0.6667,
+                "n_variants": 7,
+                "distinct_choices": [
+                  "north",
+                  "south"
+                ],
+                "variant_choices": {
+                  "original": "north",
+                  "reversed": "south",
+                  "shuffle1": "north",
+                  "shuffle3": "north",
+                  "letters": "south",
+                  "letters_reversed": "north",
+                  "letters_shuffle": "north"
+                },
+                "variant_support": {
+                  "original": 0.8,
+                  "reversed": 0.25,
+                  "shuffle1": 0.7,
+                  "shuffle3": 0.8,
+                  "letters": 0.25,
+                  "letters_reversed": 0.7,
+                  "letters_shuffle": 0.8
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 700,
+            "output_tokens": 7,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "state-nested",
+      "states": [
+        {
+          "a": 1,
+          "b": [
+            1,
+            2.5,
+            null,
+            true,
+            "x'y"
+          ],
+          "k": {
+            "j": [
+              [],
+              {},
+              "q\"s",
+              "café",
+              "我",
+              1e+16
+            ]
+          }
+        }
+      ],
+      "questions": {
+        "q": {
+          "type": "choice",
+          "instructions": "Choose a suitable action.",
+          "criteria": {
+            "north": "North",
+            "south": "South",
+            "east": "East",
+            "west": "West"
+          }
+        }
+      },
+      "layout": "sequential",
+      "options": {
+        "accept": 0.8,
+        "escalate": 0.6
+      },
+      "expanded": [
+        {
+          "key": "q",
+          "rendered": [
+            "north: North",
+            "south: South",
+            "east: East",
+            "west: West"
+          ]
+        },
+        {
+          "key": "q::rel1",
+          "rendered": [
+            "west: West",
+            "east: East",
+            "south: South",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel2",
+          "rendered": [
+            "north: North",
+            "east: East",
+            "west: West",
+            "south: South"
+          ]
+        },
+        {
+          "key": "q::rel3",
+          "rendered": [
+            "east: East",
+            "south: South",
+            "west: West",
+            "north: North"
+          ]
+        },
+        {
+          "key": "q::rel4",
+          "rendered": [
+            "north: North",
+            "west: West",
+            "south: South",
+            "east: East"
+          ]
+        },
+        {
+          "key": "q::rel5",
+          "rendered": [
+            "A: North",
+            "B: South",
+            "C: East",
+            "D: West"
+          ]
+        },
+        {
+          "key": "q::rel6",
+          "rendered": [
+            "A: West",
+            "B: East",
+            "C: South",
+            "D: North"
+          ]
+        },
+        {
+          "key": "q::rel7",
+          "rendered": [
+            "A: East",
+            "B: West",
+            "C: North",
+            "D: South"
+          ]
+        }
+      ],
+      "model_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel1": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel2": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.7,
+                "south": 0.30000000000000004,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel3": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel4": {
+              "type": "choice",
+              "choice": "south",
+              "probabilities": {
+                "north": 0.25,
+                "south": 0.75,
+                "east": 0.0,
+                "west": 0.0
+              }
+            },
+            "q::rel5": {
+              "type": "choice",
+              "choice": "A",
+              "probabilities": {
+                "A": 0.7,
+                "B": 0.30000000000000004,
+                "C": 0.0,
+                "D": 0.0
+              }
+            },
+            "q::rel6": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "D": 0.8,
+                "C": 0.19999999999999996,
+                "B": 0.0,
+                "A": 0.0
+              }
+            },
+            "q::rel7": {
+              "type": "choice",
+              "choice": "D",
+              "probabilities": {
+                "C": 0.25,
+                "D": 0.75,
+                "A": 0.0,
+                "B": 0.0
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q",
+              "q::rel1",
+              "q::rel2",
+              "q::rel3",
+              "q::rel4",
+              "q::rel5",
+              "q::rel6",
+              "q::rel7"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel1": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel2": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel3": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel4": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel5": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel6": {
+                "total": 4,
+                "distinct": 4
+              },
+              "q::rel7": {
+                "total": 4,
+                "distinct": 4
+              }
+            }
+          }
+        }
+      ],
+      "expected_results": [
+        {
+          "answers": {
+            "q": {
+              "type": "choice",
+              "choice": "north",
+              "probabilities": {
+                "north": 0.8,
+                "south": 0.19999999999999996,
+                "east": 0.0,
+                "west": 0.0
+              },
+              "reliability": {
+                "probes": [
+                  "reorder",
+                  "rename"
+                ],
+                "option_layout": "sequential",
+                "decision": "ESCALATE",
+                "soft_stability": 0.56875,
+                "stability": 0.5714,
+                "rename_stability": 0.6667,
+                "reorder_stability": 0.5,
+                "n_variants": 8,
+                "distinct_choices": [
+                  "north",
+                  "south"
+                ],
+                "variant_choices": {
+                  "original": "north",
+                  "reversed": "south",
+                  "shuffle1": "north",
+                  "shuffle2": "north",
+                  "shuffle3": "south",
+                  "letters": "north",
+                  "letters_reversed": "north",
+                  "letters_shuffle": "south"
+                },
+                "variant_support": {
+                  "original": 0.8,
+                  "reversed": 0.25,
+                  "shuffle1": 0.7,
+                  "shuffle2": 0.8,
+                  "shuffle3": 0.25,
+                  "letters": 0.7,
+                  "letters_reversed": 0.8,
+                  "letters_shuffle": 0.25
+                }
+              }
+            }
+          },
+          "usage": {
+            "input_tokens": 800,
+            "output_tokens": 8,
+            "truncated_questions": [
+              "q"
+            ],
+            "options": {
+              "q": {
+                "total": 4,
+                "distinct": 4
               }
             }
           }

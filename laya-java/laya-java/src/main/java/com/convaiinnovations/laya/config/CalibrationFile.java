@@ -179,7 +179,7 @@ public final class CalibrationFile {
         for (int i = 0; i < temperature.size(); i++) {
             Object raw = temperature.get(i);
             if (temperatureRejected(raw, applied[i])) {
-                rejected.add("temperature[" + i + "]=" + pyRepr(raw) + " -> "
+                rejected.add("temperature[" + i + "]=" + PythonJson.repr(raw) + " -> "
                         + formatG(applied[i]));
             }
         }
@@ -188,7 +188,7 @@ public final class CalibrationFile {
             Object raw = entry.getValue();
             double app = appliedByOptions.get(key);
             if (temperatureRejected(raw, app)) {
-                rejected.add(key + "=" + pyRepr(raw) + " -> " + formatG(app));
+                rejected.add(key + "=" + PythonJson.repr(raw) + " -> " + formatG(app));
             }
         }
         if (!rejected.isEmpty()) {
@@ -249,7 +249,7 @@ public final class CalibrationFile {
         if (raw == null) {
             return BigInteger.ONE;
         }
-        String message = "calibration JSON version must be an integer, got " + pyRepr(raw);
+        String message = "calibration JSON version must be an integer, got " + PythonJson.repr(raw);
         if (raw instanceof Long l) {
             return BigInteger.valueOf(l);
         }
@@ -335,14 +335,14 @@ public final class CalibrationFile {
                     : binsRaw instanceof BigInteger b ? b : null;
             if (bins == null || bins.compareTo(BigInteger.ONE) < 0) {
                 throw new IllegalArgumentException(
-                        at + " must have an integer \"bins\" >= 1, got " + pyRepr(binsRaw));
+                        at + " must have an integer \"bins\" >= 1, got " + PythonJson.repr(binsRaw));
             }
             if (!(valuesRaw instanceof List<?> values)
                     || !BigInteger.valueOf(values.size()).equals(bins)) {
                 throw new IllegalArgumentException(
                         at + " must have \"values\" of length \"bins\" (" + bins + ")");
             }
-            String numbersMsg = at + " values must be numbers, got " + pyRepr(values);
+            String numbersMsg = at + " values must be numbers, got " + PythonJson.repr(values);
             // Match Python's `[float(v) for v in values]` running before the isinstance check:
             // an integer too large for a double raises OverflowError -> "values must be numbers".
             List<Double> parsed = new ArrayList<>(values.size());
@@ -365,11 +365,11 @@ public final class CalibrationFile {
             for (double v : parsed) {
                 if (!Double.isFinite(v)) {
                     throw new IllegalArgumentException(
-                            at + " values must be finite, got " + pyRepr(values));
+                            at + " values must be finite, got " + PythonJson.repr(values));
                 }
                 if (!(0.0 <= v && v <= 1.0)) {
                     throw new IllegalArgumentException(
-                            at + " values must be in [0, 1], got " + pyRepr(values));
+                            at + " values must be in [0, 1], got " + PythonJson.repr(values));
                 }
             }
             result.put(name, new BinningEntry(bins.intValueExact(), parsed));
@@ -515,53 +515,6 @@ public final class CalibrationFile {
 
     private static boolean isAsciiWhitespace(char c) {
         return c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r';
-    }
-
-    private static String pyRepr(Object value) {
-        if (value == null) {
-            return "None";
-        }
-        if (value instanceof Boolean b) {
-            return b ? "True" : "False";
-        }
-        if (value instanceof Long || value instanceof BigInteger) {
-            return value.toString();
-        }
-        if (value instanceof Double d) {
-            if (Double.isNaN(d)) {
-                return "nan";
-            }
-            if (Double.isInfinite(d)) {
-                return d > 0 ? "inf" : "-inf";
-            }
-            return PythonJson.repr(d);
-        }
-        if (value instanceof String s) {
-            return PythonJson.repr(s);
-        }
-        if (value instanceof List<?> list) {
-            StringBuilder sb = new StringBuilder("[");
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) {
-                    sb.append(", ");
-                }
-                sb.append(pyRepr(list.get(i)));
-            }
-            return sb.append(']').toString();
-        }
-        if (value instanceof Map<?, ?> map) {
-            StringBuilder sb = new StringBuilder("{");
-            boolean first = true;
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (!first) {
-                    sb.append(", ");
-                }
-                first = false;
-                sb.append(pyRepr(entry.getKey())).append(": ").append(pyRepr(entry.getValue()));
-            }
-            return sb.append('}').toString();
-        }
-        return String.valueOf(value);
     }
 
     private static String typeName(Object value) {

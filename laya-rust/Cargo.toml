@@ -78,3 +78,6 @@ load-dynamic = ["ort/load-dynamic"]
 # GPU execution providers, forwarded to `ort`'s own features of the same name.
 cuda = ["ort/cuda"]
 directml = ["ort/directml"]
+# Internal CI/test seam for memoising identical forward passes across parity replays. Off by
+# default so default builds pay no lock overhead and expose no test-only hook surface.
+test-hooks = []

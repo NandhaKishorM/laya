@@ -88,6 +88,9 @@ FUSED_FILES = [
     "fixtures.npz",
 ]
 SPLIT_FILES = ["encoder.onnx", "head.onnx", "rl_agent_config.json", "tokenizer.json"]
+FAMILIES = ["standard", "batch", "long"]
+SELECTABLE_FAMILIES = FAMILIES + ["router"]
+LAYOUTS = ["all", "fused", "split"]
 
 
 def inputs_hash(revision: str) -> str:
@@ -245,13 +248,20 @@ def export_split(name: str, root: str, model_dir: str, stamp: str, env: dict):
     publish(staging, final, stamp)
 
 
-def regen_checkpoint(name: str, root: str, revision: str, force: bool):
+def family_args(families) -> list:
+    """The dump_golden.py arguments that select `families` (none: record all of them)."""
+    return [a for family in SELECTABLE_FAMILIES if family in (families or ()) for a in ("--family", family)]
+
+
+def regen_checkpoint(name: str, root: str, revision: str, force: bool, families=None, layout: str = "all"):
     print("\n=== %s ===" % name)
     stamp = inputs_hash(revision)
     fused = os.path.join(root, "onnx", name)
     split = os.path.join(root, "onnx-split", name)
-    need_fused = force or not is_valid(fused, FUSED_FILES, stamp)
-    need_split = force or not is_valid(split, SPLIT_FILES, stamp)
+    want_fused = True  # dump_golden.py always records from the fused graph
+    want_split = layout in ("all", "split")
+    need_fused = want_fused and (force or not is_valid(fused, FUSED_FILES, stamp))
+    need_split = want_split and (force or not is_valid(split, SPLIT_FILES, stamp))
 
     if need_fused or need_split:
         model_dir = snapshot(name, revision)
@@ -263,9 +273,9 @@ def regen_checkpoint(name: str, root: str, revision: str, force: bool):
         if need_split:
             export_split(name, root, model_dir, stamp, env)
     else:
-        print("fused and split exports are up to date; reusing %s and %s" % (fused, split))
+        print("exports are up to date; reusing %s" % (fused if not want_split else "%s and %s" % (fused, split)))
 
-    run([sys.executable, DUMP_GOLDEN, "--checkpoint", name, "--onnx", fused])
+    run([sys.executable, DUMP_GOLDEN, "--checkpoint", name, "--onnx", fused] + family_args(families))
 
 
 def main() -> int:
@@ -299,6 +309,18 @@ def main() -> int:
         action="store_true",
         help="Re-export even when a valid artifact directory already exists.",
     )
+    ap.add_argument(
+        "--family",
+        action="append",
+        choices=SELECTABLE_FAMILIES,
+        help="Record only these families of golden cases (repeatable; default: all).",
+    )
+    ap.add_argument(
+        "--layout",
+        choices=LAYOUTS,
+        default="all",
+        help="Which ONNX layouts to export (default: all). 'fused' skips the split export.",
+    )
     args = ap.parse_args()
 
     # The exporters print check marks; a Windows console code page cannot encode them.
@@ -312,7 +334,7 @@ def main() -> int:
     t0 = time.perf_counter()
     try:
         for name in checkpoints:
-            regen_checkpoint(name, root, args.revision, args.force_export)
+            regen_checkpoint(name, root, args.revision, args.force_export, args.family, args.layout)
         if "routing" in selected:
             print("\n=== routing ===")
             run([sys.executable, DUMP_ROUTING, "--force"])

@@ -188,6 +188,20 @@ public static class TestArtifacts
     public const string AnyLayout = "any";
 
     /// <summary>
+    /// The trait that places a heavy fused replay in its own CI shard: <c>Family=batch</c> for
+    /// <c>predict_batch</c> replays and <c>Family=long</c> for <c>predict_long</c> replays. Untracked
+    /// tests belong to the <c>rest</c> shard. Filtering by trait means a deselected shard produces
+    /// no skipped test.
+    /// </summary>
+    public const string FamilyTrait = "Family";
+
+    /// <summary>Value of <see cref="FamilyTrait"/> for <c>predict_batch</c> replays.</summary>
+    public const string BatchFamily = "batch";
+
+    /// <summary>Value of <see cref="FamilyTrait"/> for <c>predict_long</c> replays.</summary>
+    public const string LongFamily = "long";
+
+    /// <summary>
     /// The <c>split</c> flag values a layout-parameterised theory yields (<c>false</c> is the fused
     /// layout, <c>true</c> the split one). <c>LAYA_TEST_LAYOUTS</c> is a space-separated list of
     /// <c>fused</c> and <c>split</c>; unset selects both, so ordinary local runs are unchanged.
@@ -269,29 +283,39 @@ public sealed class AllEnginesFixture : IDisposable
             var checkpoint = values[i]; // captured correctly: new variable each iteration
             // The recorded language cases name a table of per-language temperatures; an engine that has it answers
             // every other case as one without (a language is only looked up when a call names one).
-            _engines[(int)checkpoint] = new Lazy<LayaEngine>(() => LayaEngine.Create(new LayaOptions
+            _engines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: false, new LayaOptions
             {
                 ModelDirectory = TestArtifacts.For(checkpoint).Directory,
                 LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
             }));
-            _splitEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => LayaEngine.Create(new LayaOptions
+            _splitEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: true, new LayaOptions
             {
                 ModelDirectory = TestArtifacts.For(checkpoint).SplitDirectoryOrNull!,
                 LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
             }));
-            _calibratedEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => LayaEngine.Create(new LayaOptions
+            _calibratedEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: false, new LayaOptions
             {
                 ModelDirectory = TestArtifacts.For(checkpoint).Directory,
                 LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
                 Calibration = CalibrationFixture.Path,
             }));
-            _calibratedSplitEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => LayaEngine.Create(new LayaOptions
+            _calibratedSplitEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: true, new LayaOptions
             {
                 ModelDirectory = TestArtifacts.For(checkpoint).SplitDirectoryOrNull!,
                 LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
                 Calibration = CalibrationFixture.Path,
             }));
         }
+    }
+
+    private static LayaEngine CreateMemoized(LayaCheckpoint checkpoint, bool split, LayaOptions options)
+    {
+        var engine = LayaEngine.Create(options);
+        // Plain and calibrated engines share the same ONNX graph (calibration only alters
+        // post-processing), so sharing one exact-input memo per (checkpoint, layout) skips
+        // duplicate forward passes without skipping any tokenization, calibration or decoding.
+        engine.ForwardInterceptor = ForwardMemos.For(checkpoint, split).Forward;
+        return engine;
     }
 
     /// <summary>Whether an engine for <paramref name="checkpoint"/> can be loaded.</summary>

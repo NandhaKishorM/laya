@@ -32,6 +32,7 @@ Usage:
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import sys
@@ -118,17 +119,21 @@ CHECKPOINTS = {
 # Case families, selectable with --family. `batch` and `long` are the SUCCESS cases that replay
 # predict_batch / predict_long, the two slow replays; `standard` is everything else, every error
 # case included (batch and long errors are refused before any forward pass, so they are cheap).
+# `router` records only the two sample_app cases read by router_end_to_end_tests.rs.
 FAMILIES = ("standard", "batch", "long")
+SELECTABLE_FAMILIES = FAMILIES + ("router",)
+ROUTER_CASE_NAMES = frozenset({"sample_app_english", "sample_app_hindi"})
 
 
 def parse_families(values):
     """The families to record, in canonical order: `values` (repeated --family), else all of them."""
     if not values:
         return FAMILIES
-    unknown = [v for v in values if v not in FAMILIES]
+    unknown = [v for v in values if v not in SELECTABLE_FAMILIES]
     if unknown:
-        raise SystemExit("unknown --family %s; choose from %s" % (", ".join(map(repr, unknown)), ", ".join(FAMILIES)))
-    return tuple(f for f in FAMILIES if f in values)
+        raise SystemExit("unknown --family %s; choose from %s" % (
+            ", ".join(map(repr, unknown)), ", ".join(SELECTABLE_FAMILIES)))
+    return tuple(f for f in SELECTABLE_FAMILIES if f in values)
 
 
 # Strings the port's tokenizer must encode identically with add_special_tokens=False. Anything
@@ -223,6 +228,46 @@ JSON_PROBE = [
 ]
 
 
+class MemoizedSession:
+    """Caches exact-input ORT runs within one checkpoint recording.
+
+    Many cases (min_confidence, lang_temperatures, calibration, batch_size normalisation, decide)
+    feed identical tensors to the graph and differ only in post-processing. Returning fresh copies
+    for byte-identical feeds gives bit-identical goldens while skipping duplicate forward passes.
+    """
+
+    def __init__(self, session: ort.InferenceSession):
+        self._session = session
+        self._cache = {}
+        self.runs = 0
+        self.hits = 0
+
+    def get_inputs(self):
+        return self._session.get_inputs()
+
+    def get_outputs(self):
+        return self._session.get_outputs()
+
+    def run(self, output_names, input_feed, run_options=None):
+        h = hashlib.sha256()
+        h.update(repr(output_names).encode("utf-8"))
+        for name in sorted(input_feed):
+            arr = np.ascontiguousarray(input_feed[name])
+            h.update(name.encode("utf-8"))
+            h.update(str(arr.shape).encode("utf-8"))
+            h.update(arr.dtype.str.encode("utf-8"))
+            h.update(arr.tobytes())
+        key = h.digest()
+        hit = self._cache.get(key)
+        if hit is not None:
+            self.hits += 1
+            return [a.copy() for a in hit]
+        out = self._session.run(output_names, input_feed, run_options)
+        self.runs += 1
+        self._cache[key] = [a.copy() for a in out]
+        return out
+
+
 class OnnxForward:
     """Stands in for `DecisionModel.forward`, backed by the exported graph.
 
@@ -282,11 +327,11 @@ def build_agent(onnx_dir: str):
         cfg = json.load(f)
 
     tok = AutoTokenizer.from_pretrained(os.path.join(onnx_dir, "tokenizer"))
-    sess = ort.InferenceSession(
+    sess = MemoizedSession(ort.InferenceSession(
         os.path.join(onnx_dir, "model.onnx"),
         sess_options=ort.SessionOptions(),
         providers=["CPUExecutionProvider"],
-    )
+    ))
 
     agent = Agent.__new__(Agent)
     agent.cfg = cfg
@@ -881,7 +926,13 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
         """Errors are always `standard`; only the success cases belong to `batch` and `long`."""
         return ("standard" if expects_error else family) in families
 
-    for case in CASES if "standard" in families else ():
+    if "standard" in families:
+        standard_cases = CASES
+    elif "router" in families:
+        standard_cases = [c for c in CASES if c["name"] in ROUTER_CASE_NAMES]
+    else:
+        standard_cases = ()
+    for case in standard_cases:
         rec = record_case(agent, case)
         dump(rec, os.path.join(out_dir, "case_%s.json" % case["name"]))
         index.append({"name": case["name"], "file": "case_%s.json" % case["name"], "expects_error": False})
@@ -1041,7 +1092,11 @@ def run_checkpoint(onnx_dir: str, out_dir: str, families=None) -> int:
 
     dump(index, os.path.join(out_dir, "index.json"))
     dump(build_repr_probe(), os.path.join(out_dir, "repr_probe.json"))
-    print("done: %d cases -> %s" % (len(index), out_dir))
+    sess = getattr(getattr(agent, "model", None), "sess", None)
+    if sess is not None and hasattr(sess, "runs"):
+        print("done: %d cases (%d ORT runs, %d memo hits) -> %s" % (len(index), sess.runs, sess.hits, out_dir))
+    else:
+        print("done: %d cases -> %s" % (len(index), out_dir))
     return 0
 
 
@@ -1074,12 +1129,13 @@ def main() -> int:
     ap.add_argument(
         "--family",
         action="append",
-        choices=list(FAMILIES),
+        choices=list(SELECTABLE_FAMILIES),
         default=None,
         help=(
             "Record only these families of cases (repeatable; default: all). batch and long are the "
             "success cases that replay predict_batch / predict_long; standard is everything else, "
-            "every error case included. Case files of a family that is not recorded are removed."
+            "every error case included; router records only the two sample_app cases. Case files of "
+            "a family that is not recorded are removed."
         ),
     )
     args = ap.parse_args()

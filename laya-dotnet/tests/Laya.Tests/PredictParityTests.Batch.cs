@@ -34,6 +34,7 @@ public sealed partial class PredictParityTests
 
     [Theory]
     [Trait(TestArtifacts.LayoutTrait, TestArtifacts.AnyLayout)]
+    [Trait(TestArtifacts.FamilyTrait, TestArtifacts.BatchFamily)]
     [MemberData(nameof(BatchSuccessCases))]
     public void ReproducesBatchPredictions(LayaCheckpoint checkpoint, GoldenCaseInfo info, bool split)
     {
@@ -83,6 +84,7 @@ public sealed partial class PredictParityTests
     // token counts: each state's width (its longest question row) must equal Python's, and the
     // planned runs must be the ones Python made.
     [Theory]
+    [Trait(TestArtifacts.FamilyTrait, TestArtifacts.BatchFamily)]
     [MemberData(nameof(BatchSuccessCases))]
     public void PlansTheRecordedSessionRuns(LayaCheckpoint checkpoint, GoldenCaseInfo info, bool split)
     {

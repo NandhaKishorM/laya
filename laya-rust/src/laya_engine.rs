@@ -45,6 +45,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
+#[cfg(any(test, feature = "test-hooks"))]
+use std::sync::RwLock;
 use std::sync::{Arc, Mutex};
 
 const MODEL_NAME: &str = "laya-rl-agent";
@@ -66,6 +68,17 @@ pub struct LayaOutput {
     /// Flattened `[batch.count, n_act]` raw action-head scores.
     pub act_logits: Vec<f32>,
 }
+
+/// A test seam around the forward pass, gated behind the non-default `test-hooks` feature so
+/// default/published builds neither expose it nor pay any lock overhead on the hot path.
+/// Called with the collated batch and the real graph run, returning raw outputs.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub type ForwardHook = Arc<
+    dyn Fn(&CollatedBatch, &dyn Fn(&CollatedBatch) -> Result<LayaOutput>) -> Result<LayaOutput>
+        + Send
+        + Sync,
+>;
 
 /// One state's tokenized question rows, plus what its truncation report says, ready to collate.
 struct EncodedState {
@@ -120,6 +133,9 @@ pub struct LayaEngine {
     hooks: EngineHooks,
     /// Python's `self.binning_map`: the histogram-binning map a calibration file installed, if any.
     binning_map: Option<BinningMap>,
+    /// Test seam, absent from default builds; `None` unless a test installs one.
+    #[cfg(any(test, feature = "test-hooks"))]
+    forward_hook: RwLock<Option<ForwardHook>>,
 }
 
 /// What one call may change about how its states are scored: Python's `lang`, `max_len` and
@@ -202,6 +218,8 @@ impl LayaEngine {
             lang_temperatures,
             hooks: EngineHooks::new(options.hooks)?,
             binning_map,
+            #[cfg(any(test, feature = "test-hooks"))]
+            forward_hook: RwLock::new(None),
         })
     }
 
@@ -963,6 +981,20 @@ impl LayaEngine {
         }
 
         let batch = Collator::collate(&items, self.tokenizer.special().pad_id)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        let output = {
+            // Cloned out of the lock so the hook (and the run it wraps) never holds it.
+            let hook = self
+                .forward_hook
+                .read()
+                .expect("forward hook lock poisoned")
+                .clone();
+            match hook {
+                Some(hook) => hook(&batch, &|b| self.run(b))?,
+                None => self.run(&batch)?,
+            }
+        };
+        #[cfg(not(any(test, feature = "test-hooks")))]
         let output = self.run(&batch)?;
 
         // n_act is the act_logits column count, derived from the flat output length rather than
@@ -1031,6 +1063,18 @@ impl LayaEngine {
             );
         }
         Ok(results)
+    }
+
+    /// Installs (or, with `None`, removes) a [`ForwardHook`] that every prediction's forward pass
+    /// goes through. Test seam only, compiled only under `test` / `feature = "test-hooks"`:
+    /// [`LayaEngine::run`] itself is not affected.
+    #[cfg(any(test, feature = "test-hooks"))]
+    #[doc(hidden)]
+    pub fn set_forward_hook(&self, hook: Option<ForwardHook>) {
+        *self
+            .forward_hook
+            .write()
+            .expect("forward hook lock poisoned") = hook;
     }
 
     /// One forward pass over a collated batch, returning the raw graph outputs. See the

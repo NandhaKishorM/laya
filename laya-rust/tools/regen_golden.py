@@ -48,6 +48,8 @@ SPLIT_FILES = ["encoder.onnx", "head.onnx", "rl_agent_config.json", "tokenizer.j
 # checkpoint share an export cache. It is recorded in the goldens themselves (meta.json "families"),
 # which are always rewritten, so a filtered directory cannot be mistaken for a full one.
 FAMILIES = ["standard", "batch", "long"]
+SELECTABLE_FAMILIES = FAMILIES + ["router"]
+LAYOUTS = ["all", "fused", "split"]
 
 
 def inputs_hash(revision):
@@ -115,15 +117,17 @@ def publish(partial, final, stamp):
 
 def family_args(families):
     """The dump_golden.py arguments that select `families` (none: record all of them)."""
-    return [a for family in FAMILIES if family in (families or ()) for a in ("--family", family)]
+    return [a for family in SELECTABLE_FAMILIES if family in (families or ()) for a in ("--family", family)]
 
 
-def regen_checkpoint(name, root, revision, force, families=None):
+def regen_checkpoint(name, root, revision, force, families=None, layout="all"):
     stamp = inputs_hash(revision)
     fused = os.path.join(root, "onnx", name)
     split = os.path.join(root, "onnx-split", name)
-    need_fused = force or not is_valid(fused, FUSED_FILES, stamp)
-    need_split = force or not is_valid(split, SPLIT_FILES, stamp)
+    want_fused = True  # dump_golden.py always records from the fused graph
+    want_split = layout in ("all", "split")
+    need_fused = want_fused and (force or not is_valid(fused, FUSED_FILES, stamp))
+    need_split = want_split and (force or not is_valid(split, SPLIT_FILES, stamp))
     if need_fused or need_split:
         model_dir = snapshot(name, revision)
         env = dict(os.environ, HF_HUB_OFFLINE="1",
@@ -150,10 +154,13 @@ def main():
     ap.add_argument("--artifacts-root", default=REPO)
     ap.add_argument("--revision", default=HF_REVISION)
     ap.add_argument("--force-export", action="store_true")
-    ap.add_argument("--family", action="append", choices=FAMILIES,
+    ap.add_argument("--family", action="append", choices=SELECTABLE_FAMILIES,
                     help="record only these families of golden cases (repeatable; default: all). "
                          "batch and long are the success cases of predict_batch and predict_long; "
-                         "standard is everything else, every error case included")
+                         "standard is everything else, every error case included; router records "
+                         "only the two sample_app cases")
+    ap.add_argument("--layout", choices=LAYOUTS, default="all",
+                    help="which ONNX layouts to export (default: all). fused skips the split export")
     args = ap.parse_args()
     selected = args.checkpoint or ["all"]
     if "all" in selected:
@@ -163,7 +170,7 @@ def main():
     try:
         for name in CHECKPOINTS:
             if name in selected:
-                regen_checkpoint(name, root, args.revision, args.force_export, args.family)
+                regen_checkpoint(name, root, args.revision, args.force_export, args.family, args.layout)
         if "routing" in selected:
             run([sys.executable, os.path.join(TOOLS, "dump_routing_golden.py"), "--force"])
             run([sys.executable, os.path.join(TOOLS, "dump_differential_golden.py")])

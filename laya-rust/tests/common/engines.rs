@@ -165,13 +165,16 @@ fn load_with(checkpoint: LayaCheckpoint, calibrated: bool) -> Option<LayaEngine>
     if calibrated {
         options.calibration = Some(calibration_fixture());
     }
-    Some(LayaEngine::create(options).unwrap_or_else(|e| {
+    let engine = LayaEngine::create(options).unwrap_or_else(|e| {
         panic!(
             "failed to load engine for '{}' at {}: {e}",
             checkpoint.subdir(),
             dir.display()
         )
-    }))
+    });
+    #[cfg(feature = "test-hooks")]
+    super::forward_memo::ForwardMemos::attach(&engine, checkpoint, false);
+    Some(engine)
 }
 
 /// Loads the engine for `checkpoint` from its split-layout export (`<repo>/onnx-split/<ckpt>`,
@@ -208,13 +211,16 @@ fn load_split_with(checkpoint: LayaCheckpoint, calibrated: bool) -> Option<LayaE
     if calibrated {
         options.calibration = Some(calibration_fixture());
     }
-    Some(LayaEngine::create(options).unwrap_or_else(|e| {
+    let engine = LayaEngine::create(options).unwrap_or_else(|e| {
         panic!(
             "failed to load split-layout engine for '{}' at {}: {e}",
             checkpoint.subdir(),
             dir.display()
         )
-    }))
+    });
+    #[cfg(feature = "test-hooks")]
+    super::forward_memo::ForwardMemos::attach(&engine, checkpoint, true);
+    Some(engine)
 }
 
 /// [`load`] with the hooks and hook policy of `hooks` installed at construction.

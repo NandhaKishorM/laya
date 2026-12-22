@@ -38,7 +38,7 @@ env:
 
 jobs:
   build:
-    name: build + model-free tests
+    name: dotnet build + model-free tests
     runs-on: ubuntu-latest
     continue-on-error: true   # advisory: see the header
     timeout-minutes: 20
@@ -125,7 +125,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: >
           python laya-dotnet/tools/check_test_skips.py "$RUNNER_TEMP/trx/build.trx"
-          --have english multilingual typed-decisions --min-passed 3745
+          --have english multilingual typed-decisions --min-passed 3756
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:
@@ -135,7 +135,7 @@ jobs:
             ${{ env.GOLDEN }}/routing
 
   parity:
-    name: parity (${{ matrix.name }})
+    name: dotnet parity (${{ matrix.name }})
     runs-on: ubuntu-latest
     continue-on-error: true   # advisory: see the header
     # Per cell, from the matrix (see the derivation below). The single-cell limit went from 60 to
@@ -200,57 +200,98 @@ jobs:
       #    cancelled at 45 on upstream PRs while saving its cache, so it gets 60 (1.5x).
       matrix:
         include:
-          - name: typed-decisions-fused
+          - name: typed-decisions-batch
             cache: typed-decisions
             checkpoints: typed-decisions
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
+            families: batch
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=batch
+            min-passed: 88
+            timeout: 45
+          - name: typed-decisions-long
+            cache: typed-decisions
+            checkpoints: typed-decisions
+            families: long
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=long
+            min-passed: 18
+            timeout: 45
+          - name: typed-decisions-rest
+            cache: typed-decisions
+            checkpoints: typed-decisions
+            families: standard
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
             min-passed: 325
-            timeout: 90
-          - name: typed-decisions-split
-            cache: typed-decisions
-            checkpoints: typed-decisions
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 90
-          - name: english-fused
+            timeout: 45
+          - name: english-batch
             cache: english
             checkpoints: english
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-trait Layout=split-only
+            families: batch
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=batch
+            min-passed: 88
+            timeout: 45
+          - name: english-long
+            cache: english
+            checkpoints: english
+            families: long
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=long
+            min-passed: 18
+            timeout: 45
+          - name: english-rest
+            cache: english
+            checkpoints: english
+            families: standard
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests Laya.Tests.EngineHooksTests Laya.Tests.RouterEngineHooksTests --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
             min-passed: 355
-            timeout: 75
-          - name: english-split
-            cache: english
-            checkpoints: english
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 75
-          # The router end-to-end tests load english and multilingual side by side; they have
-          # no layout parameter, so LAYA_TEST_LAYOUTS stays unset.
+            timeout: 45
+          - name: multilingual-batch
+            cache: multilingual
+            checkpoints: multilingual
+            families: batch
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=batch
+            min-passed: 88
+            timeout: 30
+          - name: multilingual-long
+            cache: multilingual
+            checkpoints: multilingual
+            families: long
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests --filter-trait Family=long
+            min-passed: 18
+            timeout: 30
+          - name: multilingual-rest
+            cache: multilingual
+            checkpoints: multilingual
+            families: standard
+            layout: all
+            layouts: ""
+            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-method Laya.Tests.PredictParityTests.ReproducesBatchPredictions Laya.Tests.PredictParityTests.PlansTheRecordedSessionRuns Laya.Tests.PredictParityTests.ReproducesLongPredictions
+            min-passed: 440
+            timeout: 30
+          # The router end-to-end tests load english and multilingual side by side (fused only,
+          # reading only the two sample_app cases).
           - name: router
             cache: router
             checkpoints: english multilingual
+            families: router
+            layout: fused
             layouts: ""
             filter: --filter-class Laya.Tests.RouterEndToEndTests
             min-passed: 1
-            timeout: 60
-          - name: multilingual-fused
-            cache: multilingual
-            checkpoints: multilingual
-            layouts: fused
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-not-trait Layout=split-only
-            min-passed: 430
-            timeout: 40
-          - name: multilingual-split
-            cache: multilingual
-            checkpoints: multilingual
-            layouts: split
-            filter: --filter-class Laya.Tests.PredictParityTests Laya.Tests.TokenizerParityTests Laya.Tests.ShapeSweepTests Laya.Tests.ShortlistEndToEndTests --filter-trait Layout=split-only --filter-trait Layout=any
-            min-passed: 27
-            timeout: 40
+            timeout: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # So the runner's speed can be read from the log: the same job has run at twice the
@@ -319,6 +360,8 @@ jobs:
         run: |
           args=()
           for c in ${{ matrix.checkpoints }}; do args+=(--checkpoint "$c"); done
+          for f in ${{ matrix.families }}; do args+=(--family "$f"); done
+          if [ -n "${{ matrix.layout }}" ]; then args+=(--layout "${{ matrix.layout }}"); fi
           python laya-dotnet/tools/regen_golden.py "${args[@]}"
       # Informational only: float noise across platforms is expected, the C# tests and their
       # tolerances are the gate.

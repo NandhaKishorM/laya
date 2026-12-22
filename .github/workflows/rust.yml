@@ -25,7 +25,7 @@ env:
 
 jobs:
   parity:
-    name: parity (${{ matrix.name }})
+    name: rust parity (${{ matrix.name }})
     runs-on: ubuntu-latest
     continue-on-error: true
     # Sharded per checkpoint, and each checkpoint again into batch, long and rest cells (see the
@@ -41,10 +41,9 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # Two cells at a time, as in dotnet.yml: every cell fetches weights from the same Hugging
-      # Face repo and unauthenticated fetches get throttled when several run together. The
-      # exports are cached per checkpoint below, so a fetch only happens on a cache miss.
-      max-parallel: 2
+      # Four cells at a time, matching dotnet.yml: exports and pinned Hub downloads are cached per
+      # checkpoint below, so fetches happen only on a cache miss and are authenticated by HF_TOKEN.
+      max-parallel: 4
       matrix:
         include:
           # Three cells per checkpoint (#1359). `batch` and `long` replay the recorded predict_batch
@@ -91,7 +90,7 @@ jobs:
             test-filter: --skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 645
+            min-passed: 651
           - name: multilingual-batch
             cache: multilingual
             checkpoints: multilingual
@@ -118,7 +117,7 @@ jobs:
             test-filter: "--skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs --skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 40
-            min-passed: 588
+            min-passed: 594
           - name: typed-decisions-batch
             cache: typed-decisions
             checkpoints: typed-decisions
@@ -145,13 +144,15 @@ jobs:
             test-filter: "--skip reproduces_the_recorded_batch_predictions --skip reproduces_the_recorded_long_predictions --skip plans_the_recorded_session_runs --skip engine_hooks::"
             guard-args: --allow-filtered
             timeout: 60
-            min-passed: 588
+            min-passed: 594
           # The router end-to-end tests load english and multilingual side by side, so they run
           # only in a cell that selects both. Only that test binary runs here: the checkpoint
           # cells above own everything else.
           - name: router
             cache: router
             checkpoints: english multilingual
+            families: router
+            layout: fused
             test-args: --test router_end_to_end_tests
             # 60, not 30. This cell selects two checkpoints, so on a cold export cache it pays for
             # both before a single test runs, and 30 minutes does not cover that: the first run of
@@ -228,8 +229,9 @@ jobs:
         run: |
           args=(--checkpoint routing)
           for c in ${{ matrix.checkpoints }}; do args+=(--checkpoint "$c"); done
-          # Only the golden families this cell replays (empty: all, as for the router cell).
+          # Only the golden families this cell replays (`router` records only the two sample_app cases).
           for f in ${{ matrix.families }}; do args+=(--family "$f"); done
+          if [ -n "${{ matrix.layout }}" ]; then args+=(--layout "${{ matrix.layout }}"); fi
           python laya-rust/tools/regen_golden.py "${args[@]}"
       - name: Golden drift vs. committed (informational)
         run: |
@@ -259,7 +261,7 @@ jobs:
           LAYA_TEST_CHECKPOINTS: ${{ matrix.checkpoints }}
         run: |
           set -o pipefail
-          cargo test ${{ matrix.test-args }} --locked -- --nocapture --test-threads=1 ${{ matrix.test-filter }} 2>&1 | tee cargo-test.log
+          cargo test ${{ matrix.test-args }} --features test-hooks --locked -- --nocapture --test-threads=1 ${{ matrix.test-filter }} 2>&1 | tee cargo-test.log
       # The floor is per cell, not one whole-lane number: a cell that loads no checkpoint would
       # otherwise pass by scoring nothing while the others make up the count. The shards select
       # their tests by name, so the guard is told to accept the rest as filtered out and nothing

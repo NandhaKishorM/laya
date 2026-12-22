@@ -90,9 +90,15 @@ public sealed class CheckpointGoldenData
     {
         get
         {
-            if (DirectoryOrNull is null || !File.Exists(Path.Combine(Directory, "case_lang_replace_de.json"))) return null;
-            using var doc = Load("case_lang_replace_de.json");
-            return CallOptions.LangTemperatures(doc.RootElement);
+            if (DirectoryOrNull is null) return null;
+            foreach (var candidate in new[] { "case_lang_replace_de.json", "case_batch_lang_region_tag.json", "case_long_lang_scan.json" })
+            {
+                if (!File.Exists(Path.Combine(Directory, candidate))) continue;
+                using var doc = Load(candidate);
+                var table = CallOptions.LangTemperatures(doc.RootElement);
+                if (table is not null) return table;
+            }
+            return null;
         }
     }
 

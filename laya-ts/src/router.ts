@@ -1,7 +1,7 @@
 import { analyse, validateExplain, type AnalyseOptions, type AnalyseResult } from "./lang.js";
 import { checkQuestion, type PredictOptions, type QuestionDef, type SystemOneResult } from "./agent.js";
 import { skippedLongResult, validateLongOptions, validateLongResult, type LongPredictOptions, type LongResult } from "./predict-long.js";
-import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence, pyRepr, setOwn } from "./common.js";
+import { applyConfidenceGate, checkMaxLoaded, checkMinConfidence, pyJsonLoads, pyRepr, pyStrip, setOwn } from "./common.js";
 import { decide, decideBatch, type DecideOptions, type DecideBatchOptions, type DecisionResult } from "./structured.js";
 import {
   HookRegistry,
@@ -58,9 +58,9 @@ export function normaliseName(name: string): ModelName {
   const key = ALIASES[raw] ?? raw;
   if (!(key in DEFAULT_MODELS)) {
     throw new Error(
-      `unknown model ${JSON.stringify(name)}; choose one of ${JSON.stringify(
+      `unknown model ${pyRepr(name)}; choose one of ${pyRepr(
         Object.keys(DEFAULT_MODELS).sort(),
-      )} (or an alias: ${JSON.stringify(Object.keys(ALIASES).sort())})`,
+      )} (or an alias: ${pyRepr(Object.keys(ALIASES).sort())})`,
     );
   }
   return key as ModelName;
@@ -327,11 +327,11 @@ export function digestsFromEnv(
   resolve: (name: string) => string = normaliseName,
 ): Record<string, Record<string, string> | null> {
   if (typeof process === "undefined" || !process.env) return {};
-  const raw = (process.env["LAYA_SHA256_DIGESTS"] ?? "").trim();
+  const raw = pyStrip(process.env["LAYA_SHA256_DIGESTS"] ?? "");
   if (!raw) return {};
   let data: unknown;
   try {
-    data = JSON.parse(raw);
+    data = pyJsonLoads(raw);
   } catch {
     return {};
   }

@@ -710,6 +710,11 @@ function intFromText(text: string): number | null {
  */
 const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
 const PY_TRIM = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "gu");
+
+/** Python's `str.strip()` with no argument: trims what `str.isspace()` matches, never a BOM. */
+export function pyStrip(text: string): string {
+  return text.replace(PY_TRIM, "");
+}
 const PY_DIGITS = "(?:\\p{Nd}+(?:_\\p{Nd}+)*)";
 const PY_FLOAT_STRING = new RegExp(
   `^[+-]?(?:${PY_DIGITS}(?:\\.${PY_DIGITS}?)?|\\.${PY_DIGITS})(?:[eE][+-]?${PY_DIGITS})?$`,
@@ -1219,4 +1224,50 @@ export function checkBatchSize(batchSize: unknown): number | null {
     throw new Error(`batch_size must be an integer count of states, got ${pyRepr(batchSize)}`);
   }
   return batchSize;
+}
+
+/**
+ * `json.loads` as Python reads it: the same documents, plus the bare `NaN`, `Infinity` and
+ * `-Infinity` tokens that `JSON.parse` refuses. Throws on anything else that is not JSON.
+ *
+ * Only a token outside every string is rewritten, and it becomes a one-key marker object whose
+ * key occurs nowhere in the input, so no string value or key can be mistaken for one. A token
+ * where JSON wants a key turns into an object there, which `JSON.parse` refuses, as Python does.
+ */
+export function pyJsonLoads(text: string): unknown {
+  const STRING_OR_TOKEN = /"(?:[^"\\]|\\.)*"|-?Infinity|NaN/g;
+  // The marker key must not occur in any key or string the input decodes to, escaped or not.
+  const decoded: string[] = [];
+  for (const m of text.match(STRING_OR_TOKEN) ?? []) {
+    if (!m.startsWith('"')) continue;
+    try {
+      decoded.push(JSON.parse(m) as string);
+    } catch {
+      // An invalid literal makes the whole document invalid; the final parse refuses it.
+    }
+  }
+  let marker = "__laya_py_json";
+  while (text.includes(marker) || decoded.some((d) => d.includes(marker))) marker += "_";
+  const swapped = text.replace(STRING_OR_TOKEN, (m) => (m.startsWith('"') ? m : `{"${marker}":"${m}"}`));
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === "object") {
+      const keys = Object.keys(v as object);
+      if (keys.length === 1 && keys[0] === marker) {
+        const tok = (v as Record<string, unknown>)[marker];
+        return tok === "NaN" ? NaN : tok === "Infinity" ? Infinity : -Infinity;
+      }
+      // defineProperty, not assignment: `out["__proto__"] = x` would set the prototype and drop
+      // the key, where `JSON.parse` and Python keep it as an ordinary key.
+      const out: Record<string, unknown> = {};
+      for (const k of keys) {
+        Object.defineProperty(out, k, {
+          value: walk((v as Record<string, unknown>)[k]), enumerable: true, writable: true, configurable: true,
+        });
+      }
+      return out;
+    }
+    return v;
+  };
+  return walk(JSON.parse(swapped));
 }

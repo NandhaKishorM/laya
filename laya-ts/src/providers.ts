@@ -1,3 +1,5 @@
+import { pyJsonLoads, pyRepr, pyStrip } from "./common.js";
+
 /** ONNX session shim: Node (onnxruntime-node) + browser (onnxruntime-web).
  * Lazy imports only — unit tests with a fake provider never touch onnxruntime. */
 import { refuseUnsupportedOptionLayout } from "./common.js";
@@ -10,9 +12,58 @@ export const PINNED_REVISIONS: Record<string, string> = {
   "convaiinnovations/laya-typed-decisions": "1a793eb568e6718f15941d08f85432581df534e3",
 };
 
-/** Return an explicit revision unchanged; otherwise preserve the Hub default and cache. */
-export function resolveRevision(_repoOrId: string, revision?: string | null): string | null {
-  return revision || null;
+/** The word `LAYA_REVISION` / `revision=` use for "the reviewed SHA of the repository being loaded". */
+export const REVIEWED = "reviewed";
+
+/** An environment variable, or undefined where there is no `process` (browsers). */
+function readEnv(name: string): string | undefined {
+  try {
+    return typeof process !== "undefined" ? process.env?.[name] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Python's `str(v)` for a digest value: a string as itself, anything else as its repr. */
+function pyStr(v: unknown): string {
+  return typeof v === "string" ? v : pyRepr(v);
+}
+
+/** The reviewed SHA for `repoOrId`, matching repo ids case-insensitively (revisions._reviewed_pin). */
+function reviewedPin(repoOrId: string): string | null {
+  if (Object.prototype.hasOwnProperty.call(PINNED_REVISIONS, repoOrId)) return PINNED_REVISIONS[repoOrId];
+  const wanted = repoOrId.toLowerCase();
+  for (const [repo, sha] of Object.entries(PINNED_REVISIONS)) {
+    if (repo.toLowerCase() === wanted) return sha;
+  }
+  return null;
+}
+
+/**
+ * Pick the revision to download (revisions.resolve_revision). The argument and `LAYA_REVISION` are
+ * both stripped and a truthy argument wins, so a blank one ("   ") suppresses the environment.
+ * `reviewed` looks the repo up in `PINNED_REVISIONS`, case-insensitively, and refuses an unknown one.
+ */
+export function resolveRevision(repoOrId: string, revision?: string | null): string | null {
+  const value = pyStrip(String(revision || readEnv("LAYA_REVISION") || ""));
+  if (!value) return null;
+  if (value === REVIEWED) {
+    const pinned = reviewedPin(repoOrId);
+    if (pinned === null) {
+      if (revision) {
+        throw new Error(
+          `laya: revision= asked for 'reviewed', but ${pyRepr(repoOrId)} has no reviewed SHA in ` +
+            "PINNED_REVISIONS; pass a commit, branch or tag in revision= instead",
+        );
+      }
+      throw new Error(
+        `laya: LAYA_REVISION=reviewed, but ${pyRepr(repoOrId)} has no reviewed SHA in ` +
+          "PINNED_REVISIONS; set LAYA_REVISION to a commit or unset it",
+      );
+    }
+    return pinned;
+  }
+  return value;
 }
 
 /** SHA-256 hex via Web Crypto (browsers and modern Node expose globalThis.crypto). */
@@ -25,15 +76,24 @@ async function sha256Hex(data: ArrayBuffer | Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest as ArrayBuffer), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Reject absolute or escaping digest paths before they ever reach the filesystem. */
+/** Python's `ntpath.splitdrive(part)[0]` is non-empty: a second character of ":". */
+function hasDrive(part: string): boolean {
+  return Array.from(part)[1] === ":";
+}
+
+/** Reject absolute, escaping or drive-anchored digest paths before they ever reach the filesystem. */
 function normaliseDigestPath(rel: string): string {
   const raw = String(rel).replace(/\\/g, "/");
-  if (/^(?:[A-Za-z]:|\/)/.test(raw)) {
-    throw new Error(`laya-ts: unsafe absolute path in expectedSha256: ${JSON.stringify(rel)}`);
+  if (raw.startsWith("/") || /^[^/]:\//u.test(raw)) {
+    throw new Error(`laya: unsafe absolute path in expected digests: ${pyRepr(rel)}`);
   }
   const norm = raw;
   if (!norm || norm === ".." || norm.startsWith("../") || norm.includes("/../")) {
-    throw new Error(`laya-ts: unsafe path in expectedSha256: ${JSON.stringify(rel)}`);
+    throw new Error(`laya: unsafe path in expected digests: ${pyRepr(rel)}`);
+  }
+  // `C:evil` is not absolute, but ntpath.join resets to the drive the moment one appears.
+  if (norm.split("/").some(hasDrive)) {
+    throw new Error(`laya: unsafe drive-anchored path in expected digests: ${pyRepr(rel)}`);
   }
   return norm;
 }
@@ -46,7 +106,48 @@ function normaliseDigestPath(rel: string): string {
 function assertDigestMap(expected: unknown): void {
   if (expected === undefined || expected === null) return;
   if (typeof expected !== "object" || Array.isArray(expected)) {
-    throw new Error("laya-ts: expected_sha256 must be a mapping of artifact paths to digests");
+    throw new Error("expected_sha256 must be a mapping of artifact paths to digests");
+  }
+}
+
+/**
+ * `LAYA_SHA256_DIGESTS` as `verify_digests` reads it when no map was passed: undefined when unset
+ * or blank, the parsed map otherwise. Not JSON refuses with the variable's own text; JSON that is
+ * not an object refuses as any other non-mapping pin does. Never reads `process` in a browser.
+ */
+function digestsFromEnvVar(): Record<string, unknown> | undefined {
+  const raw = pyStrip(readEnv("LAYA_SHA256_DIGESTS") ?? "");
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = pyJsonLoads(raw);
+  } catch {
+    throw new Error("LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256");
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("expected_sha256 must be a mapping of artifact paths to digests");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** The digest map a loader enforces: the one passed, else `LAYA_SHA256_DIGESTS` (`{}` masks it). */
+function effectiveDigests(expected: Record<string, string> | null | undefined): Record<string, string> | undefined {
+  assertDigestMap(expected);
+  return expected ?? (digestsFromEnvVar() as Record<string, string> | undefined);
+}
+
+function digestMismatch(rel: string, want: unknown, got: string): Error {
+  return new Error(
+    `laya: SHA-256 mismatch for ${rel}: expected ${pyStr(want)}, got ${got}. The artifact does ` +
+      "not match the reviewed digest; refusing to load it.",
+  );
+}
+
+/** Raised when a digest names a file that is not there (Python's FileNotFoundError). */
+export class DigestFileNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FileNotFoundError";
   }
 }
 
@@ -59,10 +160,45 @@ async function expectDigest(
   const want = expected[rel] ?? expected[normaliseDigestPath(rel)];
   if (want === undefined) return;
   const got = await sha256Hex(data);
-  if (got.toLowerCase() !== String(want).trim().toLowerCase()) {
-    throw new Error(
-      `laya-ts: SHA-256 mismatch for ${rel}: expected ${want}, got ${got}. Refusing to load the artifact.`,
-    );
+  if (got.toLowerCase() !== pyStr(want).trim().toLowerCase()) throw digestMismatch(rel, want, got);
+}
+
+/**
+ * Verify SHA-256 digests of files under `modelDir` against {relpath: hexdigest}
+ * (revisions.verify_digests). `expected` null/undefined falls back to `LAYA_SHA256_DIGESTS`; `{}`
+ * masks it. Runs before any weight is parsed. Node only: it reads the filesystem.
+ */
+export async function verifyDigests(
+  modelDir: string,
+  expected?: Record<string, string> | null,
+  onnxPath?: string | null,
+): Promise<void> {
+  const map = effectiveDigests(expected);
+  if (map === undefined) return;
+  const fs: typeof import("node:fs/promises") = await import("node:fs/promises");
+  const path: typeof import("node:path") = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  for (const [rel, want] of Object.entries(map)) {
+    let file: string;
+    if ((rel === "onnx" || rel === "onnx_path") && onnxPath) {
+      file = onnxPath;
+    } else {
+      file = path.join(modelDir, normaliseDigestPath(rel));
+    }
+    let buf: Uint8Array;
+    // One handle for the check and the read, so the file verified is the file that was checked.
+    let handle: import("node:fs/promises").FileHandle | undefined;
+    try {
+      handle = await fs.open(file, "r");
+      if (!(await handle.stat()).isFile()) throw new Error("not a file");
+      buf = new Uint8Array(await handle.readFile());
+    } catch {
+      await handle?.close().catch(() => {});
+      throw new DigestFileNotFoundError(`laya: cannot verify ${pyRepr(rel)}: no such file under ${modelDir}`);
+    }
+    await handle?.close();
+    const got = createHash("sha256").update(buf).digest("hex");
+    if (got.toLowerCase() !== pyStr(want).trim().toLowerCase()) throw digestMismatch(rel, want, got);
   }
 }
 
@@ -384,24 +520,7 @@ export async function loadNodeBundle(
   }
   // Opt-in integrity check over the resolved directory (covers local dirs, warm cache,
   // and fresh downloads alike) before any artifact is parsed or executed.
-  if (opts?.expectedSha256) {
-    const { createHash } = await import("node:crypto");
-    for (const [rel, want] of Object.entries(opts.expectedSha256)) {
-      const norm = normaliseDigestPath(rel);
-      let buf: Uint8Array;
-      try {
-        buf = new Uint8Array(await fs.readFile(path.join(dir, norm)));
-      } catch {
-        throw new Error(`laya-ts: cannot verify ${JSON.stringify(rel)}: not found under ${dir}`);
-      }
-      const got = createHash("sha256").update(buf).digest("hex");
-      if (got.toLowerCase() !== String(want).trim().toLowerCase()) {
-        throw new Error(
-          `laya-ts: SHA-256 mismatch for ${rel}: expected ${want}, got ${got}. Refusing to load the artifact.`,
-        );
-      }
-    }
-  }
+  await verifyDigests(dir, opts?.expectedSha256);
   let cfg: any = {};
   try {
     cfg = JSON.parse(await fs.readFile(path.join(dir, "rl_agent_config.json"), "utf8"));
@@ -459,7 +578,7 @@ export async function loadWebBundle(
     onProgress?: ((done: number, total: number, file: string) => void) | null;
   },
 ): Promise<WebBundle> {
-  assertDigestMap(opts?.expectedSha256);
+  const expectedSha256 = effectiveDigests(opts?.expectedSha256);
   const revision = resolveRevision(repoOrUrl, opts?.revision);
   const base = baseUrlFor(repoOrUrl, opts?.subfolder ?? null, revision);
   let reportedRevision = revision;
@@ -471,14 +590,14 @@ export async function loadWebBundle(
         if (commit) reportedRevision = commit;
       },
     });
-    if (opts?.expectedSha256) await expectDigest(rel, buf, opts.expectedSha256);
+    if (expectedSha256) await expectDigest(rel, buf, expectedSha256);
     return JSON.parse(new TextDecoder().decode(buf));
   };
   let cfg: any;
   try {
     cfg = await fetchVerifiedJson("rl_agent_config.json");
   } catch (e) {
-    if (e instanceof Error && e.message.startsWith("laya-ts: SHA-256 mismatch")) throw e;
+    if (e instanceof Error && e.message.startsWith("laya: SHA-256 mismatch")) throw e;
     if ((e as Error)?.name === "AbortError") throw e;
     throw new Error(`Incompatible model: ${JSON.stringify(repoOrUrl)} does not contain 'rl_agent_config.json'.`);
   }
@@ -490,7 +609,7 @@ export async function loadWebBundle(
       tokenizerJson = await fetchVerifiedJson(candidate);
       break;
     } catch (e) {
-      if (e instanceof Error && e.message.startsWith("laya-ts: SHA-256 mismatch")) throw e;
+      if (e instanceof Error && e.message.startsWith("laya: SHA-256 mismatch")) throw e;
       // Try the next supported Hugging Face layout.
     }
   }
@@ -502,7 +621,7 @@ export async function createNodeProvider(
   modelDir: string,
   opts?: ProviderOptions,
 ): Promise<SessionProvider> {
-  assertDigestMap(opts?.expectedSha256);
+  const expectedSha256 = effectiveDigests(opts?.expectedSha256);
   const fs: typeof import("node:fs/promises") = await import("node:fs/promises");
   const path: typeof import("node:path") = await import("node:path");
   // Verify the artifacts and their digests BEFORE importing the native runtime. `onnxruntime-node`
@@ -512,12 +631,18 @@ export async function createNodeProvider(
   // mismatch also should not pay for loading the runtime.
   for (const f of ["encoder.onnx", "head.onnx"]) {
     const p = path.join(modelDir, f);
+    // One handle for the existence check and the digest read (no check-then-read race).
+    let handle: import("node:fs/promises").FileHandle;
     try {
-      await fs.stat(p);
+      handle = await fs.open(p, "r");
     } catch {
       throw new Error(`Incompatible model: '${f}' not found in ${JSON.stringify(modelDir)} (expected ${p}).`);
     }
-    if (opts?.expectedSha256) await expectDigest(f, await fs.readFile(p), opts.expectedSha256);
+    try {
+      if (expectedSha256) await expectDigest(f, await handle.readFile(), expectedSha256);
+    } finally {
+      await handle.close();
+    }
   }
   const spec = "onnxruntime-" + "node";
   const ort: any = await import(/* @vite-ignore */ spec);
@@ -612,7 +737,7 @@ export async function createWebProvider(
   modelUrl: string,
   opts?: ProviderOptions,
 ): Promise<SessionProvider> {
-  assertDigestMap(opts?.expectedSha256);
+  const expectedSha256 = effectiveDigests(opts?.expectedSha256);
   const spec = "onnxruntime-" + "web";
   const ort: any = await import(/* @vite-ignore */ spec);
   applyNumThreads(ort, opts?.numThreads);
@@ -644,9 +769,9 @@ export async function createWebProvider(
   }
   opts?.onProgress?.(2, 2, "head.onnx");
   // Verify before the bytes reach the runtime: a tampered ONNX never becomes a session.
-  if (opts?.expectedSha256) {
-    await expectDigest("encoder.onnx", encBuf, opts.expectedSha256);
-    await expectDigest("head.onnx", headBuf, opts.expectedSha256);
+  if (expectedSha256) {
+    await expectDigest("encoder.onnx", encBuf, expectedSha256);
+    await expectDigest("head.onnx", headBuf, expectedSha256);
   }
   // Split ONNX references its weights relatively ("encoder.onnx.data"); buffered
   // sessions have no filesystem, so mount the sidecar via externalData.

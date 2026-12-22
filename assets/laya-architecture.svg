@@ -1,0 +1,358 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 620" width="1280" height="620" role="img" aria-label="How laya decides: each question, its options and the message form one sequence; a bidirectional ModernBERT encoder and a two-layer decision head read it once; each option is scored at its own mask token and softmaxed into calibrated probabilities; an act head decides or escalates.">
+<title>How laya decides</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#131b30"/></linearGradient></defs>
+<style>@keyframes k1{0.00%{opacity:0}1.43%{opacity:0}3.93%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k2{0.00%{opacity:0}2.50%{opacity:0}5.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k3{0.00%{opacity:0}5.71%{opacity:0}8.21%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k4{0.00%{opacity:0}7.86%{opacity:0}10.36%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k5{0.00%{opacity:0}10.00%{opacity:0}12.50%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k6{0.00%{transform:translate(0,0);opacity:0}12.14%{transform:translate(0,0);opacity:0}12.71%{opacity:1}16.57%{opacity:1}17.14%{transform:translate(20px,0px);opacity:0}100.00%{transform:translate(20px,0px);opacity:0}}@keyframes k7{0.00%{opacity:0}31.43%{opacity:0}33.93%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k8{0.00%{opacity:0}32.50%{opacity:0}35.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k9{0.00%{opacity:0}32.86%{opacity:0}35.36%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k10{0.00%{opacity:0}14.29%{opacity:0}15.57%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k11{0.00%{opacity:0}14.73%{opacity:0}16.01%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k12{0.00%{opacity:0}15.17%{opacity:0}16.46%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k13{0.00%{opacity:0}15.61%{opacity:0}16.90%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k14{0.00%{opacity:0}16.06%{opacity:0}17.34%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k15{0.00%{opacity:0}16.50%{opacity:0}17.79%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k16{0.00%{opacity:0}16.94%{opacity:0}18.23%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k17{0.00%{opacity:0}17.39%{opacity:0}18.67%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k18{0.00%{opacity:0}17.83%{opacity:0}19.11%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k19{0.00%{opacity:0}18.27%{opacity:0}19.56%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k20{0.00%{opacity:0}18.71%{opacity:0}20.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k21{0.00%{opacity:0}19.16%{opacity:0}20.44%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k22{0.00%{opacity:0}19.60%{opacity:0}20.89%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k23{0.00%{opacity:0}20.04%{opacity:0}21.33%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k24{0.00%{opacity:0}20.49%{opacity:0}21.77%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k25{0.00%{opacity:0}20.93%{opacity:0}22.21%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k26{0.00%{opacity:0}21.37%{opacity:0}22.66%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k27{0.00%{opacity:0}21.81%{opacity:0}23.10%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k28{0.00%{opacity:0}22.26%{opacity:0}23.54%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k29{0.00%{opacity:0}22.70%{opacity:0}23.99%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k30{0.00%{opacity:0}23.14%{opacity:0}24.43%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k31{0.00%{opacity:0}23.59%{opacity:0}24.87%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k32{0.00%{opacity:0}24.03%{opacity:0}25.31%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k33{0.00%{opacity:0}24.47%{opacity:0}25.76%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k34{0.00%{opacity:0}24.91%{opacity:0}26.20%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k35{0.00%{opacity:0}25.36%{opacity:0}26.64%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k36{0.00%{opacity:0}25.80%{opacity:0}27.09%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k37{0.00%{opacity:0}26.24%{opacity:0}27.53%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k38{0.00%{opacity:0}26.69%{opacity:0}27.97%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k39{0.00%{opacity:0}27.13%{opacity:0}28.41%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k40{0.00%{opacity:0}27.57%{opacity:0}28.86%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k41{0.00%{opacity:0}28.01%{opacity:0}29.30%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k42{0.00%{opacity:0}28.46%{opacity:0}29.74%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k43{0.00%{opacity:0}28.90%{opacity:0}30.19%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k44{0.00%{opacity:0}29.34%{opacity:0}30.63%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k45{0.00%{opacity:0}29.79%{opacity:0}31.07%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k46{0.00%{opacity:0}58.57%{opacity:0}60.00%{opacity:1}62.14%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k47{0.00%{opacity:0}58.57%{opacity:0}60.00%{opacity:1}62.14%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k48{0.00%{opacity:0}58.57%{opacity:0}60.00%{opacity:1}62.14%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k49{0.00%{transform:translate(0,0);opacity:0}35.00%{transform:translate(0,0);opacity:0}35.57%{opacity:1}39.43%{opacity:1}40.00%{transform:translate(20px,0px);opacity:0}100.00%{transform:translate(20px,0px);opacity:0}}@keyframes k50{0.00%{opacity:0}35.71%{opacity:0}37.14%{opacity:1}39.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k51{0.00%{opacity:0}37.71%{opacity:0}39.14%{opacity:1}41.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k52{0.00%{opacity:0}39.71%{opacity:0}41.14%{opacity:1}43.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k53{0.00%{opacity:0}41.71%{opacity:0}43.14%{opacity:1}45.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k54{0.00%{opacity:0}43.71%{opacity:0}45.14%{opacity:1}47.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k55{0.00%{opacity:0}45.71%{opacity:0}47.14%{opacity:1}49.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k56{0.00%{opacity:0}35.00%{opacity:0}36.43%{opacity:1}38.57%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k57{0.00%{opacity:0}35.29%{opacity:0}36.71%{opacity:1}38.86%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k58{0.00%{opacity:0}35.57%{opacity:0}37.00%{opacity:1}39.14%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k59{0.00%{opacity:0}35.86%{opacity:0}37.29%{opacity:1}39.43%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k60{0.00%{opacity:0}36.14%{opacity:0}37.57%{opacity:1}39.71%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k61{0.00%{opacity:0}36.43%{opacity:0}37.86%{opacity:1}40.00%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k62{0.00%{opacity:0}36.71%{opacity:0}38.14%{opacity:1}40.29%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k63{0.00%{opacity:0}37.00%{opacity:0}38.43%{opacity:1}40.57%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k64{0.00%{stroke-dashoffset:1}36.43%{stroke-dashoffset:1}41.43%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k65{0.00%{stroke-dashoffset:1}37.86%{stroke-dashoffset:1}42.86%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k66{0.00%{stroke-dashoffset:1}39.29%{stroke-dashoffset:1}44.29%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k67{0.00%{stroke-dashoffset:1}40.71%{stroke-dashoffset:1}45.71%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k68{0.00%{stroke-dashoffset:1}42.14%{stroke-dashoffset:1}47.14%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k69{0.00%{stroke-dashoffset:1}43.57%{stroke-dashoffset:1}48.57%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k70{0.00%{stroke-dashoffset:1}45.00%{stroke-dashoffset:1}50.00%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k71{0.00%{stroke-dashoffset:1}46.43%{stroke-dashoffset:1}51.43%{stroke-dashoffset:0}94.29%{stroke-dashoffset:0}97.86%{stroke-dashoffset:1}100.00%{stroke-dashoffset:1}}@keyframes k72{0.00%{opacity:0}49.29%{opacity:0}50.71%{opacity:1}52.86%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k73{0.00%{opacity:0}52.86%{opacity:0}54.29%{opacity:1}56.43%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k74{0.00%{opacity:0}55.00%{opacity:0}56.43%{opacity:1}58.57%{opacity:.55}94.29%{opacity:.55}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k75{0.00%{transform:translate(0,0);opacity:0}57.14%{transform:translate(0,0);opacity:0}57.71%{opacity:1}61.57%{opacity:1}62.14%{transform:translate(20px,0px);opacity:0}100.00%{transform:translate(20px,0px);opacity:0}}@keyframes k76{0.00%{opacity:0}63.93%{opacity:0}66.43%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k77{0.00%{transform:scaleX(0)}60.00%{transform:scaleX(0)}64.29%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k78{0.00%{opacity:0}62.86%{opacity:0}65.36%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k79{0.00%{transform:scaleX(0)}60.00%{transform:scaleX(0)}64.29%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k80{0.00%{opacity:0}62.86%{opacity:0}65.36%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k81{0.00%{transform:scaleX(0)}60.00%{transform:scaleX(0)}64.29%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k82{0.00%{opacity:0}62.86%{opacity:0}65.36%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k83{0.00%{opacity:0}68.57%{opacity:0}71.07%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k84{0.00%{transform:scaleX(0)}64.64%{transform:scaleX(0)}68.93%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k85{0.00%{opacity:0}67.50%{opacity:0}70.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k86{0.00%{transform:scaleX(0)}64.64%{transform:scaleX(0)}68.93%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k87{0.00%{opacity:0}67.50%{opacity:0}70.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k88{0.00%{transform:scaleX(0)}64.64%{transform:scaleX(0)}68.93%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k89{0.00%{opacity:0}67.50%{opacity:0}70.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k90{0.00%{transform:scaleX(0)}64.64%{transform:scaleX(0)}68.93%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k91{0.00%{opacity:0}67.50%{opacity:0}70.00%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k92{0.00%{opacity:0}73.21%{opacity:0}75.71%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k93{0.00%{transform:scaleX(0)}69.29%{transform:scaleX(0)}73.57%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k94{0.00%{opacity:0}72.14%{opacity:0}74.64%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k95{0.00%{transform:scaleX(0)}69.29%{transform:scaleX(0)}73.57%{transform:scaleX(1)}94.29%{transform:scaleX(1)}97.86%{transform:scaleX(0)}100.00%{transform:scaleX(0)}}@keyframes k96{0.00%{opacity:0}72.14%{opacity:0}74.64%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}@keyframes k97{0.00%{transform:translateX(0px)}72.86%{transform:translateX(0px)}78.57%{transform:translateX(380px)}94.29%{transform:translateX(380px)}97.86%{transform:translateX(0px)}100.00%{transform:translateX(0px)}}@keyframes k98{0.00%{opacity:0}78.57%{opacity:0}81.07%{opacity:1}94.29%{opacity:1}97.86%{opacity:0}100.00%{opacity:0}}</style>
+<rect width="1280" height="620" rx="18" fill="url(#bg)"/>
+<text x="40" y="50" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="26" font-weight="700" fill="#e6ecf7" text-anchor="start">How laya decides</text>
+<text x="40" y="78" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="400" fill="#8d9ab8" text-anchor="start">Each question, its options and the message go in as one sequence. A bidirectional encoder reads it once, and every option is scored where it sits.</text>
+<rect x="1004" y="30" width="236" height="28" rx="14" fill="#16233f" stroke="#2a78d6" stroke-width="1"/>
+<text x="1122" y="49" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#5aa2ff" text-anchor="middle">one forward pass · 0 tokens generated</text>
+<rect x="40" y="100" width="280" height="96" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="56" y="122" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#8d9ab8" text-anchor="start" letter-spacing="1.2">MESSAGE</text>
+<g style="animation:k1 14.0s linear infinite">
+<text x="56" y="150" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="400" fill="#e6ecf7" text-anchor="start">We were billed twice for March.</text>
+</g>
+<g style="animation:k2 14.0s linear infinite">
+<text x="56" y="172" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="400" fill="#e6ecf7" text-anchor="start">Refund it today or we cancel.</text>
+</g>
+<rect x="40" y="212" width="280" height="212" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="56" y="234" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#8d9ab8" text-anchor="start" letter-spacing="1.2">QUESTIONS</text>
+<g style="animation:k3 14.0s linear infinite">
+<rect x="56" y="247" width="55.2" height="20" rx="10" fill="none" stroke="#5aa2ff" stroke-width="1"/>
+<text x="83.6" y="261" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="600" fill="#5aa2ff" text-anchor="middle">choice</text>
+<text x="121.2" y="262" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#e6ecf7" text-anchor="start">department</text>
+<text x="56" y="284" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#8d9ab8" text-anchor="start">billing · technical · sales</text>
+</g>
+<g style="animation:k4 14.0s linear infinite">
+<rect x="56" y="307" width="48" height="20" rx="10" fill="none" stroke="#a78bfa" stroke-width="1"/>
+<text x="80" y="321" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="600" fill="#a78bfa" text-anchor="middle">score</text>
+<text x="114" y="322" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#e6ecf7" text-anchor="start">urgency</text>
+<text x="56" y="344" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#8d9ab8" text-anchor="start">can wait · this week · today · right now</text>
+</g>
+<g style="animation:k5 14.0s linear infinite">
+<rect x="56" y="367" width="40.8" height="20" rx="10" fill="none" stroke="#34d399" stroke-width="1"/>
+<text x="76.4" y="381" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="600" fill="#34d399" text-anchor="middle">noul</text>
+<text x="106.8" y="382" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#e6ecf7" text-anchor="start">refund</text>
+<text x="56" y="404" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#8d9ab8" text-anchor="start">Does the customer ask for a refund?</text>
+</g>
+<path d="M322 262H342" stroke="#27324f" stroke-width="2" fill="none"/>
+<path d="M348 262l-7 -5v10z" fill="#27324f"/>
+<circle cx="322" cy="262" r="4" fill="#5aa2ff" style="animation:k6 14.0s ease-in-out infinite"/>
+<g style="animation:k7 14.0s linear infinite">
+<rect x="364" y="114" width="300" height="324" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1" opacity="0.55"/>
+</g>
+<g style="animation:k8 14.0s linear infinite">
+<rect x="357" y="107" width="300" height="324" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1" opacity="0.55"/>
+</g>
+<rect x="350" y="100" width="300" height="324" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="366" y="122" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#8d9ab8" text-anchor="start" letter-spacing="1.2">SEQUENCE PER QUESTION</text>
+<g style="animation:k9 14.0s linear infinite">
+<text x="634" y="122" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#5aa2ff" text-anchor="end">×3, batched</text>
+</g>
+<g style="animation:k10 14.0s linear infinite">
+<rect x="366" y="136" width="45" height="18" rx="4" fill="#1d2742" stroke="#3a4766" stroke-width="1"/>
+<text x="388.5" y="149" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="middle">[CLS]</text>
+</g>
+<g style="animation:k11 14.0s linear infinite">
+<rect x="415" y="136" width="52" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="441" y="149" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">choice</text>
+</g>
+<g style="animation:k12 14.0s linear infinite">
+<rect x="471" y="136" width="73" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="507.5" y="149" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">question:</text>
+</g>
+<g style="animation:k13 14.0s linear infinite">
+<rect x="548" y="136" width="45" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="570.5" y="149" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">Which</text>
+</g>
+<g style="animation:k14 14.0s linear infinite">
+<rect x="366" y="160" width="80" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="406" y="173" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">department</text>
+</g>
+<g style="animation:k15 14.0s linear infinite">
+<rect x="450" y="160" width="52" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="476" y="173" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">should</text>
+</g>
+<g style="animation:k16 14.0s linear infinite">
+<rect x="506" y="160" width="52" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="532" y="173" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">handle</text>
+</g>
+<g style="animation:k17 14.0s linear infinite">
+<rect x="562" y="160" width="45" height="18" rx="4" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="584.5" y="173" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="middle">this?</text>
+</g>
+<g style="animation:k18 14.0s linear infinite">
+<rect x="366" y="184" width="45" height="18" rx="4" fill="#1d2742" stroke="#3a4766" stroke-width="1"/>
+<text x="388.5" y="197" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="middle">[SEP]</text>
+</g>
+<g style="animation:k19 14.0s linear infinite">
+<rect x="415" y="184" width="52" height="18" rx="4" fill="#2a78d6" stroke="#5aa2ff" stroke-width="1"/>
+<text x="441" y="197" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">[MASK]</text>
+</g>
+<g style="animation:k20 14.0s linear infinite">
+<rect x="471" y="184" width="66" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="504" y="197" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">billing:</text>
+</g>
+<g style="animation:k21 14.0s linear infinite">
+<rect x="541" y="184" width="73" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="577.5" y="197" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">invoices,</text>
+</g>
+<g style="animation:k22 14.0s linear infinite">
+<rect x="366" y="208" width="59" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="395.5" y="221" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">refunds</text>
+</g>
+<g style="animation:k23 14.0s linear infinite">
+<rect x="429" y="208" width="52" height="18" rx="4" fill="#2a78d6" stroke="#5aa2ff" stroke-width="1"/>
+<text x="455" y="221" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">[MASK]</text>
+</g>
+<g style="animation:k24 14.0s linear infinite">
+<rect x="485" y="208" width="80" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="525" y="221" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">technical:</text>
+</g>
+<g style="animation:k25 14.0s linear infinite">
+<rect x="569" y="208" width="45" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="591.5" y="221" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">bugs,</text>
+</g>
+<g style="animation:k26 14.0s linear infinite">
+<rect x="366" y="232" width="59" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="395.5" y="245" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">outages</text>
+</g>
+<g style="animation:k27 14.0s linear infinite">
+<rect x="429" y="232" width="52" height="18" rx="4" fill="#2a78d6" stroke="#5aa2ff" stroke-width="1"/>
+<text x="455" y="245" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">[MASK]</text>
+</g>
+<g style="animation:k28 14.0s linear infinite">
+<rect x="485" y="232" width="52" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="511" y="245" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">sales:</text>
+</g>
+<g style="animation:k29 14.0s linear infinite">
+<rect x="541" y="232" width="31" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="556.5" y="245" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">new</text>
+</g>
+<g style="animation:k30 14.0s linear infinite">
+<rect x="576" y="232" width="52" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="602" y="245" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">plans,</text>
+</g>
+<g style="animation:k31 14.0s linear infinite">
+<rect x="366" y="256" width="66" height="18" rx="4" fill="#14284a" stroke="#2f5a96" stroke-width="1"/>
+<text x="399" y="269" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#cfe2ff" text-anchor="middle">upgrades</text>
+</g>
+<g style="animation:k32 14.0s linear infinite">
+<rect x="436" y="256" width="45" height="18" rx="4" fill="#1d2742" stroke="#3a4766" stroke-width="1"/>
+<text x="458.5" y="269" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="middle">[SEP]</text>
+</g>
+<g style="animation:k33 14.0s linear infinite">
+<rect x="485" y="256" width="24" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="497" y="269" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">We</text>
+</g>
+<g style="animation:k34 14.0s linear infinite">
+<rect x="513" y="256" width="38" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="532" y="269" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">were</text>
+</g>
+<g style="animation:k35 14.0s linear infinite">
+<rect x="555" y="256" width="52" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="581" y="269" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">billed</text>
+</g>
+<g style="animation:k36 14.0s linear infinite">
+<rect x="366" y="280" width="45" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="388.5" y="293" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">twice</text>
+</g>
+<g style="animation:k37 14.0s linear infinite">
+<rect x="415" y="280" width="31" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="430.5" y="293" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">for</text>
+</g>
+<g style="animation:k38 14.0s linear infinite">
+<rect x="450" y="280" width="52" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="476" y="293" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">March.</text>
+</g>
+<g style="animation:k39 14.0s linear infinite">
+<rect x="506" y="280" width="52" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="532" y="293" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">Refund</text>
+</g>
+<g style="animation:k40 14.0s linear infinite">
+<rect x="562" y="280" width="24" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="574" y="293" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">it</text>
+</g>
+<g style="animation:k41 14.0s linear infinite">
+<rect x="590" y="280" width="45" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="612.5" y="293" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">today</text>
+</g>
+<g style="animation:k42 14.0s linear infinite">
+<rect x="366" y="304" width="24" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="378" y="317" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">or</text>
+</g>
+<g style="animation:k43 14.0s linear infinite">
+<rect x="394" y="304" width="24" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="406" y="317" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">we</text>
+</g>
+<g style="animation:k44 14.0s linear infinite">
+<rect x="422" y="304" width="59" height="18" rx="4" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="451.5" y="317" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#f6deb0" text-anchor="middle">cancel.</text>
+</g>
+<g style="animation:k45 14.0s linear infinite">
+<rect x="485" y="304" width="45" height="18" rx="4" fill="#1d2742" stroke="#3a4766" stroke-width="1"/>
+<text x="507.5" y="317" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="middle">[SEP]</text>
+</g>
+<rect x="412" y="181" width="58" height="24" rx="6" fill="none" stroke="#5aa2ff" stroke-width="2" style="animation:k46 14.0s linear infinite"/>
+<rect x="426" y="205" width="58" height="24" rx="6" fill="none" stroke="#5aa2ff" stroke-width="2" style="animation:k47 14.0s linear infinite"/>
+<rect x="426" y="229" width="58" height="24" rx="6" fill="none" stroke="#5aa2ff" stroke-width="2" style="animation:k48 14.0s linear infinite"/>
+<rect x="366" y="382" width="12" height="12" rx="3" fill="#1a2340" stroke="#33405f" stroke-width="1"/>
+<text x="384" y="392" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">question</text>
+<rect x="452" y="382" width="12" height="12" rx="3" fill="#2a78d6" stroke="#5aa2ff" stroke-width="1"/>
+<text x="470" y="392" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">[MASK] + option</text>
+<rect x="580" y="382" width="12" height="12" rx="3" fill="#2a2416" stroke="#6b5526" stroke-width="1"/>
+<text x="598" y="392" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">message</text>
+<text x="366" y="412" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#66738f" text-anchor="start">Real token layout, subword pieces joined.</text>
+<path d="M652 205H672" stroke="#27324f" stroke-width="2" fill="none"/>
+<path d="M678 205l-7 -5v10z" fill="#27324f"/>
+<circle cx="652" cy="205" r="4" fill="#5aa2ff" style="animation:k49 14.0s ease-in-out infinite"/>
+<rect x="680" y="100" width="250" height="210" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="696" y="124" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="700" fill="#e6ecf7" text-anchor="start">ModernBERT-large encoder</text>
+<text x="696" y="143" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#8d9ab8" text-anchor="start">bidirectional · 28 layers · fine-tuned</text>
+<rect x="700" y="240" width="210" height="11" rx="4" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="240" width="210" height="11" rx="4" fill="#2a78d6" stroke="none" stroke-width="1" style="animation:k50 14.0s linear infinite"/>
+<rect x="700" y="223" width="210" height="11" rx="4" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="223" width="210" height="11" rx="4" fill="#2a78d6" stroke="none" stroke-width="1" style="animation:k51 14.0s linear infinite"/>
+<rect x="700" y="206" width="210" height="11" rx="4" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="206" width="210" height="11" rx="4" fill="#2a78d6" stroke="none" stroke-width="1" style="animation:k52 14.0s linear infinite"/>
+<rect x="700" y="189" width="210" height="11" rx="4" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="189" width="210" height="11" rx="4" fill="#2a78d6" stroke="none" stroke-width="1" style="animation:k53 14.0s linear infinite"/>
+<rect x="700" y="172" width="210" height="11" rx="4" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="172" width="210" height="11" rx="4" fill="#2a78d6" stroke="none" stroke-width="1" style="animation:k54 14.0s linear infinite"/>
+<rect x="700" y="155" width="210" height="11" rx="4" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="155" width="210" height="11" rx="4" fill="#2a78d6" stroke="none" stroke-width="1" style="animation:k55 14.0s linear infinite"/>
+<circle cx="712" cy="288" r="4" fill="#3a4766"/>
+<circle cx="712" cy="288" r="4" fill="#5aa2ff" style="animation:k56 14.0s linear infinite"/>
+<circle cx="738" cy="288" r="4" fill="#3a4766"/>
+<circle cx="738" cy="288" r="4" fill="#5aa2ff" style="animation:k57 14.0s linear infinite"/>
+<circle cx="764" cy="288" r="4" fill="#3a4766"/>
+<circle cx="764" cy="288" r="4" fill="#5aa2ff" style="animation:k58 14.0s linear infinite"/>
+<circle cx="790" cy="288" r="4" fill="#3a4766"/>
+<circle cx="790" cy="288" r="4" fill="#5aa2ff" style="animation:k59 14.0s linear infinite"/>
+<circle cx="816" cy="288" r="4" fill="#3a4766"/>
+<circle cx="816" cy="288" r="4" fill="#5aa2ff" style="animation:k60 14.0s linear infinite"/>
+<circle cx="842" cy="288" r="4" fill="#3a4766"/>
+<circle cx="842" cy="288" r="4" fill="#5aa2ff" style="animation:k61 14.0s linear infinite"/>
+<circle cx="868" cy="288" r="4" fill="#3a4766"/>
+<circle cx="868" cy="288" r="4" fill="#5aa2ff" style="animation:k62 14.0s linear infinite"/>
+<circle cx="894" cy="288" r="4" fill="#3a4766"/>
+<circle cx="894" cy="288" r="4" fill="#5aa2ff" style="animation:k63 14.0s linear infinite"/>
+<path d="M712 284 Q777 222 842 284" pathLength="1" fill="none" stroke="#5aa2ff" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k64 14.0s ease-in-out infinite"/>
+<path d="M894 284 Q829 222 764 284" pathLength="1" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k65 14.0s ease-in-out infinite"/>
+<path d="M738 284 Q803 222 868 284" pathLength="1" fill="none" stroke="#5aa2ff" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k66 14.0s ease-in-out infinite"/>
+<path d="M868 284 Q790 213.6 712 284" pathLength="1" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k67 14.0s ease-in-out infinite"/>
+<path d="M790 284 Q842 230.4 894 284" pathLength="1" fill="none" stroke="#5aa2ff" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k68 14.0s ease-in-out infinite"/>
+<path d="M816 284 Q777 238.8 738 284" pathLength="1" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k69 14.0s ease-in-out infinite"/>
+<path d="M764 284 Q790 247.2 816 284" pathLength="1" fill="none" stroke="#5aa2ff" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k70 14.0s ease-in-out infinite"/>
+<path d="M842 284 Q816 247.2 790 284" pathLength="1" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-opacity=".8" style="stroke-dasharray:1;animation:k71 14.0s ease-in-out infinite"/>
+<text x="805" y="304" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#66738f" text-anchor="middle">every token attends to every other</text>
+<rect x="680" y="318" width="250" height="22" rx="11" fill="#16233f" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="680" y="318" width="250" height="22" rx="11" fill="none" stroke="#5aa2ff" stroke-width="1.5" style="animation:k72 14.0s linear infinite"/>
+<text x="805" y="333" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#cfe2ff" text-anchor="middle">+ type embedding (choice / score / noul)</text>
+<rect x="680" y="348" width="250" height="76" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="696" y="370" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="700" fill="#e6ecf7" text-anchor="start">Decision head</text>
+<text x="696" y="388" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#8d9ab8" text-anchor="start">2 layers, trained from scratch</text>
+<rect x="700" y="406" width="210" height="8" rx="3" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="406" width="210" height="8" rx="3" fill="#a78bfa" stroke="none" stroke-width="1" style="animation:k73 14.0s linear infinite"/>
+<rect x="700" y="394" width="210" height="8" rx="3" fill="#1c2847" stroke="#2b3a5e" stroke-width="1"/>
+<rect x="700" y="394" width="210" height="8" rx="3" fill="#a78bfa" stroke="none" stroke-width="1" style="animation:k74 14.0s linear infinite"/>
+<path d="M932 386H952" stroke="#27324f" stroke-width="2" fill="none"/>
+<path d="M958 386l-7 -5v10z" fill="#27324f"/>
+<circle cx="932" cy="386" r="4" fill="#5aa2ff" style="animation:k75 14.0s ease-in-out infinite"/>
+<rect x="960" y="100" width="280" height="324" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="976" y="122" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#8d9ab8" text-anchor="start" letter-spacing="1.2">SCORED AT EACH [MASK]</text>
+<text x="976" y="148" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#e6ecf7" text-anchor="start">department</text>
+<g style="animation:k76 14.0s linear infinite">
+<text x="1224" y="148" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#5aa2ff" text-anchor="end">→ billing</text>
+</g>
+<text x="976" y="170" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="start">billing</text>
+<rect x="1046" y="161" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="161" width="127.117" height="10" rx="3" fill="#5aa2ff" stroke="none" stroke-width="1" opacity="1" style="transform-box:fill-box;transform-origin:0 50%;animation:k77 14.0s ease-out infinite"/>
+<g style="animation:k78 14.0s linear infinite">
+<text x="1224" y="170" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="end">0.993</text>
+</g>
+<text x="976" y="187" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">technical</text>
+<rect x="1046" y="178" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="178" width="1.5" height="10" rx="1" fill="#5aa2ff" stroke="none" stroke-width="1" opacity="0.55" style="transform-box:fill-box;transform-origin:0 50%;animation:k79 14.0s ease-out infinite"/>
+<g style="animation:k80 14.0s linear infinite">
+<text x="1224" y="187" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="end">0.004</text>
+</g>
+<text x="976" y="204" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">sales</text>
+<rect x="1046" y="195" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="195" width="1.5" height="10" rx="1" fill="#5aa2ff" stroke="none" stroke-width="1" opacity="0.55" style="transform-box:fill-box;transform-origin:0 50%;animation:k81 14.0s ease-out infinite"/>
+<g style="animation:k82 14.0s linear infinite">
+<text x="1224" y="204" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="end">0.003</text>
+</g>
+<text x="976" y="239" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#e6ecf7" text-anchor="start">urgency</text>
+<g style="animation:k83 14.0s linear infinite">
+<text x="1224" y="239" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#a78bfa" text-anchor="end">→ today</text>
+</g>
+<text x="976" y="261" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">can wait</text>
+<rect x="1046" y="252" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="252" width="1.5" height="10" rx="1" fill="#a78bfa" stroke="none" stroke-width="1" opacity="0.55" style="transform-box:fill-box;transform-origin:0 50%;animation:k84 14.0s ease-out infinite"/>
+<g style="animation:k85 14.0s linear infinite">
+<text x="1224" y="261" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="end">0.002</text>
+</g>
+<text x="976" y="278" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">this week</text>
+<rect x="1046" y="269" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="269" width="1.5" height="10" rx="1" fill="#a78bfa" stroke="none" stroke-width="1" opacity="0.55" style="transform-box:fill-box;transform-origin:0 50%;animation:k86 14.0s ease-out infinite"/>
+<g style="animation:k87 14.0s linear infinite">
+<text x="1224" y="278" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="end">0.005</text>
+</g>
+<text x="976" y="295" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="start">today</text>
+<rect x="1046" y="286" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="286" width="105.574" height="10" rx="3" fill="#a78bfa" stroke="none" stroke-width="1" opacity="1" style="transform-box:fill-box;transform-origin:0 50%;animation:k88 14.0s ease-out infinite"/>
+<g style="animation:k89 14.0s linear infinite">
+<text x="1224" y="295" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="end">0.825</text>
+</g>
+<text x="976" y="312" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">right now</text>
+<rect x="1046" y="303" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="303" width="21.4912" height="10" rx="3" fill="#a78bfa" stroke="none" stroke-width="1" opacity="0.55" style="transform-box:fill-box;transform-origin:0 50%;animation:k90 14.0s ease-out infinite"/>
+<g style="animation:k91 14.0s linear infinite">
+<text x="1224" y="312" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="end">0.168</text>
+</g>
+<text x="976" y="347" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#e6ecf7" text-anchor="start">refund</text>
+<g style="animation:k92 14.0s linear infinite">
+<text x="1224" y="347" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#34d399" text-anchor="end">→ yes</text>
+</g>
+<text x="976" y="369" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="start">no</text>
+<rect x="1046" y="360" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="360" width="10.9184" height="10" rx="3" fill="#34d399" stroke="none" stroke-width="1" opacity="0.55" style="transform-box:fill-box;transform-origin:0 50%;animation:k93 14.0s ease-out infinite"/>
+<g style="animation:k94 14.0s linear infinite">
+<text x="1224" y="369" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#8d9ab8" text-anchor="end">0.085</text>
+</g>
+<text x="976" y="386" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="start">yes</text>
+<rect x="1046" y="377" width="128" height="10" rx="3" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="1046" y="377" width="117.082" height="10" rx="3" fill="#34d399" stroke="none" stroke-width="1" opacity="1" style="transform-box:fill-box;transform-origin:0 50%;animation:k95 14.0s ease-out infinite"/>
+<g style="animation:k96 14.0s linear infinite">
+<text x="1224" y="386" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#e6ecf7" text-anchor="end">0.915</text>
+</g>
+<text x="976" y="410" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#66738f" text-anchor="start">logits → ÷ temperature → softmax over options</text>
+<rect x="40" y="440" width="610" height="128" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="56" y="462" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#8d9ab8" text-anchor="start" letter-spacing="1.2">WHY ONE PASS IS ENOUGH</text>
+<circle cx="62" cy="481" r="3" fill="#5aa2ff"/>
+<text x="74" y="486" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#e6ecf7" text-anchor="start">Each option is scored at its own [MASK], so a new schema needs no retraining.</text>
+<circle cx="62" cy="507" r="3" fill="#5aa2ff"/>
+<text x="74" y="512" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#e6ecf7" text-anchor="start">All questions in a call share one batched forward pass: 149 tokens in, 0 out.</text>
+<circle cx="62" cy="533" r="3" fill="#5aa2ff"/>
+<text x="74" y="538" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#e6ecf7" text-anchor="start">Trained with RLCD: proper scoring rules reward honest probabilities.</text>
+<rect x="680" y="440" width="560" height="128" rx="12" fill="#151d33" stroke="#27324f" stroke-width="1"/>
+<text x="696" y="462" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#8d9ab8" text-anchor="start" letter-spacing="1.2">ACT HEAD</text>
+<text x="696" y="486" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e6ecf7" text-anchor="start">[CLS] + top-1, margin, entropy, option count  →  act or escalate</text>
+<rect x="700" y="512" width="380" height="10" rx="5" fill="#1c2847" stroke="none" stroke-width="1"/>
+<rect x="890" y="512" width="190" height="10" rx="5" fill="#34d399" stroke="none" stroke-width="1" opacity="0.22"/>
+<rect x="700" y="512" width="190" height="10" rx="5" fill="#f5b454" stroke="none" stroke-width="1" opacity="0.22"/>
+<path d="M890 508v18" stroke="#8d9ab8" stroke-width="1.5" stroke-dasharray="3 3"/>
+<text x="795" y="540" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#f5b454" text-anchor="middle">escalate</text>
+<text x="985" y="540" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#34d399" text-anchor="middle">act</text>
+<text x="890" y="540" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#8d9ab8" text-anchor="middle">0.5</text>
+<g style="animation:k97 14.0s ease-out infinite">
+<circle cx="700" cy="517" r="8" fill="#ffffff" stroke="#34d399" stroke-width="3"/>
+</g>
+<g style="animation:k98 14.0s linear infinite">
+<text x="1224" y="522" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#34d399" text-anchor="end">1.00 on all three</text>
+<text x="1224" y="540" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#34d399" text-anchor="end">→ decide</text>
+</g>
+<text x="696" y="556" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#8d9ab8" text-anchor="start">Under 0.5 it escalates instead: “I should not decide.”</text>
+<text x="640" y="600" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#66738f" text-anchor="middle">convaiinnovations/laya: ModernBERT-large + decision head, 421M parameters. Probabilities are the released checkpoint's on this message.</text>
+</svg>

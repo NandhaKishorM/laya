@@ -26,6 +26,8 @@ Text, images, audio and video. 73k tokens of context. Calibrated probabilities, 
   <a href="https://colab.research.google.com/drive/15d4Yv__KHeHjshVb-6PRTfqVllxih2S3?usp=sharing">Colab</a>
 </p>
 
+<p align="center"><img src="https://raw.githubusercontent.com/NandhaKishorM/laya/main/assets/laya-architecture.svg" width="900" alt="How laya decides: each question, its options and the message form one sequence. A bidirectional ModernBERT-large encoder and a two-layer decision head read it once, each option is scored at its own [MASK] token and softmaxed into probabilities, and an act head decides or escalates. One forward pass, no tokens generated." /></p>
+
 > **Cite this work.** M, N.; M, A. From Laya to Vega: Open Non-Autoregressive Decision Models with Calibrated Probabilities. *Preprints* **2026**, 2026110781. [https://doi.org/10.20944/preprints202611.0781.v1](https://doi.org/10.20944/preprints202611.0781.v1)
 
 <details>
@@ -44,8 +46,6 @@ Text, images, audio and video. 73k tokens of context. Calibrated probabilities, 
 ```
 
 </details>
-
-<p align="center"><img src="https://raw.githubusercontent.com/NandhaKishorM/vegaml/main/assets/vega-valleys.svg" width="900" alt="How it decides: a frozen LLM reads the message once, every answer is a valley, and a particle rolls and settles in one. Where it settles is the answer, with its probability, conformal set, abstain and unbound flags." /></p>
 
 ```bash
 pip install -U laya

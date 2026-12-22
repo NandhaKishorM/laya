@@ -1,307 +1,232 @@
-"""Draw assets/laya-architecture.svg: how the original laya model decides, as a looping animation.
+"""Draw assets/laya-architecture.svg: how the original laya model decides, as a short looping animation.
 
     python assets/make_architecture_svg.py
 
-The token row is the real `build_sequence` layout for the department question (subword pieces joined
-into words), and every probability is what the released `convaiinnovations/laya` checkpoint returns
-for this message (laya 0.6, 2026-12-22). Plain SVG with CSS keyframes: no script, no web fonts, so
-GitHub renders it as an image.
+One example, left to right. Each option keeps its own colour and its own row from the input to the
+answer, so the eye can follow it: the question and its options and the message become one sequence
+with a [M] marker before each option, the encoder reads it all at once, the decision head refines it,
+each marker gets a score, and the act head answers or escalates. The probabilities are what the
+released `convaiinnovations/laya` checkpoint returns for this message (laya 0.6, 2026-12-22). Plain SVG
+with CSS keyframes: no script, no web fonts, so GitHub shows it as an image.
 """
 import os
 
-W, H, T = 1280, 620, 14.0  # canvas and loop length in seconds
+W, H, T = 1240, 500, 11.0  # canvas and loop length in seconds
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "laya-architecture.svg")
 
 SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
-MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 BG0, BG1 = "#0b1020", "#131b30"
-CARD, EDGE = "#151d33", "#27324f"
-INK, MUTED = "#e6ecf7", "#8d9ab8"
-BLUE, BLUE_HI = "#2a78d6", "#5aa2ff"
-VIOLET, GREEN, AMBER = "#a78bfa", "#34d399", "#f5b454"
+CARD, EDGE = "#151d33", "#2a3654"
+INK, MUTED, FAINT = "#e8edf7", "#93a0bd", "#5f6b88"
+GREY, AMBER, GREEN = "#7d8aa8", "#f5b454", "#34d399"
 
 MESSAGE = ["We were billed twice for March.", "Refund it today or we cancel."]
-# (kind, text): kind is special | question | mask | option | state
-TOKENS = (
-    [("special", "[CLS]"), ("question", "choice"), ("question", "question:")]
-    + [("question", w) for w in "Which department should handle this?".split()]
-    + [("special", "[SEP]")]
-    + [("mask", "[MASK]"), ("option", "billing:"), ("option", "invoices,"), ("option", "refunds")]
-    + [("mask", "[MASK]"), ("option", "technical:"), ("option", "bugs,"), ("option", "outages")]
-    + [("mask", "[MASK]"), ("option", "sales:"), ("option", "new"), ("option", "plans,"), ("option", "upgrades")]
-    + [("special", "[SEP]")]
-    + [("state", w) for w in " ".join(MESSAGE).split()]
-    + [("special", "[SEP]")]
-)
-# from convaiinnovations/laya on this message, one call with the three questions (act 1.00 on each)
-RESULTS = [
-    ("department", "billing", BLUE_HI, [("billing", 0.9931), ("technical", 0.0043), ("sales", 0.0025)]),
-    ("urgency", "today", VIOLET, [("can wait", 0.0021), ("this week", 0.0051), ("today", 0.8248), ("right now", 0.1679)]),
-    ("refund", "yes", GREEN, [("no", 0.0853), ("yes", 0.9147)]),
-]
-INPUT_TOKENS = 149
+QUESTION = "Which department?"
+# option, colour, probability from convaiinnovations/laya on MESSAGE (act probability 1.00)
+OPTIONS = [("billing", "#5aa2ff", 0.9931), ("technical", "#b197fc", 0.0043), ("sales", "#2dd4bf", 0.0025)]
+ROW_Q, ROWS_OPT, ROW_MSG = 150, [212, 262, 312], 374  # one row per sequence part
+ROWS = [ROW_Q] + ROWS_OPT + [ROW_MSG]
 
-css, body, n_kf = [], [], [0]
+css, body, n = [], [], [0]
 
 
-def pct(s: float) -> str:
+def pct(s):
     return "%.2f%%" % (100.0 * max(0.0, min(T, s)) / T)
 
 
-def kf(frames) -> str:
-    """A keyframes rule from [(seconds, 'css')]; returns its name."""
-    n_kf[0] += 1
-    name = "k%d" % n_kf[0]
+def kf(frames):
+    n[0] += 1
+    name = "k%d" % n[0]
     css.append("@keyframes %s{%s}" % (name, "".join("%s{%s}" % (pct(t), v) for t, v in frames)))
     return name
 
 
-def appear(t: float, fade: float = 0.35, off: float = 13.2) -> str:
-    name = kf([(0, "opacity:0"), (t, "opacity:0"), (t + fade, "opacity:1"), (off, "opacity:1"),
-               (off + 0.5, "opacity:0"), (T, "opacity:0")])
-    return "animation:%s %.1fs linear infinite" % (name, T)
+OFF = 9.6  # everything fades out here and the loop starts again
 
 
-def glow(t: float, hold: float = 0.5, base: float = 0.0) -> str:
-    """Brighten at `t`, settle to a lit level, go dark at the end of the loop."""
-    name = kf([(0, "opacity:%g" % base), (t, "opacity:%g" % base), (t + 0.2, "opacity:1"), (t + hold, "opacity:.55"),
-               (13.2, "opacity:.55"), (13.7, "opacity:%g" % base), (T, "opacity:%g" % base)])
-    return "animation:%s %.1fs linear infinite" % (name, T)
+def anim(name, ease="ease-out"):
+    return "animation:%s %.1fs %s infinite" % (name, T, ease)
 
 
-def grow(t: float, dur: float = 0.7) -> str:
-    name = kf([(0, "transform:scaleX(0)"), (t, "transform:scaleX(0)"), (t + dur, "transform:scaleX(1)"),
-               (13.2, "transform:scaleX(1)"), (13.7, "transform:scaleX(0)"), (T, "transform:scaleX(0)")])
-    return "transform-box:fill-box;transform-origin:0 50%%;animation:%s %.1fs ease-out infinite" % (name, T)
+def appear(t, dur=0.4, dx=0):
+    a = "opacity:0;transform:translateX(%gpx)" % dx
+    b = "opacity:1;transform:translateX(0px)"
+    return anim(kf([(0, a), (t, a), (t + dur, b), (OFF, b), (OFF + 0.5, "opacity:0;transform:translateX(0px)"),
+                    (T, "opacity:0;transform:translateX(0px)")]))
 
 
-def draw(t: float, dur: float = 0.6) -> str:
-    name = kf([(0, "stroke-dashoffset:1"), (t, "stroke-dashoffset:1"), (t + dur, "stroke-dashoffset:0"),
-               (13.2, "stroke-dashoffset:0"), (13.7, "stroke-dashoffset:1"), (T, "stroke-dashoffset:1")])
-    return "stroke-dasharray:1;animation:%s %.1fs ease-in-out infinite" % (name, T)
+def lit(t, low=0.0, peak=1.0, rest=0.6):
+    return anim(kf([(0, "opacity:%g" % low), (t, "opacity:%g" % low), (t + 0.25, "opacity:%g" % peak),
+                    (t + 0.9, "opacity:%g" % rest), (OFF, "opacity:%g" % rest), (OFF + 0.5, "opacity:%g" % low),
+                    (T, "opacity:%g" % low)]), "linear")
 
 
-def travel(t: float, dx: float, dy: float = 0.0, dur: float = 0.7) -> str:
-    name = kf([(0, "transform:translate(0,0);opacity:0"), (t, "transform:translate(0,0);opacity:0"),
-               (t + 0.08, "opacity:1"), (t + dur - 0.08, "opacity:1"),
-               (t + dur, "transform:translate(%gpx,%gpx);opacity:0" % (dx, dy)),
-               (T, "transform:translate(%gpx,%gpx);opacity:0" % (dx, dy))])
-    return "animation:%s %.1fs ease-in-out infinite" % (name, T)
+def draw(t, dur=0.8):
+    return "stroke-dasharray:1;" + anim(kf([(0, "stroke-dashoffset:1"), (t, "stroke-dashoffset:1"),
+                                             (t + dur, "stroke-dashoffset:0"), (OFF, "stroke-dashoffset:0"),
+                                             (OFF + 0.5, "stroke-dashoffset:1"), (T, "stroke-dashoffset:1")]),
+                                        "ease-in-out")
 
 
-def esc(s: str) -> str:
+def grow(t, dur=0.8):
+    return "transform-box:fill-box;transform-origin:0 50%;" + anim(kf([
+        (0, "transform:scaleX(0)"), (t, "transform:scaleX(0)"), (t + dur, "transform:scaleX(1)"),
+        (OFF, "transform:scaleX(1)"), (OFF + 0.5, "transform:scaleX(0)"), (T, "transform:scaleX(0)")]))
+
+
+def esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def text(x, y, s, size=13, fill=INK, weight=400, anchor="start", font=SANS, style="", spacing=None):
-    sp = ' letter-spacing="%s"' % spacing if spacing else ""
-    st = ' style="%s"' % style if style else ""
-    body.append('<text x="%g" y="%g" font-family="%s" font-size="%g" font-weight="%d" fill="%s" text-anchor="%s"%s%s>%s</text>'
-                % (x, y, font, size, weight, fill, anchor, sp, st, esc(s)))
+def text(x, y, s, size=14, fill=INK, weight=400, anchor="start"):
+    body.append('<text x="%g" y="%g" font-family="%s" font-size="%g" font-weight="%d" fill="%s" text-anchor="%s">%s</text>'
+                % (x, y, SANS, size, weight, fill, anchor, esc(s)))
 
 
-def rect(x, y, w, h, fill, stroke="none", r=10, style="", opacity=None, sw=1):
-    op = ' opacity="%g"' % opacity if opacity is not None else ""
+def rect(x, y, w, h, fill, stroke="none", r=10, sw=1.5, style="", opacity=None):
+    o = ' opacity="%g"' % opacity if opacity is not None else ""
     st = ' style="%s"' % style if style else ""
     body.append('<rect x="%g" y="%g" width="%g" height="%g" rx="%g" fill="%s" stroke="%s" stroke-width="%g"%s%s/>'
-                % (x, y, w, h, r, fill, stroke, sw, op, st))
+                % (x, y, w, h, r, fill, stroke, sw, o, st))
 
 
-def card(x, y, w, h, label=None):
-    rect(x, y, w, h, CARD, EDGE, r=12)
-    if label:
-        text(x + 16, y + 22, label, size=11, fill=MUTED, weight=600, spacing="1.2")
+def line(x1, y1, x2, y2, color, width=2, style="", opacity=1):
+    body.append('<path d="M%g %gL%g %g" pathLength="1" stroke="%s" stroke-width="%g" stroke-opacity="%g" '
+                'stroke-linecap="round" fill="none" style="%s"/>' % (x1, y1, x2, y2, color, width, opacity, style))
 
 
-def arrow(x1, y, x2, t):
-    body.append('<path d="M%g %gH%g" stroke="%s" stroke-width="2" fill="none"/>' % (x1, y, x2 - 6, EDGE))
-    body.append('<path d="M%g %gl-7 -5v10z" fill="%s"/>' % (x2, y, EDGE))
-    body.append('<circle cx="%g" cy="%g" r="4" fill="%s" style="%s"/>' % (x1, y, BLUE_HI, travel(t, x2 - x1 - 6)))
+def group(style):
+    body.append('<g style="%s">' % style)
 
 
-# -- header -----------------------------------------------------------------------------------------
+def end():
+    body.append("</g>")
+
+
+def step(x, num, label):
+    body.append('<circle cx="%g" cy="96" r="11" fill="none" stroke="%s" stroke-width="1.5"/>' % (x + 11, FAINT))
+    text(x + 11, 101, str(num), size=12, fill=MUTED, weight=700, anchor="middle")
+    text(x + 30, 101, label, size=13, fill=MUTED, weight=600)
+
+
+row_color = [GREY] + [c for _, c, _ in OPTIONS] + [AMBER]
+
+# -- title ------------------------------------------------------------------------------------------
 text(40, 50, "How laya decides", size=26, weight=700)
-text(40, 78, "Each question, its options and the message go in as one sequence. A bidirectional encoder reads it once, "
-             "and every option is scored where it sits.", size=14, fill=MUTED)
-rect(1004, 30, 236, 28, "#16233f", BLUE, r=14)
-text(1122, 49, "one forward pass · 0 tokens generated", size=12, fill=BLUE_HI, weight=600, anchor="middle")
+text(1200, 50, "one forward pass · no text generated", size=14, fill=MUTED, anchor="end")
 
-# -- column A: the inputs ---------------------------------------------------------------------------
-card(40, 100, 280, 96, "MESSAGE")
-for i, line in enumerate(MESSAGE):
-    body.append('<g style="%s">' % appear(0.2 + 0.15 * i))
-    text(56, 150 + 22 * i, line, size=15)
-    body.append("</g>")
-card(40, 212, 280, 212, "QUESTIONS")
-QROWS = [("choice", BLUE_HI, "department", "billing · technical · sales"),
-         ("score", VIOLET, "urgency", "can wait · this week · today · right now"),
-         ("noul", GREEN, "refund", "Does the customer ask for a refund?")]
-for i, (kind, col, name, sub) in enumerate(QROWS):
-    y = 262 + 60 * i
-    body.append('<g style="%s">' % appear(0.8 + 0.3 * i))
-    w = 12 + 7.2 * len(kind)
-    rect(56, y - 15, w, 20, "none", col, r=10)
-    text(56 + w / 2, y - 1, kind, size=11, fill=col, weight=600, anchor="middle", font=MONO)
-    text(56 + w + 10, y, name, size=15, weight=600)
-    text(56, y + 22, sub, size=12.5, fill=MUTED)
-    body.append("</g>")
+# -- 1. input ---------------------------------------------------------------------------------------
+step(40, 1, "The input")
+group(appear(0.2))
+rect(40, 122, 250, 74, "#2a2416", "#6b5526", r=14)
+for i, l in enumerate(MESSAGE):
+    text(56, 152 + 22 * i, l, size=14, fill="#f6deb0")
+end()
+group(appear(0.6))
+rect(40, 214, 250, 96, CARD, EDGE, r=14)
+text(56, 244, QUESTION, size=16, weight=700)
+x = 56
+for name, col, _ in OPTIONS:
+    w = 16 + 7.4 * len(name)
+    rect(x, 262, w, 28, "none", col, r=14)
+    text(x + w / 2, 281, name, size=13, fill=col, weight=600, anchor="middle")
+    x += w + 8
+end()
+# the winning option lights up in the question at the end
+w0 = 16 + 7.4 * len(OPTIONS[0][0])
+rect(56, 262, w0, 28, OPTIONS[0][1], "none", r=14, style=lit(7.3, rest=0.28, peak=0.5))
 
-arrow(322, 262, 348, 1.7)
+# -- 2. one sequence ---------------------------------------------------------------------------------
+SX, SW = 330, 176
+step(SX, 2, "One sequence")
+parts = [("Q", QUESTION, GREY)] + [("[M]", name, col) for name, col, _ in OPTIONS] + [("", "We were billed twice…", AMBER)]
+for i, ((tag, label, col), y) in enumerate(zip(parts, ROWS)):
+    group(appear(1.2 + 0.22 * i, dx=-24))
+    rect(SX, y - 17, SW, 34, CARD, col, r=9, opacity=None)
+    if tag == "[M]":
+        rect(SX + 6, y - 11, 34, 22, col, "none", r=6)
+        text(SX + 23, y + 5, "[M]", size=12, fill="#0b1020", weight=800, anchor="middle")
+        text(SX + 50, y + 5, label, size=14, fill=col, weight=600)
+    elif tag == "Q":
+        text(SX + 14, y + 5, label, size=13.5, fill=INK)
+    else:
+        text(SX + 14, y + 5, label, size=13.5, fill=col)
+    end()
+text(SX + SW / 2, 418, "a [M] marker before each option", size=12, fill=FAINT, anchor="middle")
 
-# -- column B: one sequence per question ------------------------------------------------------------
-for k in (2, 1):  # the other two questions' sequences, stacked behind: one batch
-    body.append('<g style="%s">' % appear(4.4 + 0.15 * (2 - k)))
-    rect(350 + 7 * k, 100 + 7 * k, 300, 324, CARD, EDGE, r=12, opacity=0.55)
-    body.append("</g>")
-card(350, 100, 300, 324, "SEQUENCE PER QUESTION")
-body.append('<g style="%s">' % appear(4.6))
-text(634, 122, "×3, batched", size=11, fill=BLUE_HI, weight=600, anchor="end")
-body.append("</g>")
+# -- 3. encoder ---------------------------------------------------------------------------------------
+EX, EW = 556, 170
+step(EX, 3, "Encoder")
+rect(EX, 122, EW, 276, CARD, EDGE, r=14)
+rect(EX, 122, EW, 276, "#1d3a6b", "none", r=14, style=lit(2.6, rest=0.35, peak=0.7))
+for i, y in enumerate(ROWS):  # sequence -> encoder
+    line(SX + SW, y, EX, y, row_color[i], 2, draw(2.4, 0.3), 0.9)
+# every position reads every other, in both directions
+k = 0
+for i, ya in enumerate(ROWS):
+    for j, yb in enumerate(ROWS):
+        if i == j:
+            continue
+        a, b = (EX + 16, ya), (EX + EW - 16, yb)
+        if k % 2:
+            a, b = b, a
+        line(a[0], a[1], b[0], b[1], row_color[i] if k % 2 == 0 else row_color[j], 1.1, draw(2.7 + 0.04 * k, 0.6), 0.45)
+        k += 1
+for y, col in zip(ROWS, row_color):
+    for xx in (EX + 16, EX + EW - 16):
+        body.append('<circle cx="%g" cy="%g" r="4.5" fill="%s"/>' % (xx, y, col))
+text(EX + EW / 2, 418, "reads it all at once, both ways", size=12, fill=FAINT, anchor="middle")
 
-KIND = {  # fill, stroke, ink
-    "special": ("#1d2742", "#3a4766", MUTED),
-    "question": ("#1a2340", "#33405f", INK),
-    "mask": (BLUE, BLUE_HI, "#ffffff"),
-    "option": ("#14284a", "#2f5a96", "#cfe2ff"),
-    "state": ("#2a2416", "#6b5526", "#f6deb0"),
-}
-CW, PAD, CH, GAP, LINE = 7.0, 5.0, 18, 4, 24
-x0, x1, y = 366, 636, 136
-x = x0
-masks = []
-for i, (kind, word) in enumerate(TOKENS):
-    w = 2 * PAD + CW * len(word)
-    if x + w > x1:
-        x, y = x0, y + LINE
-    fill, stroke, ink = KIND[kind]
-    t = 2.0 + 0.062 * i
-    body.append('<g style="%s">' % appear(t, fade=0.18))
-    rect(x, y, w, CH, fill, stroke, r=4)
-    text(x + w / 2, y + 13, word, size=11.5, fill=ink, anchor="middle", font=MONO,
-         weight=700 if kind == "mask" else 400)
-    body.append("</g>")
-    if kind == "mask":
-        masks.append((x, y, w))
-    x += w + GAP
-for mx, my, mw in masks:  # the markers light up again when the scorer reads them
-    rect(mx - 3, my - 3, mw + 6, CH + 6, "none", BLUE_HI, r=6, sw=2, style=glow(8.2, base=0.0))
-legend_y = 392
-for i, (kind, label) in enumerate([("question", "question"), ("mask", "[MASK] + option"), ("state", "message")]):
-    fill, stroke, _ = KIND[kind]
-    lx = 366 + [0, 86, 214][i]
-    rect(lx, legend_y - 10, 12, 12, fill, stroke, r=3)
-    text(lx + 18, legend_y, label, size=11.5, fill=MUTED)
-text(366, 412, "Real token layout, subword pieces joined.", size=10.5, fill="#66738f")
-
-arrow(652, 205, 678, 4.9)
-
-# -- column C: encoder, type embedding, decision head -------------------------------------------------
-card(680, 100, 250, 210)
-text(696, 124, "ModernBERT-large encoder", size=15, weight=700)
-text(696, 143, "bidirectional · 28 layers · fine-tuned", size=12, fill=MUTED)
-for i in range(6):  # six drawn layers stand for 28
-    ly = 240 - 17 * i
-    rect(700, ly, 210, 11, "#1c2847", "#2b3a5e", r=4)
-    rect(700, ly, 210, 11, BLUE, "none", r=4, style=glow(5.0 + 0.28 * i, base=0.0))
-dots = [712 + 26 * j for j in range(8)]
-for j, dx in enumerate(dots):
-    body.append('<circle cx="%g" cy="288" r="4" fill="#3a4766"/>' % dx)
-    body.append('<circle cx="%g" cy="288" r="4" fill="%s" style="%s"/>' % (dx, BLUE_HI, glow(4.9 + 0.04 * j, base=0.0)))
-# attention in both directions: every arc starts at one end and draws toward the other
-for n, (a, b) in enumerate([(0, 5), (7, 2), (1, 6), (6, 0), (3, 7), (4, 1), (2, 4), (5, 3)]):
-    xa, xb = dots[a], dots[b]
-    h = 10 + 4.2 * abs(b - a)
-    body.append('<path d="M%g 284 Q%g %g %g 284" pathLength="1" fill="none" stroke="%s" stroke-width="1.4" '
-                'stroke-opacity=".8" style="%s"/>' % (xa, (xa + xb) / 2, 284 - 2 * h, xb, VIOLET if n % 2 else BLUE_HI,
-                                                     draw(5.1 + 0.2 * n, 0.7)))
-text(805, 304, "every token attends to every other", size=10.5, fill="#66738f", anchor="middle")
-
-rect(680, 318, 250, 22, "#16233f", "#2b3a5e", r=11)
-rect(680, 318, 250, 22, "none", BLUE_HI, r=11, sw=1.5, style=glow(6.9, base=0.0))
-text(805, 333, "+ type embedding (choice / score / noul)", size=11, fill="#cfe2ff", anchor="middle")
-
-card(680, 348, 250, 76)
-text(696, 370, "Decision head", size=15, weight=700)
-text(696, 388, "2 layers, trained from scratch", size=12, fill=MUTED)
+# -- 4. decision head ---------------------------------------------------------------------------------
+HX, HW = 760, 92
+step(HX - 8, 4, "Head")
+for i, y in enumerate(ROWS):
+    line(EX + EW, y, HX, y, row_color[i], 2, draw(3.8, 0.3), 0.9)
+rect(HX, 122, HW, 276, CARD, EDGE, r=14)
+rect(HX, 122, HW, 276, "#3a2d6b", "none", r=14, style=lit(4.1, rest=0.35, peak=0.7))
 for i in range(2):
-    ly = 410 - 12 * i
-    rect(700, ly - 4, 210, 8, "#1c2847", "#2b3a5e", r=3)
-    rect(700, ly - 4, 210, 8, VIOLET, "none", r=3, style=glow(7.4 + 0.3 * i, base=0.0))
+    rect(HX + 14 + 36 * i, 140, 28, 240, "none", "#4b4f86", r=8, sw=1.2)
+text(HX + HW / 2, 418, "2 small layers", size=12, fill=FAINT, anchor="middle")
 
-arrow(932, 386, 958, 8.0)
+# -- 5. one score per [M] -------------------------------------------------------------------------------
+BX, BW = 882, 126
+step(BX, 5, "Score each [M]")
+for i, ((name, col, p), y) in enumerate(zip(OPTIONS, ROWS_OPT)):
+    line(HX + HW, y, BX, y, col, 2, draw(4.9, 0.3), 0.9)
+    rect(BX, y - 9, BW, 18, "#1c2847", "none", r=5)
+    rect(BX, y - 9, max(3, BW * p), 18, col, "none", r=5, style=grow(5.2 + 0.15 * i, 0.9))
+    group(appear(5.8 + 0.15 * i))
+    text(BX + BW + 10, y + 5, "%.1f%%" % (100 * p), size=14,
+         fill=col if i == 0 else MUTED, weight=700 if i == 0 else 400)
+    end()
 
-# -- column D: scored at each [MASK] ----------------------------------------------------------------
-card(960, 100, 280, 324, "SCORED AT EACH [MASK]")
-y = 148
-BAR_X, BAR_W = 1046, 128
-for qi, (name, answer, col, rows) in enumerate(RESULTS):
-    t0 = 8.4 + 0.65 * qi
-    text(976, y, name, size=13.5, weight=700)
-    body.append('<g style="%s">' % appear(t0 + 0.55))
-    text(1224, y, "→ " + answer, size=13.5, fill=col, weight=700, anchor="end")
-    body.append("</g>")
-    y += 18
-    best = max(p for _, p in rows)
-    for label, p in rows:
-        text(976, y + 4, label, size=11.5, fill=INK if p == best else MUTED)
-        rect(BAR_X, y - 5, BAR_W, 10, "#1c2847", "none", r=3)
-        if p * BAR_W >= 1:
-            rect(BAR_X, y - 5, BAR_W * p, 10, col, "none", r=3, opacity=1 if p == best else 0.55, style=grow(t0, 0.6))
-        else:
-            rect(BAR_X, y - 5, 1.5, 10, col, "none", r=1, opacity=0.55, style=grow(t0, 0.6))
-        body.append('<g style="%s">' % appear(t0 + 0.4))
-        text(1224, y + 4, "%.3f" % p, size=11.5, fill=INK if p == best else MUTED, anchor="end", font=MONO)
-        body.append("</g>")
-        y += 17
-    y += 22
-text(976, 410, "logits → ÷ temperature → softmax over options", size=10.5, fill="#66738f")
+# -- 6. answer or escalate --------------------------------------------------------------------------------
+AX = 1090
+step(AX, 6, "Answer")
+group(appear(7.0, dx=-16))
+rect(AX, 190, 118, 44, "#14284a", OPTIONS[0][1], r=22, sw=2)
+text(AX + 59, 218, "billing", size=17, fill=OPTIONS[0][1], weight=700, anchor="middle")
+text(AX + 59, 262, "✓ sure enough", size=13, fill=GREEN, weight=600, anchor="middle")
+end()
+group(appear(7.6))
+text(AX + 59, 300, "if unsure, it", size=12, fill=FAINT, anchor="middle")
+text(AX + 59, 318, "escalates instead", size=12, fill=AMBER, anchor="middle")
+end()
 
-# -- bottom row -------------------------------------------------------------------------------------
-card(40, 440, 610, 128, "WHY ONE PASS IS ENOUGH")
-for i, line in enumerate([
-        "Each option is scored at its own [MASK], so a new schema needs no retraining.",
-        "All questions in a call share one batched forward pass: %d tokens in, 0 out." % INPUT_TOKENS,
-        "Trained with RLCD: proper scoring rules reward honest probabilities.",
-]):
-    body.append('<circle cx="62" cy="%g" r="3" fill="%s"/>' % (481 + 26 * i, BLUE_HI))
-    text(74, 486 + 26 * i, line, size=13)
-
-card(680, 440, 560, 128, "ACT HEAD")
-text(696, 486, "[CLS] + top-1, margin, entropy, option count  →  act or escalate", size=12.5, fill=INK)
-GX, GW, GY = 700, 380, 512
-rect(GX, GY, GW, 10, "#1c2847", "none", r=5)
-rect(GX + GW * 0.5, GY, GW * 0.5, 10, GREEN, "none", r=5, opacity=0.22)
-rect(GX, GY, GW * 0.5, 10, AMBER, "none", r=5, opacity=0.22)
-body.append('<path d="M%g %gv18" stroke="%s" stroke-width="1.5" stroke-dasharray="3 3"/>' % (GX + GW * 0.5, GY - 4, MUTED))
-text(GX + GW * 0.25, GY + 28, "escalate", size=11, fill=AMBER, anchor="middle")
-text(GX + GW * 0.75, GY + 28, "act", size=11, fill=GREEN, anchor="middle")
-text(GX + GW * 0.5, GY + 28, "0.5", size=10.5, fill=MUTED, anchor="middle", font=MONO)
-needle = kf([(0, "transform:translateX(0px)"), (10.2, "transform:translateX(0px)"),
-             (11.0, "transform:translateX(%gpx)" % GW), (13.2, "transform:translateX(%gpx)" % GW),
-             (13.7, "transform:translateX(0px)"), (T, "transform:translateX(0px)")])
-body.append('<g style="animation:%s %.1fs ease-out infinite">' % (needle, T))
-body.append('<circle cx="%g" cy="%g" r="8" fill="#ffffff" stroke="%s" stroke-width="3"/>' % (GX, GY + 5, GREEN))
-body.append("</g>")
-body.append('<g style="%s">' % appear(11.0))
-text(1224, GY + 10, "1.00 on all three", size=13, fill=GREEN, weight=700, anchor="end")
-text(1224, GY + 28, "→ decide", size=12, fill=GREEN, anchor="end")
-body.append("</g>")
-text(696, 556, "Under 0.5 it escalates instead: “I should not decide.”", size=12, fill=MUTED)
-
-text(W / 2, 600, "convaiinnovations/laya: ModernBERT-large + decision head, 421M parameters. "
-                 "Probabilities are the released checkpoint's on this message.", size=11.5, fill="#66738f",
-     anchor="middle")
+# -- bottom line ----------------------------------------------------------------------------------------
+text(40, 466, "The encoder is ModernBERT-large; every question in a call goes through the same pass.", size=13,
+     fill=MUTED)
+text(1200, 466, "real output of convaiinnovations/laya", size=12, fill=FAINT, anchor="end")
 
 svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-       'aria-label="How laya decides: each question, its options and the message form one sequence; a bidirectional '
-       'ModernBERT encoder and a two-layer decision head read it once; each option is scored at its own mask token and '
-       'softmaxed into calibrated probabilities; an act head decides or escalates.">\n'
-       '<title>How laya decides</title>\n'
+       'aria-label="How laya decides: the message and the question with its options become one sequence with a marker '
+       'before each option; a ModernBERT encoder reads it all at once in both directions; a small decision head '
+       'refines it; each marker gets a score (billing 99.3 percent); the answer is billing, or it escalates when '
+       'unsure. One forward pass, no text generated.">\n<title>How laya decides</title>\n'
        '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{BG0}"/>'
-       '<stop offset="1" stop-color="{BG1}"/></linearGradient></defs>\n'
-       '<style>{css}</style>\n'
+       '<stop offset="1" stop-color="{BG1}"/></linearGradient></defs>\n<style>{css}</style>\n'
        '<rect width="{W}" height="{H}" rx="18" fill="url(#bg)"/>\n{body}\n</svg>\n').format(
     W=W, H=H, BG0=BG0, BG1=BG1, css="".join(css), body="\n".join(body))
 with open(OUT, "w", encoding="utf-8") as f:
     f.write(svg)
-print("wrote %s (%d bytes, %d keyframes)" % (OUT, len(svg), n_kf[0]))
+print("wrote %s (%d bytes)" % (OUT, len(svg)))

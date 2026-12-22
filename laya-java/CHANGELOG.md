@@ -169,6 +169,11 @@ see [Installing](README.md#installing).
   `PythonJson.dumps(state)`, restoring bit-for-bit variant-shuffle parity with Python on
   single structured states without an explicit seed (#1738). Also consolidated
   `CalibrationFile.pyRepr` onto `PythonJson.repr(Object)`.
+- `Decisions`: keep out-of-long-range integer `minimum`/`maximum` bounds exact with `BigInteger`
+  in `scoreField` and `Plan.project`, widening `Decisions.Field.minimum` to `Number` (`Long` when
+  a value fits in 64-bit signed range, `BigInteger` otherwise) so generated score instructions,
+  criteria labels, `maximum < minimum` and `MAX_SCORE_LEVELS` span refusal messages, and projected
+  score values match Python's arbitrary-precision ints (#1740).
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value

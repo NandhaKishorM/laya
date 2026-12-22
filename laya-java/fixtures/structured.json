@@ -497,6 +497,102 @@
       ]
     },
     {
+      "case": "score-with-bounds-beyond-uint64",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "huge": {
+            "type": "integer",
+            "minimum": 18446744073709551616,
+            "maximum": 18446744073709551618
+          }
+        }
+      },
+      "questions": {
+        "huge": {
+          "type": "score",
+          "instructions": "Score `huge` from 18446744073709551616 to 18446744073709551618",
+          "criteria": [
+            "18446744073709551616",
+            "18446744073709551617",
+            "18446744073709551618"
+          ]
+        }
+      },
+      "plan": [
+        {
+          "name": "huge",
+          "kind": "score",
+          "options": [],
+          "minimum": 18446744073709551616
+        }
+      ]
+    },
+    {
+      "case": "score-straddling-int64-min",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "neg": {
+            "type": "integer",
+            "minimum": -9223372036854775809,
+            "maximum": -9223372036854775807
+          }
+        }
+      },
+      "questions": {
+        "neg": {
+          "type": "score",
+          "instructions": "Score `neg` from -9223372036854775809 to -9223372036854775807",
+          "criteria": [
+            "-9223372036854775809",
+            "-9223372036854775808",
+            "-9223372036854775807"
+          ]
+        }
+      },
+      "plan": [
+        {
+          "name": "neg",
+          "kind": "score",
+          "options": [],
+          "minimum": -9223372036854775809
+        }
+      ]
+    },
+    {
+      "case": "score-straddling-int64-max",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "pos": {
+            "type": "integer",
+            "minimum": 9223372036854775807,
+            "maximum": 9223372036854775809
+          }
+        }
+      },
+      "questions": {
+        "pos": {
+          "type": "score",
+          "instructions": "Score `pos` from 9223372036854775807 to 9223372036854775809",
+          "criteria": [
+            "9223372036854775807",
+            "9223372036854775808",
+            "9223372036854775809"
+          ]
+        }
+      },
+      "plan": [
+        {
+          "name": "pos",
+          "kind": "score",
+          "options": [],
+          "minimum": 9223372036854775807
+        }
+      ]
+    },
+    {
       "case": "an-empty-description-generates-the-instruction",
       "schema": {
         "type": "object",
@@ -2652,6 +2748,101 @@
       }
     },
     {
+      "case": "score-projection-beyond-uint64",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "huge": {
+            "type": "integer",
+            "minimum": 18446744073709551616,
+            "maximum": 18446744073709551618
+          }
+        }
+      },
+      "answers": {
+        "huge": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 0.0,
+          "probabilities": {
+            "0": 0.1,
+            "1": 0.2,
+            "2": 0.7
+          },
+          "legend": {}
+        }
+      },
+      "values": {
+        "huge": 18446744073709551618
+      }
+    },
+    {
+      "case": "score-projection-straddling-int64-min-to-long",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "neg": {
+            "type": "integer",
+            "minimum": -9223372036854775809,
+            "maximum": -9223372036854775807
+          }
+        }
+      },
+      "answers": {
+        "neg": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 1.0,
+          "probabilities": {
+            "0": 0.1,
+            "1": 0.8,
+            "2": 0.1
+          },
+          "legend": {}
+        }
+      },
+      "values": {
+        "neg": -9223372036854775808
+      }
+    },
+    {
+      "case": "score-projection-straddling-int64-max-to-bigint",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "pos": {
+            "type": "integer",
+            "minimum": 9223372036854775807,
+            "maximum": 9223372036854775809
+          }
+        }
+      },
+      "answers": {
+        "pos": {
+          "type": "score",
+          "confidence": 0.6,
+          "answer_confidence": 0.7,
+          "action": {
+            "act_probability": 0.2
+          },
+          "score": 2.0,
+          "probabilities": {},
+          "legend": {}
+        }
+      },
+      "values": {
+        "pos": 9223372036854775809
+      }
+    },
+    {
       "case": "score-argmax-tie-takes-the-first-level",
       "schema": {
         "type": "object",
@@ -3569,6 +3760,20 @@
       "error": "properties.n: 'maximum' 1 is below 'minimum' 5"
     },
     {
+      "case": "maximum-below-minimum-beyond-uint64",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "huge": {
+            "type": "integer",
+            "minimum": 18446744073709551618,
+            "maximum": 18446744073709551616
+          }
+        }
+      },
+      "error": "properties.huge: 'maximum' 18446744073709551616 is below 'minimum' 18446744073709551618"
+    },
+    {
       "case": "too-many-score-levels",
       "schema": {
         "type": "object",
@@ -3581,6 +3786,20 @@
         }
       },
       "error": "properties.n: 11 levels exceeds MAX_SCORE_LEVELS=10; narrow the range or use an enum"
+    },
+    {
+      "case": "too-many-score-levels-huge-span",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "huge": {
+            "type": "integer",
+            "minimum": -1180591620717411303424,
+            "maximum": 1180591620717411303424
+          }
+        }
+      },
+      "error": "properties.huge: 2361183241434822606849 levels exceeds MAX_SCORE_LEVELS=10; narrow the range or use an enum"
     },
     {
       "case": "empty-property-schema",

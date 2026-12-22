@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -553,6 +554,128 @@ final class DecisionsTest {
             assertEquals("properties.x: unsupported schema {'a': " + bad.getKey() + "}",
                     refused.getMessage());
         }
+    }
+
+    @Test
+    @DisplayName("decide and decideBatch validate minConfidence after schema/questions and "
+            + "before planning or predicting")
+    void minConfidenceValidatedBeforePlanningAndPredicting() {
+        // Recorded in `fixtures/confidence_gate.json` (from `laya.confidence.check_min_confidence`).
+        Map<String, String> gateRefusals = new LinkedHashMap<>();
+        for (Object raw : (List<?>) Fixtures.load("confidence_gate.json").get("refusals")) {
+            Map<String, Object> one = map(raw);
+            gateRefusals.put((String) one.get("input"), (String) one.get("error"));
+        }
+        String badScalarMsg = gateRefusals.get("1.5");
+        String badMapValueMsg = gateRefusals.get("{'choice:2': 2.0}");
+        // Measured against Python (`PYTHONPATH="$PWD" /tmp/laya-py312/bin/python -c "..."` calling
+        // `laya.structured.decide(Boom(), "s", valid_schema, min_confidence={"bogus": 0.5})` and
+        // `decide_batch(Boom(), ["s"], valid_schema, min_confidence={"bogus": 0.5})`). The fixture's
+        // map-key case uses an int key `{1: 0.5}` which cannot be expressed as `Map<String, ...>`.
+        String badMapKeyMsg =
+                "min_confidence map keys must be a bucket like 'choice:3-5' or 'default', got 'bogus'";
+        // Recorded in `fixtures/structured.json` (`arguments`) and verified with Python
+        // `decide(Boom(), "s", valid_schema, questions=qs, min_confidence=1.5)`.
+        String exactlyOneMsg = "pass exactly one of schema= or questions=";
+
+        Map<String, Object> validSchema = Map.of("type", "object", "properties",
+                new LinkedHashMap<>(Map.of("ok", Map.of("type", "boolean"))));
+        Map<String, Object> invalidSchema = Map.of("type", "string");
+        Map<String, Question> questions = Map.of("ok", Question.noul("Is it?"));
+
+        AtomicInteger predictCalls = new AtomicInteger();
+        Predictor runner = (state, asked) -> {
+            predictCalls.incrementAndGet();
+            throw new AssertionError("Predictor.predict must not be called");
+        };
+        AtomicInteger batchCalls = new AtomicInteger();
+        BatchPredictor batchRunner = (states, asked) -> {
+            batchCalls.incrementAndGet();
+            throw new AssertionError("BatchPredictor.predictBatch must not be called");
+        };
+
+        // (a) Invalid scalar thresholds: 1.5 and NaN.
+        IllegalArgumentException scalarDecide = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", validSchema, null, 1.5));
+        assertEquals(badScalarMsg, scalarDecide.getMessage());
+
+        IllegalArgumentException scalarBatch = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), validSchema, null, 1.5));
+        assertEquals(badScalarMsg, scalarBatch.getMessage());
+
+        IllegalArgumentException nanDecide = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", validSchema, null, Double.NaN));
+        assertEquals("min_confidence must be a float in [0.0, 1.0], got NaN",
+                nanDecide.getMessage());
+
+        IllegalArgumentException nanBatch = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), validSchema, null,
+                        Double.NaN));
+        assertEquals("min_confidence must be a float in [0.0, 1.0], got NaN",
+                nanBatch.getMessage());
+
+        // (b) Invalid map key ("bogus").
+        IllegalArgumentException mapKeyDecide = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", validSchema, null, Map.of("bogus", 0.5)));
+        assertEquals(badMapKeyMsg, mapKeyDecide.getMessage());
+
+        IllegalArgumentException mapKeyBatch = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), validSchema, null,
+                        Map.of("bogus", 0.5)));
+        assertEquals(badMapKeyMsg, mapKeyBatch.getMessage());
+
+        // (c) Invalid map value (2.0).
+        IllegalArgumentException mapValDecide = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", validSchema, null, Map.of("choice:2", 2.0)));
+        assertEquals(badMapValueMsg, mapValDecide.getMessage());
+
+        IllegalArgumentException mapValBatch = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), validSchema, null,
+                        Map.of("choice:2", 2.0)));
+        assertEquals(badMapValueMsg, mapValBatch.getMessage());
+
+        // (d) Invalid schema + invalid threshold: min_confidence error wins over SchemaException,
+        // matching Python `decide(Boom(), "s", {"type": "string"}, min_confidence=...)`.
+        IllegalArgumentException badSchemaScalarDecide = assertThrows(
+                IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", invalidSchema, null, 1.5));
+        assertFalse(badSchemaScalarDecide instanceof SchemaException);
+        assertEquals(badScalarMsg, badSchemaScalarDecide.getMessage());
+
+        IllegalArgumentException badSchemaMapDecide = assertThrows(
+                IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", invalidSchema, null, Map.of("bogus", 0.5)));
+        assertFalse(badSchemaMapDecide instanceof SchemaException);
+        assertEquals(badMapKeyMsg, badSchemaMapDecide.getMessage());
+
+        IllegalArgumentException badSchemaMapBatch = assertThrows(
+                IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), invalidSchema, null,
+                        Map.of("bogus", 0.5)));
+        assertFalse(badSchemaMapBatch instanceof SchemaException);
+        assertEquals(badMapKeyMsg, badSchemaMapBatch.getMessage());
+
+        // (e) Both or neither of schema/questions still wins over a bad threshold.
+        IllegalArgumentException bothScalarDecide = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", validSchema, questions, 1.5));
+        assertEquals(exactlyOneMsg, bothScalarDecide.getMessage());
+
+        IllegalArgumentException neitherMapDecide = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decide(runner, "s", null, null, Map.of("bogus", 0.5)));
+        assertEquals(exactlyOneMsg, neitherMapDecide.getMessage());
+
+        IllegalArgumentException bothScalarBatch = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), validSchema, questions,
+                        1.5));
+        assertEquals(exactlyOneMsg, bothScalarBatch.getMessage());
+
+        IllegalArgumentException neitherMapBatch = assertThrows(IllegalArgumentException.class,
+                () -> Decisions.decideBatch(batchRunner, List.of("s"), null, null,
+                        Map.of("bogus", 0.5)));
+        assertEquals(exactlyOneMsg, neitherMapBatch.getMessage());
+
+        assertEquals(0, predictCalls.get(), "Predictor must never be called on invalid inputs");
+        assertEquals(0, batchCalls.get(), "BatchPredictor must never be called on invalid inputs");
     }
 
     // ------------------------------------------------------------------ fixture decoding

@@ -180,6 +180,10 @@ see [Installing](README.md#installing).
   probability on a canonical integer key, and probability maps with no canonical integer keys
   (`key == str(int(key))`) — and run score `argmax` over the canonical integer keys (earliest
   index wins ties) instead of walking `0..size-1` (#1742).
+- `Decisions.decide` / `Decisions.decideBatch`: validate `minConfidence` (both scalar and
+  per-bucket map overloads) right after the schema/questions check and before planning or invoking
+  the runner, matching Python's `laya.structured.decide` / `decide_batch` validation order so bad
+  thresholds never pay for a forward pass and take precedence over `SchemaException` (#1744).
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value

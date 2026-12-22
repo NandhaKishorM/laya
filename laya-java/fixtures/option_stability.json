@@ -7100,8 +7100,8 @@
                   "rename"
                 ],
                 "option_layout": "sequential",
-                "decision": "ACCEPT",
-                "soft_stability": 0.8000000000000002,
+                "decision": "VERIFY",
+                "soft_stability": 0.7999999999999999,
                 "stability": 1.0,
                 "rename_stability": 1.0,
                 "reorder_stability": 1.0,
@@ -7251,8 +7251,8 @@
                   "rename"
                 ],
                 "option_layout": "sequential",
-                "decision": "VERIFY",
-                "soft_stability": 0.6999999999999998,
+                "decision": "ACCEPT",
+                "soft_stability": 0.7000000000000001,
                 "stability": 1.0,
                 "rename_stability": 1.0,
                 "reorder_stability": 1.0,
@@ -7402,8 +7402,8 @@
                   "rename"
                 ],
                 "option_layout": "sequential",
-                "decision": "VERIFY",
-                "soft_stability": 0.4000000000000001,
+                "decision": "ESCALATE",
+                "soft_stability": 0.39999999999999997,
                 "stability": 0.0,
                 "rename_stability": 0.0,
                 "reorder_stability": 0.0,

@@ -99,6 +99,22 @@ async function embeddings(embedFn: unknown, texts: string[]): Promise<number[][]
   return rows;
 }
 
+function checkDimensions(rows: number[][], heldDim?: number): void {
+  const expectedDim = heldDim ?? rows[0]?.length;
+  for (const row of rows) {
+    const rowDim = row?.length ?? 0;
+    if (rowDim === expectedDim) continue;
+    if (heldDim !== undefined) {
+      throw new Error(
+        `the embedder returned dim ${rowDim}, but the cache holds dim ${heldDim}; call cacheClear() if the model behind it changed`,
+      );
+    }
+    throw new Error(
+      `the embedder returned inconsistent embedding dimensions (${expectedDim} vs ${rowDim})`,
+    );
+  }
+}
+
 function cosine(query: number[], docs: number[][]): number[] {
   const qn = Math.sqrt(query.reduce((a, v) => a + v * v, 0));
   if (qn === 0 || docs.length === 0) return docs.map(() => 0);
@@ -124,6 +140,7 @@ async function rank(
   if (checked >= n) return { labels: [...keys], scores: null, passthrough: true, n };
   const q = queryText(state, instructions);
   const matrix = await embeddings(embedFn, [q, ...optionTexts(items)]);
+  checkDimensions(matrix);
   const sims = cosine(matrix[0], matrix.slice(1));
   const order = sims
     .map((s, i) => i)
@@ -443,22 +460,7 @@ export function cachedEmbedFn(embedFn: EmbedFn, maxsize: number = DEFAULT_SHORTL
 
       // Validate dimensions of all returned rows before caching any
       const heldDim = rowsByText.size > 0 ? rowsByText.values().next().value?.length : undefined;
-      const expectedDim = heldDim ?? (fresh.length > 0 ? fresh[0]?.length : undefined);
-
-      for (let i = 0; i < fresh.length; i++) {
-        const rowDim = fresh[i]?.length ?? 0;
-        if (expectedDim !== undefined && rowDim !== expectedDim) {
-          if (heldDim !== undefined) {
-            throw new Error(
-              `the embedder returned dim ${rowDim}, but the cache holds dim ${heldDim}; call cacheClear() if the model behind it changed`,
-            );
-          } else {
-            throw new Error(
-              `the embedder returned inconsistent embedding dimensions (${expectedDim} vs ${rowDim})`,
-            );
-          }
-        }
-      }
+      checkDimensions(fresh, heldDim);
 
       for (let i = 0; i < missing.length; i++) {
         found.set(missing[i], fresh[i]);

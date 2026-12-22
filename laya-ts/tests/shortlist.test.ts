@@ -12,6 +12,13 @@ describe("shortlist", () => {
     expect(labels).toEqual(["refund"]);
   });
 
+  it("rejects inconsistent embedding dimensions before ranking without a cache", async () => {
+    const embed = () => [[1, 0], [1], [0, 1]];
+    await expect(shortlistChoice("x", { a: "one", b: "two" }, embed, 1)).rejects.toThrow(
+      /inconsistent embedding dimensions/,
+    );
+  });
+
   it("passthrough when k >= n skips embed", async () => {
     let called = false;
     await shortlistChoice("x", { a: "1" }, (async (t: string[]) => { called = true; return t.map(() => [1]); }) as any, 5);

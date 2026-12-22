@@ -116,11 +116,15 @@ final class OptionStabilityParityTest {
         Set<String> seenLayouts = new HashSet<>();
         boolean sawNoProbe = false;
         boolean sawAlreadyLettered = false;
+        boolean sawCompensatedSum = false;
 
         for (Map<String, Object> c : cases) {
             String name = (String) c.get("name");
             if (name.startsWith("already-lettered")) {
                 sawAlreadyLettered = true;
+            }
+            if (name.startsWith("compensated-sum")) {
+                sawCompensatedSum = true;
             }
             String layout = (String) c.get("layout");
             seenLayouts.add(layout);
@@ -186,6 +190,7 @@ final class OptionStabilityParityTest {
         assertTrue(seenLayouts.contains("parallel"), "fixture must cover parallel layout");
         assertTrue(sawNoProbe, "fixture must cover no-probe case");
         assertTrue(sawAlreadyLettered, "fixture must cover #1493 already-lettered suppression");
+        assertTrue(sawCompensatedSum, "fixture must cover #1736 compensated float sum");
     }
 
     @Test

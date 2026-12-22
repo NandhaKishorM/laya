@@ -174,6 +174,11 @@ see [Installing](README.md#installing).
   leading/trailing dots like `.5` and `0.`, and incomplete exponents like `1e` / `1e+`), and count
   only digits (excluding a leading `-`) against the 4,300-digit integer cap to match CPython's
   `int_max_str_digits` (#1713).
+- `OptionStabilityHook`: sum variant supports for `soft_stability` using CPython 3.12's Neumaier
+  compensated float summation (`decode.PythonSum.sum`, shared with `ConfidenceGate.jevConfidence`)
+  instead of a naive loop, preventing boundary triage flips such as supports `[0.9, 0.8, 0.7]` at
+  `accept=0.8` (`0.7999999999999999` / `VERIFY` in Python vs `0.8000000000000002` / `ACCEPT`
+  under naive addition) (#1736).
 
 ### Testing
 

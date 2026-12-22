@@ -7,6 +7,7 @@ import com.convaiinnovations.laya.Predictor;
 import com.convaiinnovations.laya.Question;
 import com.convaiinnovations.laya.Usage;
 import com.convaiinnovations.laya.config.AgentConfig;
+import com.convaiinnovations.laya.decode.PythonSum;
 import com.convaiinnovations.laya.decode.Rounding;
 import com.convaiinnovations.laya.json.PythonJson;
 import com.convaiinnovations.laya.lang.UnicodeTables;
@@ -686,11 +687,11 @@ public final class OptionStabilityHook implements Hook {
                     variantSupport);
         }
 
-        double sumSupport = 0.0;
-        for (SeenVariant v : seen) {
-            sumSupport += v.support();
+        double[] supports = new double[seen.size()];
+        for (int i = 0; i < seen.size(); i++) {
+            supports[i] = seen.get(i).support();
         }
-        double soft = sumSupport / seen.size();
+        double soft = PythonSum.sum(supports) / seen.size();
 
         int agreeAll = 0;
         int reorderCount = 0;

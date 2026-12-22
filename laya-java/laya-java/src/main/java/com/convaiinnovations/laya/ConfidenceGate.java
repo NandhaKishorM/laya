@@ -1,5 +1,6 @@
 package com.convaiinnovations.laya;
 
+import com.convaiinnovations.laya.decode.PythonSum;
 import com.convaiinnovations.laya.json.PythonJson;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -179,7 +180,7 @@ public final class ConfidenceGate {
         if (n == 1) {
             return OptionalDouble.of(1.0);
         }
-        double total = pythonSum(p);
+        double total = PythonSum.sum(p);
         if (!Double.isFinite(total)) {
             // Individually finite weights can still overflow when added. A common scale cancels
             // in the normalization, and scaling by the maximum keeps every addend at most 1.
@@ -192,7 +193,7 @@ public final class ConfidenceGate {
             for (int i = 0; i < n; i++) {
                 p[i] /= scale;
             }
-            total = pythonSum(p);
+            total = PythonSum.sum(p);
         }
         if (total != 0.0) {
             for (int i = 0; i < n; i++) {
@@ -226,28 +227,12 @@ public final class ConfidenceGate {
             spreadTerms[i] = p[i] * Math.abs(i - mode);
             uniformTerms[i] = Math.abs(i - center);
         }
-        double spread = pythonSum(spreadTerms);
-        double uniformSpread = pythonSum(uniformTerms) / n;
+        double spread = PythonSum.sum(spreadTerms);
+        double uniformSpread = PythonSum.sum(uniformTerms) / n;
         return OptionalDouble.of(Math.max(0.0, 1.0 - spread / uniformSpread));
     }
 
     private record ScoreEntry(int level, double probability) {
-    }
-
-    /**
-     * CPython 3.12's float {@code sum()} ({@code builtin_sum_impl} in
-     * {@code Python/bltinmodule.c}): Neumaier compensated summation, not a plain left-to-right
-     * add.
-     */
-    private static double pythonSum(double[] values) {
-        double f = 0.0;
-        double c = 0.0;
-        for (double x : values) {
-            double t = f + x;
-            c += Math.abs(f) >= Math.abs(x) ? (f - t) + x : (x - t) + f;
-            f = t;
-        }
-        return c != 0.0 && Double.isFinite(c) ? f + c : f;
     }
 
     /**

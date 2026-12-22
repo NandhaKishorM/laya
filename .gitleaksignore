@@ -15,3 +15,10 @@ laya-ts/scripts/tokenizer_decode_fixtures.py:generic-api-key:27
 laya-ts/scripts/tokenizer_decode_fixtures.py:generic-api-key:28
 laya-ts/fixtures/tokenizer-decode.json:generic-api-key:7
 laya-ts/fixtures/tokenizer-decode.json:generic-api-key:8
+# False positives: SHA-256 digests of the test tokenizer in the .NET and Rust revision-probe goldens (#1730, #1731)
+laya-dotnet/tests/Laya.Tests/golden/routing/revision_probe.json:generic-api-key:383
+laya-dotnet/tests/Laya.Tests/golden/routing/revision_probe.json:generic-api-key:432
+laya-dotnet/tests/Laya.Tests/golden/routing/revision_probe.json:generic-api-key:456
+laya-rust/tests/golden/routing/revision_probe.json:generic-api-key:383
+laya-rust/tests/golden/routing/revision_probe.json:generic-api-key:432
+laya-rust/tests/golden/routing/revision_probe.json:generic-api-key:456

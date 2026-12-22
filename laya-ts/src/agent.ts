@@ -28,7 +28,7 @@ import type { Batch, SessionProvider } from "./providers.js";
 import type { OptionStabilityReport } from "./option-stability.js";
 import { predictLong, recordLongResults, finishLongResults, isLongCall, type LongPredictOptions, type LongResult } from "./predict-long.js";
 import {
-  pyRepr, readCalibrationPayload, refuseUnsupportedOptionLayout, temperatureRejected, type CalibrationPayload,
+  checkBatchSize, pyRepr, readCalibrationPayload, refuseUnsupportedOptionLayout, temperatureRejected, type CalibrationPayload,
 } from "./common.js";
 export type { LongPredictOptions, LongResult, LongUsage, LongAnswer, LongWindow } from "./predict-long.js";
 import { encodeWithData, parseTokenizerJson, type TokenizerLike } from "./tokenizer.js";
@@ -200,6 +200,12 @@ export interface PredictOptions {
   headMaxLen?: number | null;
   /** predictBatch: cap on states per shared forward pass; null sends them all in one pass. */
   batchSize?: number | null;
+  /**
+   * predictBatch: group similarly sized encoded states inside windows of eight batches so a pass
+   * pads to a shorter maximum (Python `sort_by_length`). Needs a `batchSize` above one and below
+   * the number of states, else it has no effect. Results keep input order.
+   */
+  sortByLength?: boolean;
   /** Minimum confidence threshold in [0.0, 1.0] or per-bucket map. Low confidence answers get `low_confidence: true`. */
   minConfidence?: MinConfidence | null;
   /** Python parity alias for minConfidence. */
@@ -667,9 +673,13 @@ export class Agent extends HookRegistry {
     states: unknown[],
     questions: Record<string, QuestionDef>,
     opts: PredictOptions,
+    batched = false,
   ): Promise<SystemOneResult[]> {
     const mcOpt = opts.minConfidence ?? opts.min_confidence;
     const mc = mcOpt !== undefined && mcOpt !== null ? checkMinConfidence(mcOpt) : null;
+    // Python's `predict_batch` validates the cap on the entry line, after the threshold and before
+    // any hook runs; `system_one` takes no `batch_size`, so only the batch entry does it.
+    const batchSize = batched ? checkBatchSize(opts.batchSize) : null;
     const active = defaultsAlreadyRan(opts)
       ? [...this.hooks, ...normaliseHooks(opts.hooks, opts.onPredictStart, opts.onPredictEnd)]
       : composeHooks(this.hooks, opts.hooks, opts.onPredictStart, opts.onPredictEnd);
@@ -712,7 +722,8 @@ export class Agent extends HookRegistry {
         const out = await this._systemOneMany(ctx.states, ctx.questions as Record<string, QuestionDef>, {
           maxLen: ctx.maxLen,
           headMaxLen: ctx.headMaxLen,
-          batchSize: opts.batchSize ?? null,
+          batchSize,
+          sortByLength: batched && opts.sortByLength === true,
           lang: opts.lang ?? null,
         });
         ctx.results = out as unknown as Record<string, unknown>[];
@@ -780,7 +791,8 @@ export class Agent extends HookRegistry {
   /**
    * Evaluate one shared question schema over many states. Each chunk of up to `batchSize`
    * states is collated into a single encoder+head forward pass; results align with `states`
-   * by index. (Python `Agent.predict_batch` parity; its `sort_by_length` is not ported.)
+   * by index. With `sortByLength`, states are ordered by their longest encoded question row inside
+   * lookahead windows of eight batches (Python `Agent.predict_batch` parity); results keep input order.
    */
   private async _systemOneMany(
     states: unknown[],
@@ -789,6 +801,7 @@ export class Agent extends HookRegistry {
       maxLen?: number | null;
       headMaxLen?: number | null;
       batchSize?: number | null;
+      sortByLength?: boolean;
       lang?: string | null;
     } = {},
   ): Promise<SystemOneResult[]> {
@@ -807,79 +820,94 @@ export class Agent extends HookRegistry {
       checkQuestion(qid, questions[qid]);
       return toInternal(questions[qid]);
     });
-    const chunkSize =
-      opts.batchSize && opts.batchSize > 0 ? Math.floor(opts.batchSize) : states.length;
+    const chunkSize = opts.batchSize && opts.batchSize > 0 ? opts.batchSize : states.length;
+    const reorder = opts.sortByLength === true && 1 < chunkSize && chunkSize < states.length;
+    // Bound the tokenized lookahead independently of the input size: sort within windows of eight
+    // batches, by each state's longest encoded question row (Python `_infer_batch`).
+    const windowSize = reorder ? chunkSize * 8 : chunkSize;
     const out: SystemOneResult[] = [];
-    for (let start = 0; start < states.length; start += chunkSize) {
-      const chunk = states.slice(start, start + chunkSize);
-      const built = chunk.map((st) => this._encodeItems(st, ids, internals, maxLen, headMaxLen));
-      const collated = collateItems(built.map((b) => b.items), this.tok.padId);
-      if (!collated) throw new Error("no items to collate");
-      const batch: Batch = collated;
-      const { lastHidden } = await this.provider.runEncoder(batch);
-      const { logits, act } = await this.provider.runHead(lastHidden, batch);
-      const rows = chunk.length * ids.length;
-      if (!Array.isArray(logits) || !Array.isArray(act) || logits.length < rows || act.length < rows) {
-        throw new Error("model provider returned fewer output rows than input items");
+    for (let wstart = 0; wstart < states.length; wstart += windowSize) {
+      const part = states.slice(wstart, wstart + windowSize);
+      const encoded = part.map((st) => this._encodeItems(st, ids, internals, maxLen, headMaxLen));
+      const order = part.map((_, i) => i);
+      if (reorder) {
+        const longest = encoded.map((e) => e.items.reduce((m, it) => Math.max(m, it.ids.length), 0));
+        order.sort((a, b) => longest[a] - longest[b]);
       }
-      for (let s = 0; s < chunk.length; s++) {
-        for (let qi = 0; qi < ids.length; qi++) {
-          const r = s * ids.length + qi;
-          const k = built[s].items[qi].markers.length;
-          const logitRow = logits[r] as number[];
-          const actRow = act[r] as number[];
-          if (
-            !Array.isArray(logitRow) || logitRow.length < k ||
-            !Array.isArray(actRow) || actRow.length === 0 ||
-            logitRow.some((v) => !Number.isFinite(v)) || actRow.some((v) => !Number.isFinite(v))
-          ) {
-            throw new Error(`model provider returned invalid output for question ${ids[qi]}`);
+      const windowOut: (SystemOneResult | null)[] = new Array(part.length).fill(null);
+      for (let offset = 0; offset < order.length; offset += chunkSize) {
+        const indices = order.slice(offset, offset + chunkSize);
+        const chunk = indices.map((i) => part[i]);
+        const built = indices.map((i) => encoded[i]);
+        const collated = collateItems(built.map((b) => b.items), this.tok.padId);
+        if (!collated) throw new Error("no items to collate");
+        const batch: Batch = collated;
+        const { lastHidden } = await this.provider.runEncoder(batch);
+        const { logits, act } = await this.provider.runHead(lastHidden, batch);
+        const rows = chunk.length * ids.length;
+        if (!Array.isArray(logits) || !Array.isArray(act) || logits.length < rows || act.length < rows) {
+          throw new Error("model provider returned fewer output rows than input items");
+        }
+        for (let s = 0; s < chunk.length; s++) {
+          for (let qi = 0; qi < ids.length; qi++) {
+            const r = s * ids.length + qi;
+            const k = built[s].items[qi].markers.length;
+            const logitRow = logits[r] as number[];
+            const actRow = act[r] as number[];
+            if (
+              !Array.isArray(logitRow) || logitRow.length < k ||
+              !Array.isArray(actRow) || actRow.length === 0 ||
+              logitRow.some((v) => !Number.isFinite(v)) || actRow.some((v) => !Number.isFinite(v))
+            ) {
+              throw new Error(`model provider returned invalid output for question ${ids[qi]}`);
+            }
           }
         }
-      }
 
-      let row = 0;
-      for (let s = 0; s < chunk.length; s++) {
-        const answers: Record<string, SystemAnswer> = {};
-        for (let qi = 0; qi < ids.length; qi++) {
-          setOwn(answers, ids[qi], this._decodeRow(
-            logits[row] as number[],
-            // The action head is normalised here, at the model boundary, as `laya/agent.py`'s
-            // `_forward` (agent.py:1329) and `laya/onnx_agent.py` (onnx_agent.py:805) do: the decode
-            // layer's contract -- the Java decoder's `actionProbabilities`, and the `act` rows in
-            // `laya-java/fixtures/decode.json` -- is a probability row. Softmaxing it a second time
-            // inside `_decodeRow` reported 0.6899 for the row `[0.9, 0.1]`, where the reference
-            // reports 0.9.
-            softmax((act[row] as number[]) ?? [1, 0]),
-            internals[qi],
-            built[s].items[qi].markers.length,
-            opts.lang ?? null,
-          ));
-          row++;
+        let row = 0;
+        for (let s = 0; s < chunk.length; s++) {
+          const answers: Record<string, SystemAnswer> = {};
+          for (let qi = 0; qi < ids.length; qi++) {
+            setOwn(answers, ids[qi], this._decodeRow(
+              logits[row] as number[],
+              // The action head is normalised here, at the model boundary, as `laya/agent.py`'s
+              // `_forward` (agent.py:1329) and `laya/onnx_agent.py` (onnx_agent.py:805) do: the decode
+              // layer's contract -- the Java decoder's `actionProbabilities`, and the `act` rows in
+              // `laya-java/fixtures/decode.json` -- is a probability row. Softmaxing it a second time
+              // inside `_decodeRow` reported 0.6899 for the row `[0.9, 0.1]`, where the reference
+              // reports 0.9.
+              softmax((act[row] as number[]) ?? [1, 0]),
+              internals[qi],
+              built[s].items[qi].markers.length,
+              opts.lang ?? null,
+            ));
+            row++;
+          }
+          // How much of the state actually reached the encoder. Truncation is a token budget, so it
+          // moves with maxLen, headMaxLen and each question's rendered head — a caller cannot infer
+          // it from the length of the state it sent (issue #174, Python #181 parity).
+          const st = built[s].stats;
+          const dropped = st.reduce((a, x) => Math.max(a, x.state_tokens_dropped), 0);
+          // Only when a question actually lost options to the head budget, as Python's
+          // `Agent.predict_batch` does: an answer chosen from 42 distinguishable spans of 58 has a
+          // ceiling the caller cannot otherwise see.
+          const collapsed = collapsedOptions(ids, st);
+          windowOut[indices[s]] = {
+            model: "laya-rl-agent",
+            answers,
+            usage: {
+              input_tokens: built[s].nTokens,
+              output_tokens: 0,
+              state_tokens: st[0]?.state_tokens ?? 0,
+              state_tokens_dropped: dropped,
+              truncated: dropped > 0,
+              truncated_questions: ids.filter((_, qi) => st[qi].truncated),
+              ...(Object.keys(collapsed).length ? { options: collapsed } : {}),
+            },
+          };
         }
-        // How much of the state actually reached the encoder. Truncation is a token budget, so it
-        // moves with maxLen, headMaxLen and each question's rendered head — a caller cannot infer
-        // it from the length of the state it sent (issue #174, Python #181 parity).
-        const st = built[s].stats;
-        const dropped = st.reduce((a, x) => Math.max(a, x.state_tokens_dropped), 0);
-        // Only when a question actually lost options to the head budget, as Python's
-        // `Agent.predict_batch` does: an answer chosen from 42 distinguishable spans of 58 has a
-        // ceiling the caller cannot otherwise see.
-        const collapsed = collapsedOptions(ids, st);
-        out.push({
-          model: "laya-rl-agent",
-          answers,
-          usage: {
-            input_tokens: built[s].nTokens,
-            output_tokens: 0,
-            state_tokens: st[0]?.state_tokens ?? 0,
-            state_tokens_dropped: dropped,
-            truncated: dropped > 0,
-            truncated_questions: ids.filter((_, qi) => st[qi].truncated),
-            ...(Object.keys(collapsed).length ? { options: collapsed } : {}),
-          },
-        });
       }
+      out.push(...(windowOut as SystemOneResult[]));
     }
     return out;
   }
@@ -984,14 +1012,17 @@ export class Agent extends HookRegistry {
    *
    * `opts.maxLen` / `opts.headMaxLen` override the agent config for this call; a start
    * hook may also set `ctx.maxLen` / `ctx.headMaxLen` or call `ctx.skip(results)`.
-   * Python's `sort_by_length` grouping is not ported.
+   * `opts.sortByLength` is Python's `sort_by_length`: states are grouped by encoded length inside
+   * windows of eight batches, needs `batchSize` above one and below `states.length`, and results
+   * keep input order. `batchSize` must be an integer count (`checkBatchSize`); `null`, `0` and a
+   * negative integer mean no cap.
    */
   async predictBatch(
     states: unknown[],
     questions: Record<string, QuestionDef>,
     opts: PredictOptions = {},
   ): Promise<SystemOneResult[]> {
-    return this._predictHooked(states, questions, opts);
+    return this._predictHooked(states, questions, opts, true);
   }
 
   /** Scan overlapping token windows locally and keep each question's strongest answer.

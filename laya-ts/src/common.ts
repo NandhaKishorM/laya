@@ -1205,3 +1205,18 @@ export function collateItems(batch: CollateItem[][], padId: number): CollatedBat
   }
   return out;
 }
+
+/**
+ * Validate the per-call `batchSize` cap, as `laya/common.py::check_batch_size` does. `null` and
+ * `undefined` mean no cap (Python's `None`); `0` and a negative integer are not refused, they mean
+ * the same. A boolean, a string, a fractional number or a non-finite one is refused by name, since
+ * the count is spent as a chunk size. Returns the count (or `null`).
+ */
+export function checkBatchSize(batchSize: unknown): number | null {
+  if (batchSize === null || batchSize === undefined) return null;
+  if (typeof batchSize === "bigint") return Number(batchSize);
+  if (typeof batchSize !== "number" || !Number.isInteger(batchSize)) {
+    throw new Error(`batch_size must be an integer count of states, got ${pyRepr(batchSize)}`);
+  }
+  return batchSize;
+}

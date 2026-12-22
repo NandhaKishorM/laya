@@ -1689,6 +1689,7 @@ def sequences():
     the option-collision counter (`options_distinct`) is invisible from the ids alone.
     """
     import copy
+    import math
     import os
 
     from laya.common import build_sequence
@@ -3980,6 +3981,7 @@ def confidence_gate():
     """
     import copy
     import math
+    import math
 
     from laya.confidence import GATE_STATES, apply_confidence_gate, check_min_confidence
 
@@ -4423,6 +4425,55 @@ STRUCTURED_PROJECTIONS = [
       "urgency": _sd_answer("score", score=3.0,
                             probabilities={"0": 0.0, "1": 0.1, "2": 0.1, "3": 0.7, "4": 0.1}),
       "needs_human": _sd_answer("noul", noul=0.2)}),
+    # Unusable numeric payloads (non-finite floats, null probabilities, non-canonical or
+    # out-of-range probability keys) omit the field rather than raising or projecting a bogus value.
+    ("noul-nan-is-omitted",
+     {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+     {"ok": _sd_answer("noul", noul=float("nan"))}),
+    ("noul-posinf-is-omitted",
+     {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+     {"ok": _sd_answer("noul", noul=float("inf"))}),
+    ("noul-neginf-is-omitted",
+     {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+     {"ok": _sd_answer("noul", noul=float("-inf"))}),
+    ("score-nan-without-probabilities-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=float("nan"), probabilities={})}),
+    ("score-posinf-without-probabilities-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=float("inf"), probabilities={})}),
+    ("score-neginf-without-probabilities-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=float("-inf"), probabilities={})}),
+    ("score-nan-probability-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=0.0,
+                      probabilities={"0": 0.8, "1": float("nan"), "2": 0.2})}),
+    ("score-inf-probability-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=0.0,
+                      probabilities={"0": 0.8, "1": float("inf"), "2": 0.2})}),
+    ("score-null-probability-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=0.0,
+                      probabilities={"0": 0.8, "1": None, "2": 0.2})}),
+    # Sparse canonical integer keys: "1" is absent, so argmax runs over {0, 2} and picks 2.
+    ("score-sparse-probability-keys",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=0.0, probabilities={"0": 0.1, "2": 0.9})}),
+    # Non-canonical keys ("01", " 1", "+1") are ignored; with no canonical keys left, omit.
+    ("score-non-canonical-probability-keys-only-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=1.0,
+                      probabilities={"01": 0.9, " 1": 0.05, "+1": 0.05})}),
+    # A negative canonical integer key IS an index, wins argmax, and fails 0 <= idx < levels.
+    ("score-negative-canonical-probability-key-is-omitted",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=0.0, probabilities={"-1": 0.9, "0": 0.1})}),
+    # Sparse out-of-order tie: earliest numerical index wins regardless of insertion order.
+    ("score-sparse-tie-takes-earliest-index",
+     {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 3}}},
+     {"n": _sd_answer("score", score=2.0, probabilities={"2": 0.5, "0": 0.5})}),
 ]
 
 #: Every schema the mapping refuses, and the message a caller reads. The message is the contract
@@ -4533,6 +4584,7 @@ def _structured_runner(results):
     stays visible: `decide` passes it down to `predict` and `decide_batch` does not.
     """
     import copy
+    import math
 
     class _Scripted:
         def __init__(self):
@@ -4634,6 +4686,7 @@ def structured():
     records.
     """
     import copy
+    import math
 
     from laya import structured as reference
     from laya.structured import (SchemaError, answers_to_json, decide, decide_batch,
@@ -4667,9 +4720,22 @@ def structured():
                       "minimum": f.minimum} for f in plan],
         })
 
+    def clean(value):
+        if isinstance(value, float):
+            if math.isnan(value):
+                return "nan"
+            if math.isinf(value):
+                return "inf" if value > 0 else "-inf"
+            return value
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
     projections = []
     for cid, schema, answers in STRUCTURED_PROJECTIONS:
-        projections.append({"case": cid, "schema": schema, "answers": answers,
+        projections.append({"case": cid, "schema": schema, "answers": clean(answers),
                             "values": answers_to_json(answers, schema)})
 
     refusals = []

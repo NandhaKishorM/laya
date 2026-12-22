@@ -35,6 +35,17 @@ provider silently falls back per node.
 python scripts/export_onnx.py --model convaiinnovations/laya --output laya.onnx --quantize
 ```
 
+## Linear weights are cast once on CUDA
+
+Under CUDA autocast the eager backend keeps one 16-bit copy of the linear weights instead of casting
+them on every request. `agent.model` itself stays fp32, and the answers are the same. The copy takes
+up to half the size of the fp32 weights in GPU memory between requests; the first CUDA out-of-memory
+error in the process frees every agent's copy and goes back to casting per request.
+
+Changing a parameter in place, loading a `state_dict`, or setting `agent.dtype` rebuilds the copy on
+the next request. A write through `.data` (`p.data.mul_(2)`) cannot be detected: call
+`agent.set_backend("eager")` after one.
+
 ## `LAYA_CPU_AMP=bf16` needs native BF16 instructions
 
 The CPU forward runs in fp32 unless `LAYA_CPU_AMP` is set to `bf16` or `bfloat16`

@@ -74,14 +74,16 @@ check_true("head/eager output matches the stock module",
 
 # Self-attention projects q, k and v with one GEMM, not three: the identity check has to run before
 # the batch_first transposes, which return new tensors.
-rows, linear = [], F.linear
-F.linear = lambda x, w, b=None: rows.append(w.shape[0]) or linear(x, w, b)
+rows, dense, linear = [], [], F.linear
+F.linear = lambda x, w, b=None: rows.append(w.shape[0]) or dense.append(x.is_contiguous()) or linear(x, w, b)
 try:
     with torch.no_grad():
         DYNAMIC(X, X, X, need_weights=False)
 finally:
     F.linear = linear
 check("head/self-attention projects q, k and v in one call", rows, [3 * D_MODEL, D_MODEL])
+# A transposed 16-bit input sends F.linear down a batched matmul of one small GEMM per token.
+check("head/both projections get a contiguous input", dense, [True, True])
 
 # The encoder layer canonicalises a bool padding mask to 0 / -inf before attention sees it.
 padded = torch.zeros(2, 53)

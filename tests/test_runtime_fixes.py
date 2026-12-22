@@ -615,6 +615,102 @@ invented = sorted(name for name in set(re.findall(r"\bLAYA_[A-Z0-9_]+\b", docume
 check("35/names no env var the runtime does not read, or says so", invented, [])
 
 
+# ------------------------------------------------------------------ linear weights cast once
+stage("linear weights cast once")
+from transformers import BertConfig, BertModel  # noqa: E402
+
+from laya.agent import _cast_once  # noqa: E402
+from laya.common import DecisionModel  # noqa: E402
+
+
+def _cast_agent():
+    """Only the model choice runs here, never a forward, so a CUDA device name needs no GPU."""
+    model = DecisionModel(BertModel(BertConfig(vocab_size=8, hidden_size=16, num_hidden_layers=1,
+                                               num_attention_heads=1, intermediate_size=16)), head_layers=1)
+    a = _bare_agent(model.eval(), dtype=torch.bfloat16, amp=True)
+    a.device = torch.device("cuda")
+    return a
+
+
+Agent._keep_cast = True  # the OOM fallbacks above turned it off for the process
+with torch.no_grad():
+    a = _cast_agent()
+    cast = a._forward_model(True)
+    linear = {n + ".weight" for n, m in a.model.named_modules() if isinstance(m, torch.nn.Linear)}
+    packed = {n for n, _ in a.model.named_parameters() if n.rsplit(".", 1)[-1].startswith("in_proj_")}
+    half = {n for n, p in cast.named_parameters() if p.dtype == torch.bfloat16}
+    check("cast/linear and packed attention weights are cast", (linear | packed) <= half, True)
+    check("cast/everything else is shared",
+          all(p is q for (n, p), q in zip(a.model.named_parameters(), cast.parameters()) if n not in half), True)
+    check("cast/the agent's model stays fp32", {p.dtype for p in a.model.parameters()}, {torch.float32})
+    check("cast/reused by the next request", a._forward_model(True) is cast, True)
+    check("cast/not used without autocast", a._forward_model(False) is a.model, True)
+
+    weight = a.model.act_head[0].weight
+    weight.mul_(2)
+    check("cast/follows an in-place write",
+          torch.equal(a._forward_model(True).act_head[0].weight, weight.to(torch.bfloat16)), True)
+    weight.data = weight.data * 2
+    check("cast/follows a replaced tensor",
+          torch.equal(a._forward_model(True).act_head[0].weight, weight.to(torch.bfloat16)), True)
+    a.dtype = torch.float16
+    check("cast/follows agent.dtype", a._forward_model(True).act_head[0].weight.dtype, torch.float16)
+
+    handle = a.model.encoder.register_forward_hook(lambda *_: None)
+    check("cast/a hooked model runs itself", a._forward_model(True) is a.model and a._cast is None, True)
+    handle.remove()
+    a.model.train()
+    check("cast/a training model runs itself", a._forward_model(True) is a.model, True)
+    a.model.eval()
+    a.device = torch.device("cpu")
+    check("cast/cuda only", a._forward_model(True) is a.model, True)
+a.device = torch.device("cuda")
+check("cast/not used when gradients are on", a._forward_model(True) is a.model, True)
+with torch.no_grad():
+    with a:
+        a._forward_model(True)
+    check("cast/leaving the context manager frees the copy", a._cast, None)
+
+    # Two agents share the GPU, so an OOM in one has to give back what the other holds as well.
+    a, b = _cast_agent(), _cast_agent()
+    a._forward_model(True)
+    with patch("laya.agent._cast_once", side_effect=torch.cuda.OutOfMemoryError("out of memory")):
+        check("cast/no memory for the copy runs the model itself", b._forward_model(True) is b.model, True)
+    check("cast/an OOM frees every copy", a._cast, None)
+    check("cast/and stops making them", a._forward_model(True) is a.model, True)
+    Agent._keep_cast = True
+
+with torch.inference_mode():
+    a = _cast_agent()
+    check("cast/a model loaded under inference_mode runs itself", a._forward_model(True) is a.model, True)
+
+# Another agent's OOM can clear this agent's copy while its own OOM fallback is reading it.
+twin = torch.nn.Linear(2, 2)
+
+
+def _racy_cast(agent):
+    if agent.cpu_fallback_count and not agent.__dict__.get("_seen"):
+        agent.__dict__["_seen"] = True
+        return (None, twin)
+    return None
+
+
+racy = _bare_agent(ImmovableModel(), dtype=torch.float16)
+racy.__class__ = type("RacyAgent", (Agent,), {"_cast": property(_racy_cast, lambda agent, value: None)})
+racy.device = torch.device("cuda")
+check("cast/an OOM fallback survives a concurrent drop", isinstance(racy._infer(oom_batch), tuple), True)
+check("cast/the fallback empties the copy it read", list(twin.parameters()), [])
+Agent._keep_cast = True
+
+if _amp_runs:
+    model = _cast_agent().model
+    inputs = (torch.tensor([[1, 2, 3, 4, 5]]), torch.ones((1, 5), dtype=torch.long), torch.tensor([[1, 3]]),
+              torch.ones((1, 2), dtype=torch.bool), torch.tensor([0]))
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        check("cast/outputs are bit-identical",
+              all(torch.equal(x, y) for x, y in zip(model(*inputs), _cast_once(model, torch.bfloat16)(*inputs))), True)
+
+
 # ------------------------------------------------------------------ report
 print("\n%d passed, %d failed" % (len(PASS), len(FAIL)))
 for f in FAIL:

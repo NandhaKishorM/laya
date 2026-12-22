@@ -32,6 +32,20 @@ to the English checkpoint, and detected non-Latin scripts route to multilingual.
 `new Router({ default: "english" })` to restore the earlier fallback; explicit `model` and `lang`
 options still take precedence.
 
+Serve a checkpoint of your own beside the built-ins with `register` (Python `Router.register`):
+
+```ts
+await router.register("papers", "./exports/papers", "fine-tune for papers"); // repo id, path or [repo, subfolder]
+await router.predict(state, questions, { model: "papers" });
+router.registered; // { papers: { source, description } }, built-ins excluded
+router.loadedRevisions; // resident name -> Agent revision or null
+await router.unregister("papers"); // refuses built-ins and the Router's default
+```
+
+Replacing a source unloads the resident Agent (`onEvict` fires). A name one edit from a built-in
+registers with a warning. `register` and `unregister` throw synchronously on a refusal; their
+promise settles after the `onEvict` hooks.
+
 ## Local routing diagnostics
 
 Use `explain: true` on `analyse`, `Router.route`, or `Router.routeBatch` to inspect the

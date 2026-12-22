@@ -254,7 +254,7 @@ describe("Router digest tests", () => {
 
   it("misspelled model fails at construction", () => {
     expect(() => new Router({ sha256Digests: { engligh: { "w.bin": "a".repeat(64) } } }))
-      .toThrow(/unknown model "engligh"/);
+      .toThrow(/unknown model 'engligh'/);
   });
 
   it("each checkpoint gets its own expectedSha256 map upon load", async () => {
@@ -368,7 +368,7 @@ describe("Router env digest tests", () => {
 
   it("misspelled key in environment fails at construction", () => {
     process.env["LAYA_SHA256_DIGESTS"] = JSON.stringify({ engligh: { "w.bin": "a".repeat(64) } });
-    expect(() => new Router()).toThrow(/unknown model "engligh"/);
+    expect(() => new Router()).toThrow(/unknown model 'engligh'/);
   });
 
   it("mixed artifact and model keys fail rather than guess", () => {

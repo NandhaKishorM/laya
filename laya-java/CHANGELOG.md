@@ -71,6 +71,9 @@ see [Installing](README.md#installing).
   the windows or the window count, and `truncated` is a flag rather than a count of windows.
   Answers the hooks leave untouched keep their window, and reliability reports they attach are
   on the new `LongPrediction.reliability()`. `windows` is 0 only when a start hook answered.
+- Per-call hooks on `Router`: `route`, `predict`, `predictLong` and `predictBatch` take a
+  `HookCall`, as Python's `hooks`, `on_predict_start`, `on_predict_end`, `hooks_raise` and
+  `hooks_timeout`. Its hooks run after the installed ones, `onRoute` included.
 - `sequence.WindowPlan`: how a scan over a state longer than one sequence is sized —
   `stateRoom`, `budget` and `batchCap`, ported from `laya.common`. The window is capped at the
   room the questions leave, and at the *smallest* room when several are asked, because a window

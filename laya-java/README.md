@@ -570,6 +570,17 @@ as on `predict`, where the reference's `predict_batch` reports neither. The agen
 per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
 from a router-level start hook, since a request's own budget is seeded there.
 
+`route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
+hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
+override the router's for that call only. `onLoad` and `onEvict` go to the installed and
+process-wide hooks alone. It is the last argument of the longest form of each method, with a null
+`MinConfidence` for no gate.
+
+```java
+router.predict(ticket, questions, Router.RouteOptions.none(), null,
+        HookCall.of(tracer).timeout(Duration.ofSeconds(1)));
+```
+
 Hooks are dispatched outside the router's lock, so a hook may call back into the router —
 `loaded()`, `load`, `unload` — without deadlocking. Two consequences of that are yours to handle:
 `load()` can hand back an agent a hook unloaded while its `on_load` was being dispatched, and a

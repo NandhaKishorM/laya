@@ -785,10 +785,22 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public RouteDecision route(Object state, Map<String, Question> questions,
             RouteOptions options) {
+        return route(state, questions, options, HookCall.none());
+    }
+
+    /**
+     * {@link #route(Object, Map, RouteOptions)} with hooks and policy for this call only: its
+     * hooks run {@code onRoute} after the installed ones, under its {@code raiseErrors} and
+     * {@code timeout} when set.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public RouteDecision route(Object state, Map<String, Question> questions,
+            RouteOptions options, HookCall call) {
         RouteDecision decision = decide(state, questions, options);
         // One dispatch point: `decide` returns from six branches, and a hook that fired from five
         // of them would be worse than none.
-        dispatchLifecycle(Hooks.Event.ROUTE, decision.model());
+        dispatchLifecycle(Hooks.Event.ROUTE, decision.model(), call);
         return decision;
     }
 
@@ -986,13 +998,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * {@link Outcome}.
      */
     private void dispatchLifecycle(Hooks.Event event, Checkpoint checkpoint) {
-        List<Hook> composed = hooks.composeFor(HookCall.none());
+        // Load and evict take the router's hooks and policy only, as in the reference.
+        dispatchLifecycle(event, checkpoint, HookCall.none());
+    }
+
+    private void dispatchLifecycle(Hooks.Event event, Checkpoint checkpoint, HookCall call) {
+        List<Hook> composed = hooks.composeFor(call);
         if (composed.isEmpty()) {
             return;                        // no hooks: build no context, resolve no policy
         }
         PredictContext ctx = new PredictContext(List.of(), Map.of(),
                 checkpoint == null ? null : checkpoint.wireName(), this);
-        Hooks.dispatch(composed, event, ctx, hooks.policyFor(HookCall.none()));
+        Hooks.dispatch(composed, event, ctx, hooks.policyFor(call));
     }
 
     /** The evict and load events one acquire owes, evictions first, as the reference fires them. */
@@ -1514,7 +1531,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options) {
         return predictRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), Agent::predict, null);
+                options == null ? null : options.lang(), Agent::predict, null, HookCall.none());
     }
 
     /**
@@ -1527,16 +1544,41 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options, MinConfidence minConfidence) {
-        return predictRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), Agent::predict, minConfidence);
+        return predict(state, questions, options, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predict(Object, Map, RouteOptions, MinConfidence)} with hooks and policy for this
+     * call only. They cover the whole call, {@code onRoute} included, and are appended after the
+     * installed hooks. {@code onLoad} and {@code onEvict} stay with the installed ones.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public Prediction predict(Object state, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence, HookCall call) {
+        return predictRouted(() -> route(state, questions, options, call), state, questions,
+                options == null ? null : options.lang(), Agent::predict, minConfidence, call);
     }
 
     /** {@link #predict(RouteDecision, Object, Map)} with an abstention threshold. */
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions, MinConfidence minConfidence) {
+        return predict(decision, state, questions, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predict(RouteDecision, Object, Map, MinConfidence)} with hooks and policy for this
+     * call only. The decision is already made, so no {@code onRoute} runs.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public Prediction predict(RouteDecision decision, Object state,
+            Map<String, Question> questions, MinConfidence minConfidence, HookCall call) {
         requireNonNull(decision, "decision");
         return predictRouted(() -> decision, state, questions, null, Agent::predict,
-                minConfidence);
+                minConfidence, call);
     }
 
     /**
@@ -1548,7 +1590,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions) {
         requireNonNull(decision, "decision");
-        return predictRouted(() -> decision, state, questions, null, Agent::predict, null);
+        return predictRouted(() -> decision, state, questions, null, Agent::predict, null,
+                HookCall.none());
     }
 
     /**
@@ -1594,8 +1637,23 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public LongPrediction predictLong(Object state, Map<String, Question> questions,
             RouteOptions options, Integer window, Integer stride, String aggregate,
             int batchSize) {
-        return scanRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), window, stride, aggregate, batchSize);
+        return predictLong(state, questions, options, window, stride, aggregate, batchSize,
+                HookCall.none());
+    }
+
+    /**
+     * The window-sizing {@code predictLong} with hooks and policy for this call only, covering
+     * the route and the scan as they do on
+     * {@link #predict(Object, Map, RouteOptions, MinConfidence, HookCall)}.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public LongPrediction predictLong(Object state, Map<String, Question> questions,
+            RouteOptions options, Integer window, Integer stride, String aggregate,
+            int batchSize, HookCall call) {
+        return scanRouted(() -> route(state, questions, options, call), state, questions,
+                options == null ? null : options.lang(), window, stride, aggregate, batchSize,
+                call);
     }
 
     /** {@link #predictLong(Object, Map)} on an already-made decision. */
@@ -1608,15 +1666,28 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public LongPrediction predictLong(RouteDecision decision, Object state,
             Map<String, Question> questions, Integer window, Integer stride, String aggregate,
             int batchSize) {
+        return predictLong(decision, state, questions, window, stride, aggregate, batchSize,
+                HookCall.none());
+    }
+
+    /**
+     * The window-sizing {@code predictLong} on an already-made decision, with hooks and policy
+     * for this call only.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public LongPrediction predictLong(RouteDecision decision, Object state,
+            Map<String, Question> questions, Integer window, Integer stride, String aggregate,
+            int batchSize, HookCall call) {
         requireNonNull(decision, "decision");
         return scanRouted(() -> decision, state, questions, null, window, stride, aggregate,
-                batchSize);
+                batchSize, call);
     }
 
     /** {@link #predictRouted} with a scan as its pass, and the windows put back afterwards. */
     private LongPrediction scanRouted(Supplier<RouteDecision> decide, Object state,
             Map<String, Question> questions, String lang, Integer window, Integer stride,
-            String aggregate, int batchSize) {
+            String aggregate, int batchSize, HookCall call) {
         // What the scan returned; stays null when a start hook answered the call.
         AtomicReference<LongPrediction> scanned = new AtomicReference<>();
         Prediction left = predictRouted(decide, state, questions, lang,
@@ -1631,7 +1702,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                             language, batchSize);
                     scanned.set(scan);
                     return hookView(scan, asked.keySet());
-                }, null);
+                }, null, call);
         return fromHooks(left, scanned.get());
     }
 
@@ -1689,7 +1760,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * {@code on_predict_end}, as it does inside the reference's {@code try}.
      */
     private Prediction predictRouted(Supplier<RouteDecision> decide, Object state,
-            Map<String, Question> questions, String lang, Pass pass, MinConfidence minConfidence) {
+            Map<String, Question> questions, String lang, Pass pass, MinConfidence minConfidence,
+            HookCall call) {
         // Before routing, as the reference does: a malformed call must not cold-load a
         // checkpoint, fire on_load or evict a resident one before it is refused.
         if (state == null) {
@@ -1700,7 +1772,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             throw new IllegalArgumentException("questions must not be null");
         }
         UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
-        List<Hook> composed = hooks.composeFor(HookCall.none());
+        List<Hook> composed = hooks.composeFor(call);
         if (composed.isEmpty()) {
             RouteDecision decision = decide.get();
             try (Lease lease = lease(decision.model())) {          // unchanged fast path
@@ -1708,7 +1780,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                         questions, languageFor(decision, lang)))).get(0);
             }
         }
-        Hooks.Policy policy = hooks.policyFor(HookCall.none());
+        Hooks.Policy policy = hooks.policyFor(call);
         long startedAt = System.nanoTime();           // a failure's elapsedMs covers route + load
         RouteDecision decision = null;
         Lease lease;
@@ -1795,6 +1867,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
             RouteOptions options, MinConfidence minConfidence) {
+        return predictBatch(states, questions, options, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predictBatch(List, Map, RouteOptions, MinConfidence)} with hooks and policy for
+     * this call only, as on {@link #predictBatch(List, int, boolean, MinConfidence, HookCall)}.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence, HookCall call) {
         // First, as in the reference's predict_batch: a bad threshold is the error reported.
         MinConfidence.gating(minConfidence);
         requireNonNull(states, "states");
@@ -1802,7 +1886,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         for (Object state : states) {
             requests.add(new Request(state, questions, options, null, null));
         }
-        return predictBatch(requests, 0, false, minConfidence);
+        return predictBatch(requests, 0, false, minConfidence, call);
     }
 
     /** {@link #predictBatch(List, int, boolean)} with every state at once and no sorting. */
@@ -1848,6 +1932,20 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public List<Prediction> predictBatch(List<Request> requests, int batchSize,
             boolean sortByLength, MinConfidence minConfidence) {
+        return predictBatch(requests, batchSize, sortByLength, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predictBatch(List, int, boolean, MinConfidence)} with hooks and policy for this
+     * call only, appended after the installed hooks. They see each request as the installed ones
+     * do, {@code onRoute} included; {@code onLoad} and {@code onEvict} stay with the installed
+     * ones.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public List<Prediction> predictBatch(List<Request> requests, int batchSize,
+            boolean sortByLength, MinConfidence minConfidence, HookCall call) {
         // First, as in the reference's predict_batch: a bad threshold is the error reported.
         UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
         requireNonNull(requests, "requests");
@@ -1860,13 +1958,14 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 throw new IllegalArgumentException("request " + i + " is null");
             }
         }
-        List<Hook> composed = hooks.composeFor(HookCall.none());
-        Hooks.Policy policy = hooks.policyFor(HookCall.none());
+        List<Hook> composed = hooks.composeFor(call);
+        Hooks.Policy policy = hooks.policyFor(call);
         List<RouteDecision> decisions = new ArrayList<>(requests.size());
         for (Request request : requests) {
             long startedAt = System.nanoTime();
             try {
-                decisions.add(route(request.state(), request.questions(), request.options()));
+                decisions.add(route(request.state(), request.questions(), request.options(),
+                        call));
             } catch (RuntimeException | Error failure) {
                 failedBeforeStart(composed, policy, request, null, failure, startedAt);
                 throw failure;

@@ -310,7 +310,8 @@ public final class ConfidenceGate {
     public static double checkMinConfidence(double value) {
         if (!Double.isFinite(value) || value < 0.0 || value > 1.0) {
             throw new IllegalArgumentException(String.format(
-                    "min_confidence must be a float in [0.0, 1.0], got %s", value));
+                    "min_confidence must be a float in [0.0, 1.0], got %s",
+                    PythonJson.repr((Object) value)));
         }
         return value;
     }

@@ -802,7 +802,9 @@ public final class Decisions {
     public static Decision decide(Predictor runner, Object state, Map<String, Object> schema,
                                   Map<String, Question> questions, Double minConfidence) {
         requireSchemaOrQuestions(schema, questions);
-        return decide(runner, state, schema, questions, gatingFor(minConfidence));
+        Gating gating = gatingFor(minConfidence);
+        return decide(runner, state, schema, questions, gating,
+                minConfidence == null ? null : MinConfidence.of(minConfidence));
     }
 
     /** Decides one state, gating each answer at its own option-count bucket's threshold. */
@@ -810,7 +812,9 @@ public final class Decisions {
                                   Map<String, Question> questions,
                                   Map<String, ? extends Number> minConfidence) {
         requireSchemaOrQuestions(schema, questions);
-        return decide(runner, state, schema, questions, gatingFor(minConfidence));
+        Gating gating = gatingFor(minConfidence);
+        return decide(runner, state, schema, questions, gating,
+                minConfidence == null ? null : MinConfidence.of(minConfidence));
     }
 
     /** Decides many states against one schema in one batched call, ungated. */
@@ -886,10 +890,27 @@ public final class Decisions {
     }
 
     private static Decision decide(Predictor runner, Object state, Map<String, Object> schema,
-                                   Map<String, Question> questions, Gating gating) {
+                                   Map<String, Question> questions, Gating gating,
+                                   MinConfidence minConfidence) {
         Plan plan = schema == null ? null : plan(schema);
         Map<String, Question> asked = plan == null ? questions : plan.questions();
-        return decided(plan, runner.predict(state, asked), gating);
+        return decided(plan, ask(runner, state, asked, minConfidence), gating);
+    }
+
+    /**
+     * {@code decide} hands the threshold on to {@code predict}, as the reference does, so end
+     * hooks see gated answers; {@code decideBatch} does not. A {@link Predictor} of the caller's
+     * own has nowhere to take it, and is gated by {@link #decided} alone.
+     */
+    private static Prediction ask(Predictor runner, Object state, Map<String, Question> asked,
+                                  MinConfidence minConfidence) {
+        if (minConfidence != null && runner instanceof Agent agent) {
+            return agent.predict(state, asked, null, minConfidence);
+        }
+        if (minConfidence != null && runner instanceof Router router) {
+            return router.predict(state, asked, Router.RouteOptions.none(), minConfidence);
+        }
+        return runner.predict(state, asked);
     }
 
     private static List<Decision> decideBatch(BatchPredictor runner, List<?> states,

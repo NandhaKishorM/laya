@@ -245,9 +245,10 @@ public final class ConfidenceGate {
     public static Optional<String> optionBucket(Answer answer) {
         int options;
         if (answer instanceof Answer.Choice choice) {
-            options = choice.probabilities().size();
+            // No probabilities, no bucket, as in the reference; a hook can build such an answer.
+            options = choice.probabilities() == null ? 0 : choice.probabilities().size();
         } else if (answer instanceof Answer.Score score) {
-            options = score.probabilities().size();
+            options = score.probabilities() == null ? 0 : score.probabilities().size();
         } else if (answer instanceof Answer.Noul) {
             // A noul carries no probability map, and the reference falls back to 2 for it rather
             // than refusing to bucket it.
@@ -308,7 +309,8 @@ public final class ConfidenceGate {
     public static double checkMinConfidence(double value) {
         if (!Double.isFinite(value) || value < 0.0 || value > 1.0) {
             throw new IllegalArgumentException(String.format(
-                    "min_confidence must be a float in [0.0, 1.0], got %s", value));
+                    "min_confidence must be a float in [0.0, 1.0], got %s",
+                    PythonJson.repr((Object) value)));
         }
         return value;
     }
@@ -328,6 +330,10 @@ public final class ConfidenceGate {
                         "min_confidence map keys must be a bucket like 'choice:3-5' or "
                         + "'default', got %s",
                         entry.getKey() == null ? "None" : PythonJson.repr(entry.getKey())));
+            }
+            if (entry.getValue() == null) {
+                throw new IllegalArgumentException(
+                        "min_confidence must be a float in [0.0, 1.0], got None");
             }
             out.put(entry.getKey(), checkMinConfidence(entry.getValue().doubleValue()));
         }

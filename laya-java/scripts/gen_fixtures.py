@@ -2001,6 +2001,108 @@ def decode_answers():
     return out
 
 
+#: `option_order` values the reference refuses. Only integer arrays: that is all a Java caller can
+#: pass, so the reference's refusals of floats, bools and non-sequences have no counterpart.
+_ORDER_REFUSALS = [
+    ("short", {"type": "choice", "instructions": "i", "criteria": ["a", "b", "c"]}, [1, 0]),
+    ("long", {"type": "choice", "instructions": "i", "criteria": ["a", "b"]}, [0, 1, 2]),
+    ("empty", {"type": "choice", "instructions": "i", "criteria": ["a", "b"]}, []),
+    ("repeated", {"type": "choice", "instructions": "i", "criteria": ["a", "b", "c"]}, [0, 0, 1]),
+    ("out-of-range", {"type": "choice", "instructions": "i", "criteria": ["a", "b"]}, [1, 2]),
+    ("negative", {"type": "choice", "instructions": "i", "criteria": ["a", "b"]}, [-1, 0]),
+    ("score", {"type": "score", "instructions": "i", "criteria": ["low", "high"]}, [0]),
+    ("noul", {"type": "noul", "instructions": "i"}, [0, 1, 2]),
+]
+
+#: (case id, qid, state, definition, option_order, head_max_len, slot-ordered logits)
+_ORDER_CASES = [
+    ("choice", "intent", "Billed twice.",
+     {"type": "choice", "instructions": "Pick.",
+      "criteria": {"billing": "money", "technical": "a fault", "sales": "a purchase"}},
+     [2, 0, 1], 192, [2.0, 0.5, -1.0]),
+    ("choice-identity", "intent", "Billed twice.",
+     {"type": "choice", "instructions": "Pick.",
+      "criteria": {"billing": "money", "technical": "a fault", "sales": "a purchase"}},
+     [0, 1, 2], 192, [2.0, 0.5, -1.0]),
+    ("choice-tie", "intent", "s",
+     {"type": "choice", "instructions": "Pick.", "criteria": {"a": "x", "b": "y", "c": "z"}},
+     [2, 1, 0], 192, [1.5, 0.0, 1.5]),
+    ("choice-cut-options", "intent", "some state",
+     {"type": "choice", "instructions": "Pick the closest.",
+      "criteria": {"a": "alpha " * 12, "b": "bravo " * 3, "c": "charlie " * 9}},
+     [1, 2, 0], 64, [0.25, 1.75, -0.5]),
+    ("choice-list-state", "intent", ["hello", "charge me once"],
+     {"type": "choice", "instructions": "Pick.", "criteria": {"a": "x", "b": "y"}},
+     [1, 0], 192, [3.0, -1.0]),
+    ("score", "severity", "It is on fire.",
+     {"type": "score", "instructions": "How bad?", "criteria": ["fine", "annoying", "broken"]},
+     [1, 2, 0], 192, [0.2, 1.4, 0.9]),
+    ("noul", "urgent", "Now please.",
+     {"type": "noul", "instructions": "Is it urgent?"},
+     [1, 0], 192, [1.9, 0.3]),
+]
+
+
+def option_order():
+    """Question-level `option_order`: what is refused, what is encoded and what comes back.
+
+    Model-free: the tokenizer is one id per UTF-8 byte, the numbering of Java's `TinyCheckpoint`,
+    and the logits are chosen here, so the whole path round the model is recorded without one.
+    """
+    import numpy as np
+
+    from laya.agent import Agent
+    from laya.common import build_sequence
+
+    class ByteTokenizer:
+        cls_token_id, sep_token_id, mask_token_id = 243, 244, 245
+        mask_token = "[MASK]"
+
+        def __call__(self, text, truncation=False, max_length=None, **kwargs):
+            # TinyCheckpoint skips the bytes UTF-8 never produces: C0, C1 and F5 upwards.
+            ids = [b if b < 0xC0 else b - 2 for b in text.encode("utf-8")]
+            return {"input_ids": ids[:max_length] if truncation else ids}
+
+    tok = ByteTokenizer()
+    refusals = []
+    for cid, definition, order in _ORDER_REFUSALS:
+        try:
+            Agent._check_question("q", dict(definition, option_order=order))
+        except ValueError as exc:
+            refusals.append({"id": cid, "question": definition, "option_order": order,
+                             "error": str(exc)})
+        else:
+            raise AssertionError("option_order case %s was not refused" % cid)
+
+    shim = Agent.__new__(Agent)
+    shim.temperature = [1.0, 1.0, 1.0]
+    shim.temperature_by_options = {}
+    shim.lang_temperatures = {}
+    shim.binning_map = None
+
+    max_len = 512
+    act_logits = [0.25, -0.5]
+    # The decoder takes probabilities: both backends softmax `act_logits` before calling it.
+    act = np.exp(np.asarray([act_logits], dtype=np.float32))
+    act /= act.sum(axis=1, keepdims=True)
+    cases = []
+    for cid, qid, state, definition, order, head_max_len, logits in _ORDER_CASES:
+        qdef = dict(definition, option_order=order)
+        Agent._check_question(qid, qdef)
+        q = Agent._to_internal(qdef)
+        ids, markers = build_sequence(tok, state, q, max_len, head_max_len, option_order=order,
+                                      truncate_left=isinstance(state, list))[:2]
+        answer = Agent._decode_answers(
+            shim, np.asarray([logits], dtype=np.float32),
+            act, [{"markers": markers}], [qid],
+            {qid: q}, 0, None)[qid]
+        cases.append({"id": cid, "qid": qid, "state": state, "question": definition,
+                      "option_order": order, "max_len": max_len, "head_max_len": head_max_len,
+                      "logits": logits, "act_logits": act_logits, "ids": ids, "markers": markers,
+                      "answer": answer})
+    return {"refusals": refusals, "cases": cases}
+
+
 def lang_temperatures():
     """`resolve_lang_temperatures` accept/refuse expectations, model-free.
 
@@ -6093,6 +6195,7 @@ FAMILIES = {
     "decode_text.json": decode_text,
     "sequences.json": sequences,
     "decode.json": decode_answers,
+    "option_order.json": option_order,
     "lang_temperatures.json": lang_temperatures,
     "python_json.json": python_json,
     "json_numbers.json": json_numbers,

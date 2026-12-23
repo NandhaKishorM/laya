@@ -15,10 +15,10 @@ decoding, `predict`, `predictBatch`, usage and truncation reporting, script and 
 (`lang.LanguageDetection`), the question presets (`Presets`), the checkpoint `Router` with its
 load-and-evict lifecycle, the embedding `Shortlist` with its LRU cache, the email cleaner and
 state builder (`LayaEmail`), the abstention gate (`ConfidenceGate`), scanning a state longer than
-the context window (`predictLong`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
+the context window (`predictLong`, on `Agent` and `Router`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
 and the prediction hooks (`hooks`).
 
-Not implemented yet: the `laya-java-client` HTTP module, Android. `predictLong` dispatches no hook:
+Not implemented yet: the `laya-java-client` HTTP module, Android. `Agent.predictLong` dispatches no hook:
 a scan is sized before a hook could rewrite what is asked, so it stays unhooked until the
 reference's start probe and budget check are ported — see
 [Watching and shaping a call](#watching-and-shaping-a-call) and [Router hooks](#router-hooks). **Not published to
@@ -192,6 +192,13 @@ evidence of English. A deployment whose traffic is known to be English can set
 english, as the reference's alias table does: `load("default")` loads english whatever
 `defaultCheckpoint` is set to.
 
+`predictLong` routes the same way and scans every window of the state on the chosen checkpoint
+(see [A state longer than the context window](#a-state-longer-than-the-context-window)):
+
+```java
+LongPrediction scan = router.predictLong(wholeDocument, questions);
+```
+
 `predictBatch` routes many requests and answers them with one load per checkpoint used:
 
 ```java
@@ -209,6 +216,25 @@ Results come back in request order and match per-request `predict` within 1e-4 (
 shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
 `(s, q) -> router.predictBatch(s, q, options)` as the runner.
+
+### Checkpoints of your own
+
+```java
+router.register("papers", "/models/laya-papers", "fine-tuned on paper sections");
+router.predict(state, questions, Router.RouteOptions.none().model("papers"));
+router.registered();      // {papers=RegisteredCheckpoint[source=/models/laya-papers, description=...]}
+router.unregister("papers");
+```
+
+A registered name works wherever a built-in one does, and is never chosen automatically unless it
+is the router's default (`Builder.register` with `defaultModel`). It has no `Checkpoint` constant:
+read `RouteDecision.modelName`, `Lease.modelName` and `loadedNames()`; `loaded()` and `unload` report
+the built-ins only. By default the source is a local directory holding the checkpoint and its
+graphs; nothing is downloaded, so give `Builder.registeredAgents` a factory for anything else.
+
+Registering a name again with a different source unloads it. If that happens while it is loading,
+callers already waiting get the old agent and later ones build the new source. An agent `load`
+returned that way stays open until `unloadAll` or `close`.
 
 ## Detection on its own
 
@@ -338,6 +364,21 @@ AgentConfig cfg = AgentConfig.fromModelDirectory(Path.of("./checkpoint"));
 ```
 
 ## Abstaining on a low-confidence answer
+
+Pass a `MinConfidence` to `predict` or `predictBatch`, on an `Agent` or a `Router`, and read the
+verdicts from `Prediction.gate()`. End hooks see the same report.
+
+```java
+var p = agent.predict(ticket, questions, null, MinConfidence.of(0.8));
+var p2 = router.predict(ticket, questions, Router.RouteOptions.none(),
+        MinConfidence.of(Map.of("choice:3-5", 0.6, "default", 0.8)));
+p.gate().ifPresent(report -> report.forEach((id, v) -> { /* v.abstention(), v.threshold() */ }));
+```
+
+A verdict belongs to the answer it judged. An end hook that rebuilds a `Prediction` passes
+`gate()` on to keep it; a replaced answer drops its own. `predictLong` takes no threshold.
+
+The gate can also be applied to answers you already have:
 
 ```java
 var gated = ConfidenceGate.apply(prediction.answers(), 0.8);   // null = no gate at all
@@ -497,12 +538,12 @@ removes one copy of each hook it added — not every copy by identity, which wou
 application had installed before the block, and not a snapshot, which would undo an overlapping
 block and discard anything added inside this one.
 
-`predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
+`Agent.predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
 before any hook could run, and the reference only lets hooks into `predict_long` by way of a start
 probe, a post-chain budget check and two separate "a hook answered the document" paths. None of
 those are ported, and without them a hook that adds one option silently re-truncates every window.
-Window the state yourself and hand the windows to `predictBatch` if you need hooks over a long
-document.
+Window the state yourself and hand the windows to `predictBatch` if you need agent hooks over a
+long document. `Router.predictLong` runs the router's hooks, described below.
 
 There is no `AsyncHook`. It exists in the reference to finish a coroutine from synchronous code,
 and a JVM method call is already synchronous: a hook that wants asynchronous work composes it and
@@ -517,7 +558,7 @@ events no agent can:
 | event | when |
 |---|---|
 | `onRoute` | after a checkpoint is chosen, from every branch of `route` |
-| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload`, or attached while that build ran — not on a cache hit |
+| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload` — not on a cache hit, nor when an `attach` during the build wins |
 | `onEvict` | after one is dropped, by `maxLoaded`, `unload` or `unloadAll` — before the `onLoad` that caused it, as in the reference |
 
 `Router.predict` also dispatches one `onPredictStart`/`onPredictEnd` pair for the answer. As in the
@@ -530,6 +571,14 @@ Process-wide defaults (`Hooks.setDefaultHooks`) see only the router's pair: the 
 without them, as the reference runs it under `_SKIP_DEFAULTS`, so they fire once per request on
 `predict` and `predictBatch` alike.
 
+`Router.predictLong` dispatches the same events, one pair around the whole scan. A start hook
+that answers or rewrites the state or questions wins, and an error from the scan propagates
+whatever `raiseErrors` says. Hooks are typed for `Prediction`, so they see the scan's answers and
+usage without the windows. The result keeps a window on each answer the hooks left as the same
+instance and carries any reliability reports they attached, such as `OptionStabilityHook`'s, on
+`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 only when a start
+hook answered the call.
+
 `Router.predictBatch` dispatches one pair **per request**, as `predict` does, so a start hook can
 rewrite or `skip` a request before it joins a shared forward pass. The order is the reference's:
 every `onRoute`, then per checkpoint its `onEvict`/`onLoad`, its requests' starts in order and
@@ -539,6 +588,17 @@ loading failure every request of that checkpoint, as `onError` and `onPredictEnd
 as on `predict`, where the reference's `predict_batch` reports neither. The agent's installed hooks fire once
 per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
 from a router-level start hook, since a request's own budget is seeded there.
+
+`route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
+hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
+override the router's for that call only. `onLoad` and `onEvict` go to the installed and
+process-wide hooks alone. It is the last argument of the longest form of each method, with a null
+`MinConfidence` for no gate.
+
+```java
+router.predict(ticket, questions, Router.RouteOptions.none(), null,
+        HookCall.of(tracer).timeout(Duration.ofSeconds(1)));
+```
 
 Hooks are dispatched outside the router's lock, so a hook may call back into the router —
 `loaded()`, `load`, `unload` — without deadlocking. Two consequences of that are yours to handle:
@@ -614,6 +674,17 @@ Question q = Question.choiceOf("What does the customer want?",
 
 Two options sharing a label are refused there too: a map would have kept only the last, asking a
 question with fewer options than were written.
+
+To show the model the same options in another layout, without changing how the answer is keyed,
+give the question an order (Python's `option_order`). Slot `s` shows option `order[s]`:
+
+```java
+Question shuffled = q.withOptionOrder(2, 0, 1);    // ignore, refund, escalate
+```
+
+The probabilities still come back as `refund, escalate, ignore`. It works on score and noul
+questions too. The order must be a permutation of the option indices, checked when the question is
+answered. `Shortlist` drops it, with a warning, from a choice it narrows.
 
 ## Checking a checkpoint's files
 

@@ -1,0 +1,1062 @@
+{
+  "refusals": [
+    {
+      "id": "short",
+      "question": {
+        "type": "choice",
+        "instructions": "i",
+        "criteria": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "option_order": [
+        1,
+        0
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(3) -- one slot per option, each option once -- got [1, 0]"
+    },
+    {
+      "id": "long",
+      "question": {
+        "type": "choice",
+        "instructions": "i",
+        "criteria": [
+          "a",
+          "b"
+        ]
+      },
+      "option_order": [
+        0,
+        1,
+        2
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(2) -- one slot per option, each option once -- got [0, 1, 2]"
+    },
+    {
+      "id": "empty",
+      "question": {
+        "type": "choice",
+        "instructions": "i",
+        "criteria": [
+          "a",
+          "b"
+        ]
+      },
+      "option_order": [],
+      "error": "question 'q': 'option_order' must be a permutation of range(2) -- one slot per option, each option once -- got []"
+    },
+    {
+      "id": "repeated",
+      "question": {
+        "type": "choice",
+        "instructions": "i",
+        "criteria": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "option_order": [
+        0,
+        0,
+        1
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(3) -- one slot per option, each option once -- got [0, 0, 1]"
+    },
+    {
+      "id": "out-of-range",
+      "question": {
+        "type": "choice",
+        "instructions": "i",
+        "criteria": [
+          "a",
+          "b"
+        ]
+      },
+      "option_order": [
+        1,
+        2
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(2) -- one slot per option, each option once -- got [1, 2]"
+    },
+    {
+      "id": "negative",
+      "question": {
+        "type": "choice",
+        "instructions": "i",
+        "criteria": [
+          "a",
+          "b"
+        ]
+      },
+      "option_order": [
+        -1,
+        0
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(2) -- one slot per option, each option once -- got [-1, 0]"
+    },
+    {
+      "id": "score",
+      "question": {
+        "type": "score",
+        "instructions": "i",
+        "criteria": [
+          "low",
+          "high"
+        ]
+      },
+      "option_order": [
+        0
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(2) -- one slot per option, each option once -- got [0]"
+    },
+    {
+      "id": "noul",
+      "question": {
+        "type": "noul",
+        "instructions": "i"
+      },
+      "option_order": [
+        0,
+        1,
+        2
+      ],
+      "error": "question 'q': 'option_order' must be a permutation of range(2) -- one slot per option, each option once -- got [0, 1, 2]"
+    }
+  ],
+  "cases": [
+    {
+      "id": "choice",
+      "qid": "intent",
+      "state": "Billed twice.",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick.",
+        "criteria": {
+          "billing": "money",
+          "technical": "a fault",
+          "sales": "a purchase"
+        }
+      },
+      "option_order": [
+        2,
+        0,
+        1
+      ],
+      "max_len": 512,
+      "head_max_len": 192,
+      "logits": [
+        2.0,
+        0.5,
+        -1.0
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        99,
+        104,
+        111,
+        105,
+        99,
+        101,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        32,
+        80,
+        105,
+        99,
+        107,
+        46,
+        244,
+        245,
+        32,
+        115,
+        97,
+        108,
+        101,
+        115,
+        58,
+        32,
+        97,
+        32,
+        112,
+        117,
+        114,
+        99,
+        104,
+        97,
+        115,
+        101,
+        245,
+        32,
+        98,
+        105,
+        108,
+        108,
+        105,
+        110,
+        103,
+        58,
+        32,
+        109,
+        111,
+        110,
+        101,
+        121,
+        245,
+        32,
+        116,
+        101,
+        99,
+        104,
+        110,
+        105,
+        99,
+        97,
+        108,
+        58,
+        32,
+        97,
+        32,
+        102,
+        97,
+        117,
+        108,
+        116,
+        244,
+        66,
+        105,
+        108,
+        108,
+        101,
+        100,
+        32,
+        116,
+        119,
+        105,
+        99,
+        101,
+        46,
+        244
+      ],
+      "markers": [
+        24,
+        43,
+        59
+      ],
+      "answer": {
+        "type": "choice",
+        "choice": "sales",
+        "probabilities": {
+          "billing": 0.1753,
+          "technical": 0.0391,
+          "sales": 0.7856
+        },
+        "confidence": 0.4342,
+        "answer_confidence": 0.7856,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    },
+    {
+      "id": "choice-identity",
+      "qid": "intent",
+      "state": "Billed twice.",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick.",
+        "criteria": {
+          "billing": "money",
+          "technical": "a fault",
+          "sales": "a purchase"
+        }
+      },
+      "option_order": [
+        0,
+        1,
+        2
+      ],
+      "max_len": 512,
+      "head_max_len": 192,
+      "logits": [
+        2.0,
+        0.5,
+        -1.0
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        99,
+        104,
+        111,
+        105,
+        99,
+        101,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        32,
+        80,
+        105,
+        99,
+        107,
+        46,
+        244,
+        245,
+        32,
+        98,
+        105,
+        108,
+        108,
+        105,
+        110,
+        103,
+        58,
+        32,
+        109,
+        111,
+        110,
+        101,
+        121,
+        245,
+        32,
+        116,
+        101,
+        99,
+        104,
+        110,
+        105,
+        99,
+        97,
+        108,
+        58,
+        32,
+        97,
+        32,
+        102,
+        97,
+        117,
+        108,
+        116,
+        245,
+        32,
+        115,
+        97,
+        108,
+        101,
+        115,
+        58,
+        32,
+        97,
+        32,
+        112,
+        117,
+        114,
+        99,
+        104,
+        97,
+        115,
+        101,
+        244,
+        66,
+        105,
+        108,
+        108,
+        101,
+        100,
+        32,
+        116,
+        119,
+        105,
+        99,
+        101,
+        46,
+        244
+      ],
+      "markers": [
+        24,
+        40,
+        60
+      ],
+      "answer": {
+        "type": "choice",
+        "choice": "billing",
+        "probabilities": {
+          "billing": 0.7856,
+          "technical": 0.1753,
+          "sales": 0.0391
+        },
+        "confidence": 0.4342,
+        "answer_confidence": 0.7856,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    },
+    {
+      "id": "choice-tie",
+      "qid": "intent",
+      "state": "s",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick.",
+        "criteria": {
+          "a": "x",
+          "b": "y",
+          "c": "z"
+        }
+      },
+      "option_order": [
+        2,
+        1,
+        0
+      ],
+      "max_len": 512,
+      "head_max_len": 192,
+      "logits": [
+        1.5,
+        0.0,
+        1.5
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        99,
+        104,
+        111,
+        105,
+        99,
+        101,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        32,
+        80,
+        105,
+        99,
+        107,
+        46,
+        244,
+        245,
+        32,
+        99,
+        58,
+        32,
+        122,
+        245,
+        32,
+        98,
+        58,
+        32,
+        121,
+        245,
+        32,
+        97,
+        58,
+        32,
+        120,
+        244,
+        115,
+        244
+      ],
+      "markers": [
+        24,
+        30,
+        36
+      ],
+      "answer": {
+        "type": "choice",
+        "choice": "a",
+        "probabilities": {
+          "a": 0.4498,
+          "b": 0.1004,
+          "c": 0.4498
+        },
+        "confidence": 0.1358,
+        "answer_confidence": 0.4498,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    },
+    {
+      "id": "choice-cut-options",
+      "qid": "intent",
+      "state": "some state",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick the closest.",
+        "criteria": {
+          "a": "alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha alpha ",
+          "b": "bravo bravo bravo ",
+          "c": "charlie charlie charlie charlie charlie charlie charlie charlie charlie "
+        }
+      },
+      "option_order": [
+        1,
+        2,
+        0
+      ],
+      "max_len": 512,
+      "head_max_len": 64,
+      "logits": [
+        0.25,
+        1.75,
+        -0.5
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        99,
+        104,
+        111,
+        105,
+        99,
+        101,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        244,
+        245,
+        32,
+        98,
+        58,
+        32,
+        98,
+        114,
+        97,
+        118,
+        111,
+        32,
+        98,
+        114,
+        97,
+        118,
+        111,
+        245,
+        32,
+        99,
+        58,
+        32,
+        99,
+        104,
+        97,
+        114,
+        108,
+        105,
+        101,
+        32,
+        99,
+        104,
+        97,
+        245,
+        32,
+        97,
+        58,
+        32,
+        97,
+        108,
+        112,
+        104,
+        97,
+        32,
+        97,
+        108,
+        112,
+        104,
+        97,
+        244,
+        115,
+        111,
+        109,
+        101,
+        32,
+        115,
+        116,
+        97,
+        116,
+        101,
+        244
+      ],
+      "markers": [
+        18,
+        34,
+        50
+      ],
+      "answer": {
+        "type": "choice",
+        "choice": "c",
+        "probabilities": {
+          "a": 0.0793,
+          "b": 0.168,
+          "c": 0.7527
+        },
+        "confidence": 0.3496,
+        "answer_confidence": 0.7527,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    },
+    {
+      "id": "choice-list-state",
+      "qid": "intent",
+      "state": [
+        "hello",
+        "charge me once"
+      ],
+      "question": {
+        "type": "choice",
+        "instructions": "Pick.",
+        "criteria": {
+          "a": "x",
+          "b": "y"
+        }
+      },
+      "option_order": [
+        1,
+        0
+      ],
+      "max_len": 512,
+      "head_max_len": 192,
+      "logits": [
+        3.0,
+        -1.0
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        99,
+        104,
+        111,
+        105,
+        99,
+        101,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        32,
+        80,
+        105,
+        99,
+        107,
+        46,
+        244,
+        245,
+        32,
+        98,
+        58,
+        32,
+        121,
+        245,
+        32,
+        97,
+        58,
+        32,
+        120,
+        244,
+        91,
+        34,
+        104,
+        101,
+        108,
+        108,
+        111,
+        34,
+        44,
+        32,
+        34,
+        99,
+        104,
+        97,
+        114,
+        103,
+        101,
+        32,
+        109,
+        101,
+        32,
+        111,
+        110,
+        99,
+        101,
+        34,
+        93,
+        244
+      ],
+      "markers": [
+        24,
+        30
+      ],
+      "answer": {
+        "type": "choice",
+        "choice": "b",
+        "probabilities": {
+          "a": 0.018,
+          "b": 0.982
+        },
+        "confidence": 0.87,
+        "answer_confidence": 0.982,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    },
+    {
+      "id": "score",
+      "qid": "severity",
+      "state": "It is on fire.",
+      "question": {
+        "type": "score",
+        "instructions": "How bad?",
+        "criteria": [
+          "fine",
+          "annoying",
+          "broken"
+        ]
+      },
+      "option_order": [
+        1,
+        2,
+        0
+      ],
+      "max_len": 512,
+      "head_max_len": 192,
+      "logits": [
+        0.2,
+        1.4,
+        0.9
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        115,
+        99,
+        111,
+        114,
+        101,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        32,
+        72,
+        111,
+        119,
+        32,
+        98,
+        97,
+        100,
+        63,
+        244,
+        245,
+        32,
+        108,
+        101,
+        118,
+        101,
+        108,
+        32,
+        49,
+        58,
+        32,
+        97,
+        110,
+        110,
+        111,
+        121,
+        105,
+        110,
+        103,
+        245,
+        32,
+        108,
+        101,
+        118,
+        101,
+        108,
+        32,
+        50,
+        58,
+        32,
+        98,
+        114,
+        111,
+        107,
+        101,
+        110,
+        245,
+        32,
+        108,
+        101,
+        118,
+        101,
+        108,
+        32,
+        48,
+        58,
+        32,
+        102,
+        105,
+        110,
+        101,
+        244,
+        73,
+        116,
+        32,
+        105,
+        115,
+        32,
+        111,
+        110,
+        32,
+        102,
+        105,
+        114,
+        101,
+        46,
+        244
+      ],
+      "markers": [
+        26,
+        45,
+        62
+      ],
+      "answer": {
+        "type": "score",
+        "score": 1.2063,
+        "legend": {
+          "0": "fine",
+          "1": "annoying",
+          "2": "broken"
+        },
+        "probabilities": {
+          "0": 0.3179,
+          "1": 0.1579,
+          "2": 0.5242
+        },
+        "confidence": 0.0949,
+        "answer_confidence": 0.5242,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    },
+    {
+      "id": "noul",
+      "qid": "urgent",
+      "state": "Now please.",
+      "question": {
+        "type": "noul",
+        "instructions": "Is it urgent?"
+      },
+      "option_order": [
+        1,
+        0
+      ],
+      "max_len": 512,
+      "head_max_len": 192,
+      "logits": [
+        1.9,
+        0.3
+      ],
+      "act_logits": [
+        0.25,
+        -0.5
+      ],
+      "ids": [
+        243,
+        110,
+        111,
+        117,
+        108,
+        32,
+        113,
+        117,
+        101,
+        115,
+        116,
+        105,
+        111,
+        110,
+        58,
+        32,
+        73,
+        115,
+        32,
+        105,
+        116,
+        32,
+        117,
+        114,
+        103,
+        101,
+        110,
+        116,
+        63,
+        244,
+        245,
+        32,
+        116,
+        114,
+        117,
+        101,
+        58,
+        32,
+        121,
+        101,
+        115,
+        44,
+        32,
+        116,
+        104,
+        101,
+        32,
+        115,
+        116,
+        97,
+        116,
+        101,
+        109,
+        101,
+        110,
+        116,
+        32,
+        104,
+        111,
+        108,
+        100,
+        115,
+        245,
+        32,
+        102,
+        97,
+        108,
+        115,
+        101,
+        58,
+        32,
+        110,
+        111,
+        44,
+        32,
+        116,
+        104,
+        101,
+        32,
+        115,
+        116,
+        97,
+        116,
+        101,
+        109,
+        101,
+        110,
+        116,
+        32,
+        100,
+        111,
+        101,
+        115,
+        32,
+        110,
+        111,
+        116,
+        32,
+        104,
+        111,
+        108,
+        100,
+        244,
+        78,
+        111,
+        119,
+        32,
+        112,
+        108,
+        101,
+        97,
+        115,
+        101,
+        46,
+        244
+      ],
+      "markers": [
+        30,
+        62
+      ],
+      "answer": {
+        "type": "noul",
+        "noul": 0.832,
+        "confidence": 0.832,
+        "answer_confidence": 0.832,
+        "action": {
+          "act_probability": 0.6792
+        }
+      }
+    }
+  ]
+}

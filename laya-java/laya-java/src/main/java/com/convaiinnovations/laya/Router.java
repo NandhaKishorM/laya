@@ -229,6 +229,37 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /**
+     * What {@link #predictBatch(List, int, boolean, MinConfidence, HookCall, BatchDiagnostics)}
+     * reports about its run, the reference's {@code diagnostics} dict. A call writes only what it
+     * has to say, so a reused instance keeps what an earlier one wrote.
+     */
+    public static final class BatchDiagnostics {
+
+        private SortByLengthReport sortByLength;
+
+        /**
+         * What the last call did with {@code sortByLength}, or null: no call asked for it, or
+         * none finished.
+         */
+        public SortByLengthReport sortByLength() {
+            return sortByLength;
+        }
+    }
+
+    /**
+     * How one batch's forward-pass groups took {@code sortByLength}, which reorders a group only
+     * when {@code 1 < batchSize < } its size.
+     *
+     * @param groups    the groups that reached an agent; 0 when start hooks answered everything
+     * @param reordered how many of those were large enough to reorder
+     * @param smallest  the size of the smallest group, or null with no groups
+     * @param largest   the size of the largest group, or null with no groups
+     */
+    public record SortByLengthReport(int groups, int reordered, Integer smallest,
+                                     Integer largest) {
+    }
+
+    /**
      * Builds the agent for a checkpoint.
      *
      * <p>The reference downloads from the hub. This port takes local paths, so the mapping from a
@@ -1240,16 +1271,74 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public RouteDecision route(Object state, Map<String, Question> questions,
             RouteOptions options, HookCall call) {
-        RouteDecision decision = decide(state, questions, options);
+        return route(state, questions, options, call, false);
+    }
+
+    /**
+     * {@link #route(Object, Map, RouteOptions, HookCall)} with the reference's {@code explain}:
+     * when built-in detection decides, the decision's {@link RouteDecision#detection} carries a
+     * {@link LanguageDetection.Diagnostic}. A model, task, language or hint that decides first
+     * leaves no detection to explain.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public RouteDecision route(Object state, Map<String, Question> questions,
+            RouteOptions options, HookCall call, boolean explain) {
+        RouteDecision decision = decide(state, questions, options, explain);
         // One dispatch point: `decide` returns from six branches, and a hook that fired from five
         // of them would be worse than none.
         dispatchLifecycle(Hooks.Event.ROUTE, decision.modelName(), call);
         return decision;
     }
 
+    /** {@link #routeBatch(List, HookCall, boolean)} with no per-call hooks or diagnostics. */
+    public List<RouteDecision> routeBatch(List<Request> requests) {
+        return routeBatch(requests, HookCall.none(), false);
+    }
+
+    /** {@link #routeBatch(List, HookCall, boolean)} without diagnostics. */
+    public List<RouteDecision> routeBatch(List<Request> requests, HookCall call) {
+        return routeBatch(requests, call, false);
+    }
+
+    /**
+     * Route every request without loading any checkpoint, as the reference's
+     * {@code route_batch}. Each request is routed on its own options; its token budgets play no
+     * part. {@code onRoute} runs once per request, in order, before the next one is routed. The
+     * hooks and policy are the ones in force when the call starts, for every request.
+     *
+     * @param call    per-call hooks and overrides for the whole batch; null is
+     *                {@link HookCall#none()}
+     * @param explain as on {@link #route(Object, Map, RouteOptions, HookCall, boolean)}, for every
+     *                request
+     * @return one decision per request, in the order the requests were given
+     * @throws IllegalArgumentException for a null request, after the ones before it were routed
+     */
+    public List<RouteDecision> routeBatch(List<Request> requests, HookCall call,
+            boolean explain) {
+        requireNonNull(requests, "requests");
+        List<Hook> composed = hooks.composeFor(call);
+        Hooks.Policy policy = composed.isEmpty() ? null : hooks.policyFor(call);
+        List<RouteDecision> decisions = new ArrayList<>(requests.size());
+        for (int i = 0; i < requests.size(); i++) {
+            Request request = requests.get(i);
+            if (request == null) {
+                throw new IllegalArgumentException("request " + i + " is null");
+            }
+            RouteDecision decision = decide(request.state(), request.questions(),
+                    request.options(), explain);
+            if (!composed.isEmpty()) {
+                Hooks.dispatch(composed, Hooks.Event.ROUTE, new PredictContext(List.of(),
+                        Map.of(), decision.modelName(), this), policy);
+            }
+            decisions.add(decision);
+        }
+        return Collections.unmodifiableList(decisions);
+    }
+
     /** The routing itself, with no hooks, so {@link #route} has a single place to dispatch from. */
     private RouteDecision decide(Object state, Map<String, Question> questions,
-            RouteOptions options) {
+            RouteOptions options, boolean explain) {
         RouteOptions settings = options == null ? RouteOptions.none() : options;
 
         if (settings.model() != null) {
@@ -1300,7 +1389,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             return hinted;
         }
 
-        LanguageDetection.Analysis detection = LanguageDetection.analyse(state);
+        LanguageDetection.Analysis detection = explain
+                ? LanguageDetection.analyseExplained(state)
+                : LanguageDetection.analyse(state);
         String key;
         String reason;
         if ("unknown".equals(detection.script())) {
@@ -2492,6 +2583,19 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public List<Prediction> predictBatch(List<Request> requests, int batchSize,
             boolean sortByLength, MinConfidence minConfidence, HookCall call) {
+        return predictBatch(requests, batchSize, sortByLength, minConfidence, call, null);
+    }
+
+    /**
+     * {@link #predictBatch(List, int, boolean, MinConfidence, HookCall)} that also says what
+     * {@code sortByLength} did. {@code diagnostics} is written once every checkpoint has answered,
+     * and left untouched for an empty batch, a false {@code sortByLength} or a failed call.
+     *
+     * @param diagnostics receives the report, or null to ask for none
+     */
+    public List<Prediction> predictBatch(List<Request> requests, int batchSize,
+            boolean sortByLength, MinConfidence minConfidence, HookCall call,
+            BatchDiagnostics diagnostics) {
         // First, as in the reference's predict_batch: a bad threshold is the error reported.
         UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
         requireNonNull(requests, "requests");
@@ -2523,6 +2627,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
 
         Prediction[] out = new Prediction[requests.size()];
+        // The size of every forward-pass group that reached an agent, kept only when asked for.
+        List<Integer> groupSizes = sortByLength && diagnostics != null && !requests.isEmpty()
+                ? new ArrayList<>() : null;
         for (Map.Entry<String, List<Integer>> group : groups.entrySet()) {
             String checkpoint = group.getKey();
             // Declared before the acquisition, so that nothing allocates between the lease being
@@ -2552,7 +2659,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     indexOf.put(ctx, i);
                 }
                 Hooks.aroundGroup(composed, contexts, policy, pending -> answer(held.agent(),
-                        pending, indexOf, requests, decisions, batchSize, sortByLength), gate);
+                        pending, indexOf, requests, decisions, batchSize, sortByLength,
+                        groupSizes), gate);
             }
             for (PredictContext ctx : contexts) {
                 int i = indexOf.get(ctx);
@@ -2564,6 +2672,17 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 }
                 out[i] = ctx.results().get(0);
             }
+        }
+        if (groupSizes != null) {
+            int reordered = 0;
+            for (int size : groupSizes) {
+                if (batchSize > 1 && batchSize < size) {
+                    reordered++;
+                }
+            }
+            diagnostics.sortByLength = new SortByLengthReport(groupSizes.size(), reordered,
+                    groupSizes.stream().min(Integer::compare).orElse(null),
+                    groupSizes.stream().max(Integer::compare).orElse(null));
         }
         // Not List.of: an end hook may leave a null result, which predict returns as it is.
         return Collections.unmodifiableList(Arrays.asList(out));
@@ -2584,7 +2703,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     /** Answers one checkpoint's pending requests, one agent call per compatible group. */
     private static void answer(Agent agent, List<PredictContext> pending,
             Map<PredictContext, Integer> indexOf, List<Request> requests,
-            List<RouteDecision> decisions, int batchSize, boolean sortByLength) {
+            List<RouteDecision> decisions, int batchSize, boolean sortByLength,
+            List<Integer> groupSizes) {
         // The language only selects a temperature, so it splits a group only when the
         // checkpoint has per-language temperatures; otherwise it would cost forward passes.
         boolean tempered = !agent.config().langTemperatures().isEmpty();
@@ -2619,6 +2739,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             if (answered.size() != members.size()) {
                 throw new IllegalStateException("internal error: Agent.predictBatch returned "
                         + answered.size() + " results for " + members.size() + " states");
+            }
+            if (groupSizes != null) {
+                groupSizes.add(members.size());
             }
             for (int m = 0; m < members.size(); m++) {
                 members.get(m).results(List.of(answered.get(m)));

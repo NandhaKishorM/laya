@@ -861,6 +861,161 @@ def router():
         "question_schema": [[schema, mod._question_schema(schema)] for schema in schemas],
         "routes": [dict(route_case(options), name=name) for name, options in cases],
     }
+def _route_batch_state(state):
+    """`_state_repr`, plus a `pairs` form for a mapping whose keys JSON cannot spell."""
+    if isinstance(state, dict) and any(type(key) is not str for key in state):
+        return {"kind": "pairs", "value": [[type(k).__name__, str(k), v] for k, v in state.items()]}
+    return _state_repr(state)
+
+
+def route_batch():
+    """`Router.route_batch`, `explain` and `predict_batch(diagnostics=...)`, from a real Router.
+
+    `explain` adds `detection["diagnostic"]`, which names the rule that decided and, for a segment
+    or value verdict, the leaf it came from. Every reason has a case, and the generator refuses to
+    write a fixture that has lost one.
+    """
+    from laya import router as mod
+
+    long_english = ("Our production API has been returning 503 errors since this morning and "
+                    "every request from our integration is failing, so please restore the "
+                    "service as soon as you can because we are losing orders.")
+    portuguese = "Nao consigo entrar na minha conta e a senha nao funciona"
+    explained = [
+        ("no-letters", "12345 !!! ---"),
+        ("non-latin", "\u0915\u0943\u092a\u092f\u093e \u092e\u0947\u0930\u0940 "
+                      "\u092e\u0926\u0926 \u0915\u0930\u0947\u0902"),
+        ("insufficient-words", "Quero cancelar"),
+        ("short-swedish", "glomt losenord"),
+        ("language-evidence", "I cannot log in to my account and the password reset email never "
+                              "arrives."),
+        ("no-language-evidence", "zorp blatt quux frobnicate wibble"),
+        ("caps-veto", "MON DES EST LA"),
+        ("caps-filtered", "please check MON DES EST LA today"),
+        ("non-english-markers", "Nie mog\u0119 si\u0119 zalogowa\u0107 na swoje konto, "
+                                "has\u0142o nie dzia\u0142a"),
+        ("segment", long_english + "\n" + portuguese),
+        ("segment-nested", {"subject": long_english,
+                            "items": [1, {"body": long_english + "\r\n\n  " + portuguese}]}),
+        ("segment-list", [long_english, portuguese]),
+        ("segment-bytes", {"a": long_english, "raw": portuguese.encode("utf-8")}),
+        ("value-named", {"a": (long_english + " ") * 30, "b": portuguese}),
+        ("value-non-latin", {"a": (long_english + " ") * 30,
+                             "b": "\u043f\u043e\u043c\u043e\u0433\u0438\u0442\u0435 "
+                                  "\u043c\u043d\u0435 \u0441\u0440\u043e\u0447\u043d\u043e"}),
+        ("value-diacritic", {"a": long_english,
+                             "b": "ok\nWIE SP\u00c4T IST ES IN K\u00d6LN"}),
+        ("value-larger-wins", {"a": (long_english + " ") * 30, "b": portuguese,
+                               "c": portuguese + " de jeito nenhum hoje"}),
+        ("path-key-at-limit", {"a": long_english, "k" * 128: portuguese}),
+        ("path-key-too-long", {"a": long_english, "k" * 129: portuguese}),
+        ("path-key-astral-at-limit", {"a": long_english, "\U0001d400" * 128: portuguese}),
+        ("path-key-int", {1: long_english, 2 ** 63 - 1: portuguese}),
+        ("path-key-int-negative", {1: long_english, -(2 ** 63) + 1: portuguese}),
+        ("path-key-int-too-wide", {1: long_english, 2 ** 63: portuguese}),
+        ("path-key-int-min", {1: long_english, -(2 ** 63): portuguese}),
+        ("path-key-bool", {1: long_english, False: portuguese}),
+        ("english-structured", {"a": long_english, "b": "thanks"}),
+    ]
+
+    def route_explained(name, state):
+        decision = mod.Router().route(state, explain=True)
+        encoded = state
+        if name == "segment-bytes":
+            encoded = dict(state, raw={"bytes": list(state["raw"])})
+        return {"name": name, "state": _route_batch_state(encoded),
+                "model": decision["model"], "reason": decision["reason"],
+                "detection": decision["detection"]}
+
+    cases = [route_explained(name, state) for name, state in explained]
+    reasons = {case["detection"]["diagnostic"]["reason"] for case in cases}
+    wanted = {"no_letters", "non_latin_script", "insufficient_words", "short_swedish",
+              "language_evidence", "no_language_evidence", "caps_veto", "caps_filtered",
+              "non_english_markers", "named_segment", "named_value", "non_latin_value",
+              "diacritic_value"}
+    if reasons != wanted:
+        raise ValueError("gen_fixtures: diagnostic reasons missing %s, unexpected %s"
+                         % (sorted(wanted - reasons), sorted(reasons - wanted)))
+
+    workflow = _noul_set(_WORKFLOW_IDS["customer_service"])
+    plain = _noul_set(["urgent"])
+    requests = [
+        {"state": "I cannot log in to my account and the reset email never arrives.",
+         "questions": plain},
+        {"state": "I cannot log in to my account and the reset email never arrives.",
+         "questions": plain, "model": "ml"},
+        {"state": "plain english", "questions": plain, "task": "typed_decisions"},
+        {"state": "plain english words here now", "questions": plain, "lang": "fr"},
+        {"state": "plain english words here now", "questions": plain, "lang_guess": "pt"},
+        {"state": long_english + "\n" + portuguese, "questions": workflow},
+        {"state": "12345", "questions": plain},
+        {"state": "Quero cancelar", "questions": workflow, "lang": " "},
+    ]
+
+    def batch_case(name, batch, explain, **router_kwargs):
+        events = []
+
+        class Trace:
+            def on_route(self, ctx):
+                events.append(ctx.decision["model"])
+
+        decisions = mod.Router(hooks=[Trace()], **router_kwargs).route_batch(batch, explain=explain)
+        return {"name": name, "explain": explain, "options": router_kwargs, "requests": batch,
+                "on_route": events,
+                "decisions": [{"model": d["model"], "repo": d["repo"], "reason": d["reason"],
+                               "workflow": d.get("workflow"), "detection": d.get("detection")}
+                              for d in decisions]}
+
+    batches = [
+        batch_case("mixed", requests, False),
+        batch_case("mixed-explained", requests, True),
+        batch_case("workflow-and-default", requests, True,
+                   auto_task_detection=True, default="english", lang_guess="C"),
+        batch_case("empty", [], True),
+    ]
+
+    class Agent:
+        def predict_batch(self, states, questions, batch_size=None, sort_by_length=False):
+            return [{"answers": {}, "usage": {"input_tokens": 1, "output_tokens": 0}}
+                    for _ in states]
+
+    def diagnostics_case(name, groups, batch_size=None, sort_by_length=True):
+        # `groups` is [model, question id, count, how many of them a start hook answers].
+        batch, skips = [], []
+        for model, qid, count, skipped in groups:
+            for n in range(count):
+                batch.append({"state": "state %d" % len(batch), "model": model,
+                              "questions": _noul_set([qid])})
+                skips.append(n < skipped)
+        def on_start(ctx):
+            # Starts run per checkpoint group, so look the request up by its state.
+            if skips[int(ctx.states[0].split()[1])]:
+                ctx.skip([{"answers": {}, "usage": {"input_tokens": 1, "output_tokens": 0}}])
+
+        instance = mod.Router(max_loaded=3)
+        for model in ("english", "multilingual"):
+            instance.attach(model, Agent())
+        diagnostics = {}
+        instance.predict_batch(batch, batch_size=batch_size, sort_by_length=sort_by_length,
+                               on_predict_start=on_start, diagnostics=diagnostics)
+        return {"name": name, "groups": groups, "batch_size": batch_size,
+                "sort_by_length": sort_by_length, "report": diagnostics.get("sort_by_length")}
+
+    mixed = [["english", "a", 3, 0], ["english", "b", 2, 0], ["multilingual", "a", 5, 0]]
+    diagnostics = [
+        diagnostics_case("two-per-pass", mixed, batch_size=2),
+        diagnostics_case("size-equals-group", mixed, batch_size=3),
+        diagnostics_case("no-batch-size", mixed),
+        diagnostics_case("batch-size-one", mixed, batch_size=1),
+        diagnostics_case("not-sorting", mixed, batch_size=2, sort_by_length=False),
+        diagnostics_case("some-skipped", [["english", "a", 4, 2], ["multilingual", "a", 3, 3]],
+                         batch_size=2),
+        diagnostics_case("all-skipped", [["english", "a", 3, 3]], batch_size=2),
+        diagnostics_case("empty", [], batch_size=2),
+    ]
+    return {"explain": cases, "batches": batches, "diagnostics": diagnostics}
+
+
 # A deterministic stand-in for a real embedder, so the ranking can be gated across languages.
 # FNV-1a over the UTF-8 bytes of "text:component", mapped into [-1, 1). Chosen because it is
 # exactly reproducible in any language with 64-bit integer arithmetic -- no floating point, no
@@ -6188,6 +6343,7 @@ FAMILIES = {
     "lang_detect.json": lang_detect,
     "presets.json": presets,
     "router.json": router,
+    "route_batch.json": route_batch,
     "shortlist.json": shortlist,
     "tournament.json": tournament,
     "tournament_golden.json": tournament_golden,

@@ -217,6 +217,19 @@ shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
 `(s, q) -> router.predictBatch(s, q, options)` as the runner.
 
+`routeBatch` makes the same decisions without loading a checkpoint, running `onRoute` once per
+request. With `explain` set, on it or on `route`, a decision that came from detection says why:
+
+```java
+List<Router.RouteDecision> decided = router.routeBatch(requests, HookCall.none(), true);
+decided.get(0).detection().diagnostic();   // Diagnostic[stage=..., reason=..., source=...]
+```
+
+`stage` is `whole_state`, `segment` or `value`, and `source` names the leaf, path and line of the
+last two, never its text. To see whether `sortByLength` could reorder anything, pass a
+`Router.BatchDiagnostics` as the last argument of `predictBatch` and read `sortByLength()`: the
+forward-pass groups, how many were larger than `batchSize`, and the smallest and largest.
+
 ### Checkpoints of your own
 
 ```java

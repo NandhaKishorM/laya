@@ -1,0 +1,1159 @@
+{
+  "cases": [
+    {
+      "name": "unconfigured",
+      "env": null,
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-unset-empty",
+      "env": "",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-blank",
+      "env": " \t\n 　 ",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-unparseable",
+      "env": "{not json",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-list",
+      "env": "[]",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-string",
+      "env": "\"digests\"",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-number",
+      "env": "7",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-empty-object",
+      "env": "{}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-flat",
+      "env": "{\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "env-nested",
+      "env": "{\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}",
+      "models": {
+        "papers": "/p"
+      },
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "model.safetensors": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {
+            "model.safetensors": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "tokenizer.json": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "env-nested-padded",
+      "env": " {\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}　",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "model.safetensors": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {
+            "model.safetensors": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "tokenizer.json": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "env-nested-aliases",
+      "env": "{\" EN \": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"ml\": {\"y\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {
+            "y": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "env-nested-alias-collision",
+      "env": "{\"en\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"english\": {\"y\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "y": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "env-nested-duplicate-key",
+      "env": "{\"english\": {\"x\": \"1\"}, \"english\": {\"y\": \"2\"}}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "y": "2"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "env-nested-empty-entry",
+      "env": "{\"english\": {}}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "env-nested-values",
+      "env": "{\"english\": {\"i\": 5, \"f\": 1.5, \"n\": null, \"t\": true, \"l\": [\"x\"], \"o\": {\"k\": \"v\"}}}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "i": "5",
+            "f": "1.5",
+            "n": "None",
+            "t": "True",
+            "l": "['x']",
+            "o": "{'k': 'v'}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "env-nested-registered-name",
+      "env": "{\"Papers\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "models": {
+        "papers": "/p"
+      },
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {
+            "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "env-mixed",
+      "env": "{\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"english\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "models": {},
+      "digests": null,
+      "steps": [],
+      "message": "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ['english', 'model.safetensors'] mixes the two or holds a value that is neither"
+    },
+    {
+      "name": "env-neither",
+      "env": "{\"b\": 1, \"a\": 2}",
+      "models": {},
+      "digests": null,
+      "steps": [],
+      "message": "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ['a', 'b'] mixes the two or holds a value that is neither"
+    },
+    {
+      "name": "env-neither-list",
+      "env": "{\"english\": [\"x\"]}",
+      "models": {},
+      "digests": null,
+      "steps": [],
+      "message": "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ['english'] mixes the two or holds a value that is neither"
+    },
+    {
+      "name": "env-mixed-code-point-order",
+      "env": "{\"\\uffff\": \"x\", \"\\ud83d\\ude00\": {}, \"B\": 1, \"a\": 1}",
+      "models": {},
+      "digests": null,
+      "steps": [],
+      "message": "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ['B', 'a', '\\uffff', '😀'] mixes the two or holds a value that is neither"
+    },
+    {
+      "name": "env-unknown-name",
+      "env": "{\"engligh\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "models": {},
+      "digests": null,
+      "steps": [],
+      "message": "unknown model 'engligh'; choose one of ['english', 'multilingual', 'typed-decisions'] (or an alias: ['decisions', 'default', 'en', 'laya', 'laya-multilingual', 'laya-typed-decisions', 'ml', 'multi', 'typed', 'typed_decisions'])"
+    },
+    {
+      "name": "env-unknown-before-argument",
+      "env": "{\"engligh\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "models": {},
+      "digests": {
+        "nope": {}
+      },
+      "steps": [],
+      "message": "unknown model 'engligh'; choose one of ['english', 'multilingual', 'typed-decisions'] (or an alias: ['decisions', 'default', 'en', 'laya', 'laya-multilingual', 'laya-typed-decisions', 'ml', 'multi', 'typed', 'typed_decisions'])"
+    },
+    {
+      "name": "argument-only",
+      "env": null,
+      "models": {},
+      "digests": {
+        "english": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "multilingual": null,
+        "typed": {}
+      },
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "argument-aliases-last-wins",
+      "env": null,
+      "models": {},
+      "digests": {
+        "en": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "english": {
+          "y": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "y": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": null
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "argument-registered",
+      "env": null,
+      "models": {
+        "papers": "/p"
+      },
+      "digests": {
+        " PAPERS ": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "steps": [
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {
+            "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "argument-unknown",
+      "env": null,
+      "models": {},
+      "digests": {
+        "papers": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "steps": [],
+      "message": "unknown model 'papers'; choose one of ['english', 'multilingual', 'typed-decisions'] (or an alias: ['decisions', 'default', 'en', 'laya', 'laya-multilingual', 'laya-typed-decisions', 'ml', 'multi', 'typed', 'typed_decisions'])"
+    },
+    {
+      "name": "argument-replaces-env-entry",
+      "env": "{\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}",
+      "models": {},
+      "digests": {
+        "multilingual": {
+          "z": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "model.safetensors": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {
+            "z": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "argument-none-masks-env-entry",
+      "env": "{\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}",
+      "models": {},
+      "digests": {
+        "english": null
+      },
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {
+            "model.safetensors": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "tokenizer.json": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "argument-over-flat-env",
+      "env": "{\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "models": {},
+      "digests": {
+        "english": {
+          "x": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "multilingual": null
+      },
+      "steps": [
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": {
+            "x": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        },
+        {
+          "step": [
+            "load",
+            "multilingual"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "typed-decisions"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "register-nested-unnamed",
+      "env": "{\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}",
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "register-nested-later",
+      "env": null,
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "env",
+            "{\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}"
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {}
+        },
+        {
+          "step": [
+            "load",
+            "english"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "register-keeps-entry",
+      "env": null,
+      "models": {
+        "papers": "/p"
+      },
+      "digests": {
+        "papers": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "steps": [
+        {
+          "step": [
+            "env",
+            "{\"english\": {\"model.safetensors\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"multilingual\": {\"model.safetensors\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", \"tokenizer.json\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}"
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/q"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {
+            "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "register-keeps-env-entry",
+      "env": "{\"papers\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "models": {
+        "papers": "/p"
+      },
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "env",
+            ""
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/q"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {
+            "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unregister-drops-argument",
+      "env": null,
+      "models": {
+        "papers": "/p"
+      },
+      "digests": {
+        "papers": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "steps": [
+        {
+          "step": [
+            "unregister",
+            "papers"
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "unregister-rereads-env",
+      "env": "{\"english\": {}}",
+      "models": {
+        "papers": "/p"
+      },
+      "digests": {
+        "papers": {
+          "x": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "steps": [
+        {
+          "step": [
+            "unregister",
+            "papers"
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {}
+        }
+      ]
+    },
+    {
+      "name": "register-refused-mixed",
+      "env": null,
+      "models": {
+        "papers": "/p"
+      },
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "env",
+            "{\"a\": \"x\", \"b\": {}}"
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "tone",
+            "/t"
+          ],
+          "message": "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ['a', 'b'] mixes the two or holds a value that is neither"
+        },
+        {
+          "step": [
+            "load",
+            "tone"
+          ],
+          "message": "unknown model 'tone'; choose one of ['english', 'multilingual', 'papers', 'typed-decisions'] (or an alias: ['decisions', 'default', 'en', 'laya', 'laya-multilingual', 'laya-typed-decisions', 'ml', 'multi', 'typed', 'typed_decisions'])"
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/q"
+          ],
+          "message": "LAYA_SHA256_DIGESTS must be either {artifact: digest} for every checkpoint or {model: {artifact: digest}} per checkpoint; ['a', 'b'] mixes the two or holds a value that is neither"
+        },
+        {
+          "step": [
+            "env",
+            ""
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": null
+        }
+      ]
+    },
+    {
+      "name": "register-unknown-env-name",
+      "env": null,
+      "models": {},
+      "digests": null,
+      "steps": [
+        {
+          "step": [
+            "env",
+            "{\"engligh\": {}}"
+          ]
+        },
+        {
+          "step": [
+            "register",
+            "papers",
+            "/p"
+          ]
+        },
+        {
+          "step": [
+            "load",
+            "papers"
+          ],
+          "expected": {}
+        }
+      ]
+    }
+  ]
+}

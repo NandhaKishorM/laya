@@ -220,6 +220,19 @@ shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
 `(s, q) -> router.predictBatch(s, q, options)` as the runner.
 
+`routeBatch` makes the same decisions without loading a checkpoint, running `onRoute` once per
+request. With `explain` set, on it or on `route`, a decision that came from detection says why:
+
+```java
+List<Router.RouteDecision> decided = router.routeBatch(requests, HookCall.none(), true);
+decided.get(0).detection().diagnostic();   // Diagnostic[stage=..., reason=..., source=...]
+```
+
+`stage` is `whole_state`, `segment` or `value`, and `source` names the leaf, path and line of the
+last two, never its text. To see whether `sortByLength` could reorder anything, pass a
+`Router.BatchDiagnostics` as the last argument of `predictBatch` and read `sortByLength()`: the
+forward-pass groups, how many were larger than `batchSize`, and the smallest and largest.
+
 ### Checkpoints of your own
 
 ```java
@@ -688,6 +701,63 @@ Question shuffled = q.withOptionOrder(2, 0, 1);    // ignore, refund, escalate
 The probabilities still come back as `refund, escalate, ignore`. It works on score and noul
 questions too. The order must be a permutation of the option indices, checked when the question is
 answered. `Shortlist` drops it, with a warning, from a choice it narrows.
+
+## Checking a checkpoint's files
+
+Pass the digests you reviewed, and `Agent.open` hashes those files before it reads the config, the
+tokenizer or the graph:
+
+```java
+Map<String, String> digests = new LinkedHashMap<>();
+digests.put("rl_agent_config.json", "<sha256 hex>");
+digests.put("tokenizer/tokenizer.json", "<sha256 hex>");
+digests.put("onnx", "<sha256 hex>");   // laya.onnx in the graph directory
+
+Agent agent = Agent.open(Path.of("./checkpoint"), Path.of("./model"), 0, digests);
+```
+
+Keys are paths relative to the model directory; absolute paths and `..` are refused. `onnx` (or
+`onnx_path`) is the one key that reaches the graph directory, and it names the fused `laya.onnx`
+only: its external data file, and a split export's two graphs, can be listed only when they sit
+under the model directory. A mismatch throws `IllegalArgumentException` and a missing file
+`FileNotFoundException`.
+
+Without a map, every `Agent.open` reads `LAYA_SHA256_DIGESTS`, a JSON object of the same shape;
+unset or blank checks nothing, and an empty map passed in code masks it.
+
+A router pins each checkpoint with its own map, keyed by name or alias:
+
+```java
+Router router = Router.builder()
+        .checkpointsRoot(Path.of("./checkpoints"))
+        .sha256Digests(Map.of("english", Map.of("tokenizer/tokenizer.json", "<sha256 hex>")))
+        .build();
+```
+
+The variable can do the same when it is nested, `{"english": {...}, "multilingual": {...}}`: the
+router then checks nothing for a checkpoint it does not name, and `Agent.open` on its own refuses
+the nested form. A map given in code replaces the variable's entry for that checkpoint, and an empty
+one checks nothing for it. A flat value applies to every checkpoint with no entry. A queued load
+keeps the digests it was queued with, and `unregister` removes a name's entry.
+
+`checkpointsRoot` and the default factory for registered checkpoints check these maps. A factory of
+your own has to override the `create` that takes one, or the router refuses a checkpoint with
+digests:
+
+```java
+.agents(new Router.AgentFactory() {
+    public Agent create(Router.Checkpoint checkpoint) throws IOException {
+        return create(checkpoint, null);
+    }
+
+    @Override
+    public Agent create(Router.Checkpoint checkpoint, Map<String, String> expectedSha256)
+            throws IOException {
+        Path directory = Path.of("./checkpoints", checkpoint.wireName());
+        return Agent.open(directory, directory, 4, expectedSha256);
+    }
+})
+```
 
 ## Threads
 

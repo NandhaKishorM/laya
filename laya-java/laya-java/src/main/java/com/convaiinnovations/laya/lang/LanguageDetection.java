@@ -1,6 +1,7 @@
 package com.convaiinnovations.laya.lang;
 
 import com.convaiinnovations.laya.decode.Rounding;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
@@ -109,10 +110,50 @@ public final class LanguageDetection {
      * @param diacriticRate    share of characters that are non-English Latin letters
      * @param nonLatinFraction share of letters outside Latin
      * @param mixedSegment     the line or field that made a mostly English state non-English
+     * @param diagnostic       why, from {@link #analyseExplained}; null otherwise
      */
     public record Analysis(String script, Map<String, Double> scriptProfile, String language,
                            boolean english, boolean languageUndecided, double diacriticRate,
-                           double nonLatinFraction, String mixedSegment) {
+                           double nonLatinFraction, String mixedSegment, Diagnostic diagnostic) {
+
+        /** A detection without a diagnostic. */
+        public Analysis(String script, Map<String, Double> scriptProfile, String language,
+                        boolean english, boolean languageUndecided, double diacriticRate,
+                        double nonLatinFraction, String mixedSegment) {
+            this(script, scriptProfile, language, english, languageUndecided, diacriticRate,
+                    nonLatinFraction, mixedSegment, null);
+        }
+    }
+
+    /**
+     * Why {@link #analyseExplained} reached its verdict. A heuristic reason, not a confidence or
+     * the router's choice of checkpoint, and it holds no input text.
+     *
+     * @param stage  {@code whole_state}, {@code segment} or {@code value}: the read that decided
+     * @param reason the rule that decided, in the reference's words
+     * @param source where a segment or value verdict came from, else null
+     */
+    public record Diagnostic(String stage, String reason, DiagnosticSource source) {
+    }
+
+    /**
+     * The string leaf behind a segment or value verdict.
+     *
+     * @param leafIndex index of the leaf, in the order detection reads them
+     * @param path      map keys ({@link String} or {@link Long}) and list indices ({@link Long})
+     *                  from the root to the leaf; null when a key on the way is a string over 128
+     *                  characters, an integer over 63 bits or of another type
+     * @param line      the line within the leaf, from 1
+     */
+    public record DiagnosticSource(int leafIndex, List<Object> path, int line) {
+    }
+
+    /** The diagnostic as detection fills it in. */
+    private static final class Trace {
+        private String stage = "whole_state";
+        private String reason;
+        private DiagnosticSource source;
+        private int line;
     }
 
     // ------------------------------------------------------------------ state flattening
@@ -128,30 +169,76 @@ public final class LanguageDetection {
      */
     private static List<String> iterText(Object state) {
         List<String> out = new ArrayList<>();
-        collectText(state, 0, out);
+        collectText(state, 0, out, null, null);
         return out;
     }
 
-    private static void collectText(Object state, int depth, List<String> out) {
+    /** The path of each leaf of {@link #iterText}, in the same order; null where unbounded. */
+    private static List<List<Object>> leafPaths(Object state) {
+        List<List<Object>> paths = new ArrayList<>();
+        collectText(state, 0, new ArrayList<>(), paths, List.of());
+        return paths;
+    }
+
+    private static void collectText(Object state, int depth, List<String> out,
+                                    List<List<Object>> paths, List<Object> path) {
         if (depth > MAX_DEPTH || state == null) {
             return;
         }
         if (state instanceof String) {
             out.add((String) state);
+            if (paths != null) {
+                paths.add(path);
+            }
         } else if (state instanceof byte[]) {
             String decoded = decodeUtf8((byte[]) state);
             if (decoded != null) {
                 out.add(decoded);
+                if (paths != null) {
+                    paths.add(path);
+                }
             }
         } else if (state instanceof Map) {
-            for (Object value : ((Map<?, ?>) state).values()) {
-                collectText(value, depth + 1, out);
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) state).entrySet()) {
+                collectText(entry.getValue(), depth + 1, out, paths,
+                        paths == null ? null : extend(path, boundedKey(entry.getKey())));
             }
         } else if (state instanceof List) {
+            long index = 0;
             for (Object value : (List<?>) state) {
-                collectText(value, depth + 1, out);
+                collectText(value, depth + 1, out, paths,
+                        paths == null ? null : extend(path, index++));
             }
         }
+    }
+
+    /** {@code path} with one more step, or null once either is. */
+    private static List<Object> extend(List<Object> path, Object step) {
+        if (path == null || step == null) {
+            return null;
+        }
+        List<Object> longer = new ArrayList<>(path);
+        longer.add(step);
+        return List.copyOf(longer);
+    }
+
+    /**
+     * A map key as a report may carry it, or null: a short string, or an integer of at most 63
+     * bits. Other keys are never stringified.
+     */
+    private static Object boundedKey(Object key) {
+        if (key instanceof String text) {
+            return codePointLength(text) <= 128 ? text : null;
+        }
+        if (key instanceof Long || key instanceof Integer || key instanceof Short
+                || key instanceof Byte) {
+            long value = ((Number) key).longValue();
+            return value == Long.MIN_VALUE ? null : value;
+        }
+        if (key instanceof BigInteger big) {
+            return big.abs().bitLength() <= 63 ? big.longValue() : null;
+        }
+        return null;
     }
 
     /** Strict UTF-8, or null for what the reference catches as {@code UnicodeDecodeError}. */
@@ -648,6 +735,10 @@ public final class LanguageDetection {
      * checkpoint, which is why the evidence is returned and not just the verdict.
      */
     public static LatinProfile latinProfile(String text) {
+        return latinProfile(text, null);
+    }
+
+    private static LatinProfile latinProfile(String text, Trace trace) {
         // U+0130 lowercases to i plus a combining dot, which matches no word list.
         List<String> words = words(pythonLower(substituteIdentifiers(text).replace("\u0130", "i")));
         String lowered = pythonLower(text);
@@ -668,9 +759,11 @@ public final class LanguageDetection {
 
         if (words.size() > 1 && words.size() < 4
                 && intersects(unique, LanguageTables.SHORT_SWEDISH_WORDS)) {
+            explain(trace, "short_swedish");
             return new LatinProfile("sv", 0, diacriticRate, nonEnglish);
         }
         if (words.size() < 4) {
+            explain(trace, "insufficient_words");
             return new LatinProfile(null, 0, diacriticRate, nonEnglish || nordicOverlap);
         }
 
@@ -734,6 +827,7 @@ public final class LanguageDetection {
             language = "en";
         }
         boolean looksNonEnglish = nonEnglish || (language == null && nordicOverlap);
+        explain(trace, language != null ? "language_evidence" : "no_language_evidence");
         return new LatinProfile(language, english, diacriticRate, looksNonEnglish);
     }
 
@@ -896,9 +990,17 @@ public final class LanguageDetection {
      * @return the language and the segment, or null
      */
     static String[] nonEnglishSegment(Object state, int maxChars) {
+        return nonEnglishSegment(state, maxChars, null);
+    }
+
+    private static String[] nonEnglishSegment(Object state, int maxChars, Trace trace) {
         int seen = 0;
+        int index = -1;
         for (String leaf : iterText(state)) {
+            index++;
+            int number = 0;
             for (String line : leaf.split("\n", -1)) {
+                number++;
                 if (seen >= maxChars) {
                     return null;
                 }
@@ -906,6 +1008,12 @@ public final class LanguageDetection {
                 seen += codePointLength(segment);
                 String language = namedProseLanguage(segment);
                 if (language != null) {
+                    if (trace != null) {
+                        trace.stage = "segment";
+                        trace.reason = "named_segment";
+                        trace.source = new DiagnosticSource(index, leafPaths(state).get(index),
+                                number);
+                    }
                     return new String[] {language, UnicodeTables.strip(segment)};
                 }
             }
@@ -922,6 +1030,10 @@ public final class LanguageDetection {
      * because it needs the original state and not only the joined window.
      */
     static Analysis analyseText(String text) {
+        return analyseText(text, null);
+    }
+
+    private static Analysis analyseText(String text, Trace trace) {
         Map<String, Integer> counts = scriptCounts(text);
         Map<String, Double> profile = profileFromCounts(counts);
         String script = scriptFromCounts(counts);
@@ -937,12 +1049,14 @@ public final class LanguageDetection {
             script = dominantNonLatin(profile);
         }
         if ("unknown".equals(script)) {
+            explain(trace, "no_letters");
             return new Analysis("unknown", profile, null, true, true, 0.0, 0.0, null);
         }
         if (!"latin".equals(script)) {
+            explain(trace, "non_latin_script");
             return new Analysis(script, profile, null, false, true, 0.0, nonLatin, null);
         }
-        LatinProfile latin = latinProfile(text);
+        LatinProfile latin = latinProfile(text, trace);
         String language = latin.language();
         // The acronym bar belongs here too, not only in the segment scan. The scan runs only once
         // a state already reads English overall, so a state that is *nothing but* an acronym line
@@ -967,6 +1081,7 @@ public final class LanguageDetection {
             if (shouted(text)) {
                 if (!shoutedEvidence(words(text), language, latin.diacriticRate())) {
                     language = null;
+                    explain(trace, "caps_veto");
                 }
             } else {
                 // Mixed-case text: the segment scan has always held that an acronym is not a
@@ -1002,6 +1117,7 @@ public final class LanguageDetection {
                     String blanked = blankUpperRuns(text);
                     if (!blanked.equals(text)) {
                         language = latinProfile(blanked).language();
+                        explain(trace, "caps_filtered");
                     }
                 }
             }
@@ -1013,6 +1129,9 @@ public final class LanguageDetection {
         // English one.
         boolean undecided = language == null;
         boolean english = "en".equals(language) || (undecided && !latin.looksNonEnglish());
+        if (undecided && !english) {
+            explain(trace, "non_english_markers");
+        }
         return new Analysis("latin", profile, language, english, undecided,
                 Rounding.round4(latin.diacriticRate()), nonLatin, null);
     }
@@ -1052,9 +1171,15 @@ public final class LanguageDetection {
      * earlier field does not consume the budget of the next one.
      */
     static Analysis leafNonEnglish(String leaf) {
+        return leafNonEnglish(leaf, null);
+    }
+
+    private static Analysis leafNonEnglish(String leaf, Trace trace) {
         int bestLetters = -1;
         Analysis best = null;
+        int number = 0;
         for (String line : leaf.split("\n", -1)) {
+            number++;
             // A line this short cannot be selected, so skip it before the slice, the blank check,
             // the code-line scan and a full pass. Each branch below needs four word tokens or
             // NON_LATIN_MIN_LETTERS letters. The word scan matches maximal runs of letters and
@@ -1106,6 +1231,13 @@ public final class LanguageDetection {
             if (letters > bestLetters) {
                 bestLetters = letters;
                 best = detected;
+                if (trace != null) {
+                    trace.line = number;
+                    trace.reason = named ? "named_value"
+                            : !"latin".equals(detected.script())
+                                    && !"unknown".equals(detected.script())
+                                    ? "non_latin_value" : "diacritic_value";
+                }
             }
         }
         return best;
@@ -1121,7 +1253,24 @@ public final class LanguageDetection {
      * value it did not reach is read on its own afterwards.
      */
     public static Analysis analyse(Object state) {
-        Analysis result = analyseText(stateText(state));
+        return analyse(state, null);
+    }
+
+    /**
+     * {@link #analyse} with {@link Analysis#diagnostic} set, as the reference's
+     * {@code analyse(state, explain=True)}. Every other field is the same.
+     */
+    public static Analysis analyseExplained(Object state) {
+        Trace trace = new Trace();
+        Analysis result = analyse(state, trace);
+        return new Analysis(result.script(), result.scriptProfile(), result.language(),
+                result.english(), result.languageUndecided(), result.diacriticRate(),
+                result.nonLatinFraction(), result.mixedSegment(),
+                new Diagnostic(trace.stage, trace.reason, trace.source));
+    }
+
+    private static Analysis analyse(Object state, Trace trace) {
+        Analysis result = analyseText(stateText(state), trace);
         if ("latin".equals(result.script()) && result.english()) {
             // A Portuguese ticket with an English stack trace, error payload or form template
             // reads as English as a whole, because the English part is longer -- yet the part a
@@ -1139,7 +1288,7 @@ public final class LanguageDetection {
             }
             // a single line has no other part to be outvoted by, and was just read whole
             if (leaves.size() > 1 || multiline) {
-                String[] found = nonEnglishSegment(state, MAX_CHARS);
+                String[] found = nonEnglishSegment(state, MAX_CHARS, trace);
                 if (found != null) {
                     result = new Analysis(result.script(), result.scriptProfile(), found[0],
                             false, false, result.diacriticRate(), result.nonLatinFraction(),
@@ -1155,8 +1304,13 @@ public final class LanguageDetection {
         }
         int bestLetters = -1;
         Analysis best = null;
+        int index = -1;
+        int bestIndex = -1;
+        Trace bestLeaf = null;
         for (String leaf : iterText(state)) {
-            Analysis detected = leafNonEnglish(leaf);
+            index++;
+            Trace leafTrace = trace == null ? null : new Trace();
+            Analysis detected = leafNonEnglish(leaf, leafTrace);
             if (detected == null) {
                 continue;
             }
@@ -1164,10 +1318,18 @@ public final class LanguageDetection {
             if (letters > bestLetters) {
                 bestLetters = letters;
                 best = detected;
+                bestIndex = index;
+                bestLeaf = leafTrace;
             }
         }
         if (best == null) {
             return result;
+        }
+        if (trace != null) {
+            trace.stage = "value";
+            trace.reason = bestLeaf.reason;
+            trace.source = new DiagnosticSource(bestIndex, leafPaths(state).get(bestIndex),
+                    bestLeaf.line);
         }
         return new Analysis(result.script(), result.scriptProfile(), best.language(), false,
                 best.languageUndecided(), result.diacriticRate(), result.nonLatinFraction(),
@@ -1180,6 +1342,12 @@ public final class LanguageDetection {
     }
 
     // ------------------------------------------------------------------ small helpers
+
+    private static void explain(Trace trace, String reason) {
+        if (trace != null) {
+            trace.reason = reason;
+        }
+    }
 
     private static String pythonLower(String text) {
         return UnicodeTables.pythonLower(text);

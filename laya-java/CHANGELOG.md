@@ -30,6 +30,14 @@ see [Installing](README.md#installing).
   warns about `temperature_by_options` keys no question can ask for, in the checkpoint's table and
   in each `lang_temperatures` table. `AgentConfig.fromJson` and `fromReader` parse any layout.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
+- SHA-256 digest checks on `Agent.open` (Python's `verify_digests`): pass a map of path to hex
+  digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is
+  read; a mismatch or unsafe path throws `IllegalArgumentException` and a missing file
+  `FileNotFoundException`, with Python's texts. Recorded from Python in `fixtures/digests.json`.
+- Per-checkpoint digests on `Router`: `Router.Builder.sha256Digests`, and the nested
+  `{model: {path: digest}}` form of `LAYA_SHA256_DIGESTS`, as Python's `sha256_digests`. Both
+  factory interfaces gain a `create` overload that receives the map; its default refuses a
+  non-empty one. Recorded from Python in `fixtures/router_digests.json`.
 - `Usage` and truncation reporting, including which question is blamed for a truncation, and
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
@@ -164,6 +172,12 @@ see [Installing](README.md#installing).
   loading still answers the callers already waiting, is never cached, and its session is closed
   after its last user. `RouteDecision.modelName`, `Lease.modelName`, `loadedNames`, `resolve`,
   `Builder.register`, `defaultModel` and `registeredAgents` go with them.
+- `Router.routeBatch`: Python's `route_batch`, one decision per request with `onRoute` for each and
+  no checkpoint loaded. `route` and `routeBatch` take `explain`, which adds
+  `Analysis.diagnostic()` (also from `LanguageDetection.analyseExplained`): the rule that decided
+  and, for a line or field, where it was. `predictBatch` can report what `sortByLength` did through
+  `Router.BatchDiagnostics`, Python's `diagnostics`. Recorded from Python in
+  `fixtures/route_batch.json`.
 - `Shortlist`: cosine ranking over a caller's embedder, with an LRU cache and numpy's tie order.
 - `Shortlist.predictTournament`: elimination rounds over a large choice, a port of
   `predict_tournament`, with no embedder.

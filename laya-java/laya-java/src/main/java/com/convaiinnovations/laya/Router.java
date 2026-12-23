@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -1512,7 +1513,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options) {
         return predictRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang());
+                options == null ? null : options.lang(), Agent::predict);
     }
 
     /**
@@ -1524,7 +1525,138 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions) {
         requireNonNull(decision, "decision");
-        return predictRouted(() -> decision, state, questions, null);
+        return predictRouted(() -> decision, state, questions, null, Agent::predict);
+    }
+
+    /**
+     * Route this state, then scan every window of it on whichever checkpoint wins, instead of
+     * only the first one {@link #predict(Object, Map)} would read.
+     */
+    public LongPrediction predictLong(Object state, Map<String, Question> questions) {
+        return predictLong(state, questions, RouteOptions.none());
+    }
+
+    /** {@link #predictLong(Object, Map)} with per-call routing arguments. */
+    public LongPrediction predictLong(Object state, Map<String, Question> questions,
+            RouteOptions options) {
+        return predictLong(state, questions, options, null, null, "auto", 0);
+    }
+
+    /**
+     * Route exactly as {@link #predict(Object, Map, RouteOptions)} does, then run the routed
+     * agent's {@link Agent#predictLong} in place of its single pass. The language is the
+     * caller's, else the detected one.
+     *
+     * <p>Router hooks wrap the whole route and scan, once. A start hook that answers with
+     * {@code ctx.skip(...)} or rewrites the state or questions wins; {@code ctx.maxLen} and
+     * {@code ctx.headMaxLen} do not reach the scan, which is sized by {@code window}. An error
+     * from the scan always propagates, whatever {@code raiseErrors} says. As in
+     * {@link Agent#predictLong}, the agent's own hooks do not run.
+     *
+     * <p><b>What a hook sees.</b> Hooks are typed for {@link Prediction}, so an end hook is
+     * handed the scan's answers and usage without the windows: {@link Usage#truncated} is true
+     * when any window truncated, and the window count is not visible. In the result, an answer
+     * the hooks left as the same instance keeps its window, and reliability reports a hook
+     * attached are on {@link LongPrediction#reliability()}. Token counts are the hooks'.
+     * {@code windows} is the scan's, and {@code truncatedWindows} too unless a hook changed
+     * {@code truncated}. A call a start hook answered has no windows and {@code windows} 0.
+     *
+     * @param window    state tokens per window, or null for the routed checkpoint's budget
+     * @param stride    token step between windows, or null for half the effective window
+     * @param aggregate {@code "auto"}, the only mode
+     * @param batchSize windows per graph call, or 0 for no explicit cap
+     * @throws IllegalArgumentException for a null state or questions, before routing; and, from
+     *     the scan, for another {@code aggregate} or a window or stride the agent refuses
+     */
+    public LongPrediction predictLong(Object state, Map<String, Question> questions,
+            RouteOptions options, Integer window, Integer stride, String aggregate,
+            int batchSize) {
+        return scanRouted(() -> route(state, questions, options), state, questions,
+                options == null ? null : options.lang(), window, stride, aggregate, batchSize);
+    }
+
+    /** {@link #predictLong(Object, Map)} on an already-made decision. */
+    public LongPrediction predictLong(RouteDecision decision, Object state,
+            Map<String, Question> questions) {
+        return predictLong(decision, state, questions, null, null, "auto", 0);
+    }
+
+    /** The window-sizing {@code predictLong} on an already-made decision. */
+    public LongPrediction predictLong(RouteDecision decision, Object state,
+            Map<String, Question> questions, Integer window, Integer stride, String aggregate,
+            int batchSize) {
+        requireNonNull(decision, "decision");
+        return scanRouted(() -> decision, state, questions, null, window, stride, aggregate,
+                batchSize);
+    }
+
+    /** {@link #predictRouted} with a scan as its pass, and the windows put back afterwards. */
+    private LongPrediction scanRouted(Supplier<RouteDecision> decide, Object state,
+            Map<String, Question> questions, String lang, Integer window, Integer stride,
+            String aggregate, int batchSize) {
+        // What the scan returned; stays null when a start hook answered the call.
+        AtomicReference<LongPrediction> scanned = new AtomicReference<>();
+        Prediction left = predictRouted(decide, state, questions, lang,
+                (agent, text, asked, language) -> {
+                    // Checked here, not before routing: it is the agent's refusal in the
+                    // reference, so hooks see it and a hook that answers never reaches it.
+                    if (!"auto".equals(aggregate)) {
+                        throw new IllegalArgumentException(
+                                "predictLong: only aggregate='auto' is supported");
+                    }
+                    LongPrediction scan = agent.predictLong(text, asked, window, stride,
+                            language, batchSize);
+                    scanned.set(scan);
+                    return hookView(scan, asked.keySet());
+                });
+        return fromHooks(left, scanned.get());
+    }
+
+    /** A scan as hooks typed for {@link Prediction} can see it, in the order asked. */
+    private static Prediction hookView(LongPrediction scan, Set<String> asked) {
+        Map<String, Answer> answers = new LinkedHashMap<>();
+        for (String id : asked) {
+            answers.put(id, scan.answer(id));
+        }
+        LongPrediction.LongUsage usage = scan.usage();
+        return new Prediction(scan.model(), answers,
+                new Usage(usage.inputTokens(), usage.outputTokens(), usage.stateTokens(),
+                        usage.stateTokensDropped(), usage.truncatedWindows() > 0,
+                        usage.truncatedQuestions(), usage.collapsedOptions()));
+    }
+
+    /**
+     * What the hooks left, as a scan result. Answer windows follow the instances the scan
+     * produced. The window count is the scan's whatever usage the hooks left, and 0 only when no
+     * scan ran. The truncation count is the scan's unless a hook changed {@code truncated}.
+     */
+    private static LongPrediction fromHooks(Prediction left, LongPrediction scan) {
+        Map<Answer, LongPrediction.Window> windows = new IdentityHashMap<>();
+        if (scan != null) {
+            scan.answers().values()
+                    .forEach(one -> windows.put(one.answer(), one.window()));
+        }
+        Map<String, LongPrediction.Windowed> answers = new LinkedHashMap<>();
+        left.answers().forEach((id, answer) ->
+                answers.put(id, new LongPrediction.Windowed(answer, windows.get(answer))));
+        Usage usage = left.usage();
+        int truncated = usage.truncated() ? 1 : 0;
+        if (scan != null && usage.truncated() == (scan.usage().truncatedWindows() > 0)) {
+            truncated = scan.usage().truncatedWindows();
+        }
+        return new LongPrediction(left.model(), answers,
+                new LongPrediction.LongUsage(usage.inputTokens(), usage.outputTokens(),
+                        usage.stateTokens(), usage.stateTokensDropped(), truncated,
+                        usage.truncatedQuestions(), usage.collapsedOptions(),
+                        scan == null ? 0 : scan.usage().windows()),
+                left.reliability());
+    }
+
+    /** The inference a routed call runs: one pass, or a scan. */
+    @FunctionalInterface
+    private interface Pass {
+
+        Prediction run(Agent agent, Object state, Map<String, Question> questions, String lang);
     }
 
     /**
@@ -1534,7 +1666,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * {@code on_predict_end}, as it does inside the reference's {@code try}.
      */
     private Prediction predictRouted(Supplier<RouteDecision> decide, Object state,
-            Map<String, Question> questions, String lang) {
+            Map<String, Question> questions, String lang, Pass pass) {
         // Before routing, as the reference does: a malformed call must not cold-load a
         // checkpoint, fire on_load or evict a resident one before it is refused.
         if (state == null) {
@@ -1548,7 +1680,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         if (composed.isEmpty()) {
             RouteDecision decision = decide.get();
             try (Lease lease = lease(decision.model())) {          // unchanged fast path
-                return lease.agent().predict(state, questions, languageFor(decision, lang));
+                return pass.run(lease.agent(), state, questions, languageFor(decision, lang));
             }
         }
         Hooks.Policy policy = hooks.policyFor(HookCall.none());
@@ -1579,7 +1711,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     decision.model().wireName(), this);
             answered = Hooks.around(composed, ctx, policy,
                     (states, asked, maxLen, headMaxLen) -> withoutDefaultHooks(() ->
-                            List.of(held.agent().predict(states.get(0), asked, resolved))));
+                            List.of(pass.run(held.agent(), states.get(0), asked, resolved))));
         }
         if (answered == null || answered.isEmpty()) {
             // Only a hook can cause this, by skipping with no result. Inventing one would report

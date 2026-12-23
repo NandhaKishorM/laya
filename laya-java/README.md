@@ -15,10 +15,10 @@ decoding, `predict`, `predictBatch`, usage and truncation reporting, script and 
 (`lang.LanguageDetection`), the question presets (`Presets`), the checkpoint `Router` with its
 load-and-evict lifecycle, the embedding `Shortlist` with its LRU cache, the email cleaner and
 state builder (`LayaEmail`), the abstention gate (`ConfidenceGate`), scanning a state longer than
-the context window (`predictLong`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
+the context window (`predictLong`, on `Agent` and `Router`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
 and the prediction hooks (`hooks`).
 
-Not implemented yet: the `laya-java-client` HTTP module, Android. `predictLong` dispatches no hook:
+Not implemented yet: the `laya-java-client` HTTP module, Android. `Agent.predictLong` dispatches no hook:
 a scan is sized before a hook could rewrite what is asked, so it stays unhooked until the
 reference's start probe and budget check are ported — see
 [Watching and shaping a call](#watching-and-shaping-a-call) and [Router hooks](#router-hooks). **Not published to
@@ -191,6 +191,13 @@ evidence of English. A deployment whose traffic is known to be English can set
 `defaultCheckpoint(Checkpoint.ENGLISH)`. The *alias* `"default"` is a different thing and still names
 english, as the reference's alias table does: `load("default")` loads english whatever
 `defaultCheckpoint` is set to.
+
+`predictLong` routes the same way and scans every window of the state on the chosen checkpoint
+(see [A state longer than the context window](#a-state-longer-than-the-context-window)):
+
+```java
+LongPrediction scan = router.predictLong(wholeDocument, questions);
+```
 
 `predictBatch` routes many requests and answers them with one load per checkpoint used:
 
@@ -497,12 +504,12 @@ removes one copy of each hook it added — not every copy by identity, which wou
 application had installed before the block, and not a snapshot, which would undo an overlapping
 block and discard anything added inside this one.
 
-`predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
+`Agent.predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
 before any hook could run, and the reference only lets hooks into `predict_long` by way of a start
 probe, a post-chain budget check and two separate "a hook answered the document" paths. None of
 those are ported, and without them a hook that adds one option silently re-truncates every window.
-Window the state yourself and hand the windows to `predictBatch` if you need hooks over a long
-document.
+Window the state yourself and hand the windows to `predictBatch` if you need agent hooks over a
+long document. `Router.predictLong` runs the router's hooks, described below.
 
 There is no `AsyncHook`. It exists in the reference to finish a coroutine from synchronous code,
 and a JVM method call is already synchronous: a hook that wants asynchronous work composes it and
@@ -529,6 +536,14 @@ fires for the forward pass, so a router-level hook and an agent-level hook see d
 Process-wide defaults (`Hooks.setDefaultHooks`) see only the router's pair: the forward pass runs
 without them, as the reference runs it under `_SKIP_DEFAULTS`, so they fire once per request on
 `predict` and `predictBatch` alike.
+
+`Router.predictLong` dispatches the same events, one pair around the whole scan. A start hook
+that answers or rewrites the state or questions wins, and an error from the scan propagates
+whatever `raiseErrors` says. Hooks are typed for `Prediction`, so they see the scan's answers and
+usage without the windows. The result keeps a window on each answer the hooks left as the same
+instance and carries any reliability reports they attached, such as `OptionStabilityHook`'s, on
+`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 only when a start
+hook answered the call.
 
 `Router.predictBatch` dispatches one pair **per request**, as `predict` does, so a start hook can
 rewrite or `skip` a request before it joins a shared forward pass. The order is the reference's:

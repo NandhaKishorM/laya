@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * The runtime: ask several typed questions about one piece of evidence, in one forward pass.
@@ -220,6 +221,20 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /**
+     * {@link #predict(Object, Map, String)} with an abstention threshold; the verdicts are on
+     * {@link Prediction#gate()}.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     hook or forward pass
+     */
+    public Prediction predict(Object state, Map<String, Question> questions, String language,
+                              MinConfidence minConfidence) {
+        return predictBatch(Collections.singletonList(state), questions, language, 0, false,
+                HookCall.none(), minConfidence).get(0);
+    }
+
+    /**
      * Asks every question about every state, one row per (state, question).
      *
      * <p>Length sorting is off, which is the Python runtime's default too. It never changes an
@@ -264,8 +279,26 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
                                          String language, int batchSize, boolean sortByLength,
                                          HookCall call) {
-        return predictBatch(states, questions, language, batchSize, sortByLength, call, null,
-                null);
+        return predictBatch(states, questions, language, batchSize, sortByLength, call,
+                (MinConfidence) null);
+    }
+
+    /**
+     * {@link #predictBatch(List, Map, String, int, boolean, HookCall)} with an abstention
+     * threshold. End hooks see the gated results, including ones a start hook supplied.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     hook or forward pass
+     */
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+                                         String language, int batchSize, boolean sortByLength,
+                                         HookCall call, MinConfidence minConfidence) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
+        requireOpen();
+        return around(states, questions, language, batchSize, sortByLength, call, null, null,
+                gate);
     }
 
     /**
@@ -276,18 +309,32 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
                                   String language, int batchSize, boolean sortByLength,
                                   HookCall call, Integer maxLen, Integer headMaxLen) {
-        // Before any hook: a closed agent cannot answer, and dispatching a start hook that then
-        // watched the call fail would report a prediction that was never going to happen.
+        requireOpen();
+        return around(states, questions, language, batchSize, sortByLength, call, maxLen,
+                headMaxLen, UnaryOperator.identity());
+    }
+
+    /**
+     * Before any hook: a closed agent cannot answer, and dispatching a start hook that then
+     * watched the call fail would report a prediction that was never going to happen.
+     */
+    private void requireOpen() {
         if (closed) {
             throw new IllegalStateException(
                     "this agent is closed; open a new one rather than reusing it");
         }
+    }
+
+    private List<Prediction> around(List<?> states, Map<String, Question> questions,
+                                    String language, int batchSize, boolean sortByLength,
+                                    HookCall call, Integer maxLen, Integer headMaxLen,
+                                    UnaryOperator<List<Prediction>> gate) {
         PredictContext ctx = new PredictContext(states, questions, modelName, this, maxLen,
                 headMaxLen);
         return Hooks.around(hooks.composeFor(call), ctx, hooks.policyFor(call),
                 (hooked, asked, tokens, headTokens) ->
                         infer(hooked, asked, language, batchSize, sortByLength, tokens,
-                                headTokens));
+                                headTokens), gate);
     }
 
     /**
@@ -338,6 +385,8 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             if (entry.getValue() == null) {
                 throw new IllegalArgumentException("question " + entry.getKey() + " is null");
             }
+            // After the start hooks and before any tokenizing, where the reference checks it.
+            entry.getValue().checkOptionOrder(entry.getKey());
         }
         AgentConfig activeConfig = this.config;
         int tokenBudget = maxLen == null ? activeConfig.maxLen() : maxLen;
@@ -464,6 +513,13 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
         if (questions == null) {
             throw new IllegalArgumentException("questions must not be null");
         }
+
+        // Before the scan is sized, as the reference validates.
+        questions.forEach((id, question) -> {
+            if (question != null) {
+                question.checkOptionOrder(id);
+            }
+        });
 
         AgentConfig activeConfig = this.config;
         int maxLen = activeConfig.maxLen();
@@ -636,7 +692,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             // byte-identical, so nothing a caller can read revealed it.
             boolean truncateLeft = state instanceof List;
             SequenceBuilder.Sequence sequence = SequenceBuilder.build(tokenizer, state, question,
-                    maxLen, headMaxLen, null, truncateLeft, stateIds);
+                    maxLen, headMaxLen, question.orderArray(), truncateLeft, stateIds);
             int defined = question.renderOptions().size();
             if (sequence.markers().length != defined) {
                 // Markers sit at absolute positions and the sequence is then cut to `max_len`, so
@@ -673,7 +729,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             int optionCount = sequence.markers().length;
             float[] actionProbabilities = Decoder.actionProbabilities(output.actLogits()[row]);
             answers.put(id, Decoder.decode(questions.get(id), output.logits()[row], optionCount,
-                    actionProbabilities, null, language, activeConfig));
+                    actionProbabilities, questions.get(id).orderArray(), language, activeConfig));
 
             // Every row carries the state, so the state's tokens are counted once per question --
             // which is what the forward pass actually costs.

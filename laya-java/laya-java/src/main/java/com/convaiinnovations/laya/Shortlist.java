@@ -5,6 +5,7 @@ import com.convaiinnovations.laya.sequence.SequenceBuilder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -212,6 +213,7 @@ public final class Shortlist {
         int checked = requirePositive(k, "k");
         Map<String, Question> reduced = new LinkedHashMap<>();
         Map<String, Ranking> meta = new LinkedHashMap<>();
+        Set<String> warned = new HashSet<>();
         for (Map.Entry<String, Question> entry : questions.entrySet()) {
             String id = entry.getKey();
             Question question = entry.getValue();
@@ -231,6 +233,7 @@ public final class Shortlist {
             for (String label : ranking.labels()) {
                 subset.put(label, criteria.get(label));
             }
+            warnDroppedOrder(id, question, subset.size(), warned);
             reduced.put(id, Question.choice(question.instructions(), subset));
         }
         return new Shortlisted(predictor.predict(state, reduced), meta);
@@ -325,6 +328,7 @@ public final class Shortlist {
         }
         Map<String, List<String>> finalists = new LinkedHashMap<>();
         Map<String, Integer> rounds = new LinkedHashMap<>();
+        Set<String> warned = new HashSet<>();
         for (Map.Entry<String, Question> entry : questions.entrySet()) {
             Question question = entry.getValue();
             if (question != null && question.type() == Question.Type.CHOICE) {
@@ -349,7 +353,9 @@ public final class Shortlist {
             }
             Map<String, Question> round = new LinkedHashMap<>();
             for (int i = 0; i < groups.size(); i++) {
-                round.put(Integer.toString(i), cut(questions.get(owners.get(i)), groups.get(i)));
+                Question asked = questions.get(owners.get(i));
+                round.put(Integer.toString(i), cut(asked, groups.get(i)));
+                warnDroppedOrder(owners.get(i), asked, groups.get(i).size(), warned);
             }
             Prediction answered = predictor.predict(state, round);
             Map<String, List<String>> winners = new LinkedHashMap<>();
@@ -377,6 +383,7 @@ public final class Shortlist {
             int played = rounds.get(id);
             if (played > 0) {
                 last.put(id, cut(questions.get(id), entry.getValue()));
+                warnDroppedOrder(id, questions.get(id), entry.getValue().size(), warned);
             }
             meta.put(id, new Bracket(entry.getValue(), questions.get(id).labels().size(), played));
         }
@@ -406,6 +413,22 @@ public final class Shortlist {
             out.add(List.copyOf(labels.subList(from, to)));
         }
         return out;
+    }
+
+    /**
+     * The reference's {@code _drop_stale_order} warning. A narrowed question is rebuilt without
+     * its {@code option_order}, which has one slot per original option; remapping it onto the kept
+     * labels would silently move options between slots.
+     */
+    private static void warnDroppedOrder(String id, Question question, int kept,
+            Set<String> warned) {
+        if (question.optionOrder() != null && warned.add(id)) {
+            System.getLogger(Shortlist.class.getName()).log(System.Logger.Level.WARNING,
+                    "laya.shortlist: question " + PythonJson.repr(id) + ": 'option_order' ("
+                    + question.optionOrder().size() + " slots) was dropped because the label set "
+                    + "was narrowed to " + kept + "; the order no longer fits the kept options and "
+                    + "remapping it onto them would move options between slots.");
+        }
     }
 
     /** The question asked again over these of its labels, in the order given. */

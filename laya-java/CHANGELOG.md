@@ -30,6 +30,12 @@ see [Installing](README.md#installing).
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
   building, collation, answer decoding and calibration.
+- Question-level `option_order`: `Question.withOptionOrder` shows slot `s` the option
+  `order[s]` on `predict`, `predictBatch` and `predictLong`, with probabilities returned in the
+  order the question was defined. A non-permutation is refused with Python's message. The order
+  is part of `Question.spec()`, so `Router` never shares a forward pass across two layouts;
+  `OptionStabilityHook` variants keep it, and a shortlist or tournament that narrows a choice
+  drops it with Python's warning. Pinned in `fixtures/option_order.json`.
 - `ConfidenceGate`: the opt-in abstention gate. Reports three states — `PASSED`, `ABSTAINED`
   and `UNEVALUATED` — because an answer that carried no usable confidence is not a pass, and a
   boolean cannot say so. Reads `answerConfidence` (what temperature scaling fits) and falls back
@@ -53,6 +59,13 @@ see [Installing](README.md#installing).
   neutral text a long document is mostly made of. Ties take the earliest window. Each answer
   carries the `Window` that decided it, because the probability reported is that window's and not
   a calibrated number for the document.
+- `Router.predictLong`: routes as `predict` does, then scans every window on the chosen
+  checkpoint with `Agent.predictLong`, with one pair of router hooks around the whole scan. A
+  start hook that answers or rewrites the call wins, and scan errors propagate whatever
+  `raiseErrors` says. Hooks are typed for `Prediction`, so unlike the reference they do not see
+  the windows or the window count, and `truncated` is a flag rather than a count of windows.
+  Answers the hooks leave untouched keep their window, and reliability reports they attach are
+  on the new `LongPrediction.reliability()`. `windows` is 0 only when a start hook answered.
 - `sequence.WindowPlan`: how a scan over a state longer than one sequence is sized —
   `stateRoom`, `budget` and `batchCap`, ported from `laya.common`. The window is capped at the
   room the questions leave, and at the *smallest* room when several are asked, because a window
@@ -289,9 +302,9 @@ see [Installing](README.md#installing).
   from synchronous code; a JVM method call is already synchronous, so a hook that wants
   asynchronous work composes it and blocks on it in one line. Porting the wrapper would mean
   choosing a future type for every caller and owning a thread pool to await on.
-- Hooks run on `predict` and `predictBatch` only. `Router` does not dispatch them — so
-  `PredictContext` has no `router`/`decision` pair, rather than two fields that are always null
-  — and `predictLong` deliberately does not either. The reference's `predict_long` survives
+- Agent hooks run on `predict` and `predictBatch` only. `PredictContext` has no
+  `router`/`decision` pair, and `Agent.predictLong` deliberately dispatches no hook. The reference's
+  `predict_long` survives
   hooks only by way of a start probe, a post-chain budget check and two separate "a hook
   answered the document" paths, none of which this port has; without them a hook that adds one
   option silently re-truncates every window, and a hook that answers the call leaves `windows`

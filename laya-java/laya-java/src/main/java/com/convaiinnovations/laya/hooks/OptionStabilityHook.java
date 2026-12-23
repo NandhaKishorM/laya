@@ -816,8 +816,14 @@ public final class OptionStabilityHook implements Hook {
             newCriteria.put(s, desc);
             back.put(s, orig);
         }
-        return new VariantQuestion(Question.choice(q.instructions(), newCriteria), newCriteria,
-                Collections.unmodifiableMap(back));
+        Question variant = Question.choice(q.instructions(), newCriteria);
+        // The reference copies the whole definition and replaces the criteria, so an
+        // option_order stays and applies to the variant's own option list.
+        if (q.optionOrder() != null) {
+            variant = variant.withOptionOrder(
+                    q.optionOrder().stream().mapToInt(Integer::intValue).toArray());
+        }
+        return new VariantQuestion(variant, newCriteria, Collections.unmodifiableMap(back));
     }
 
     @SuppressWarnings("unchecked")

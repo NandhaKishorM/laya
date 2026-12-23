@@ -18,10 +18,7 @@ state builder (`LayaEmail`), the abstention gate (`ConfidenceGate`), scanning a 
 the context window (`predictLong`, on `Agent` and `Router`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
 and the prediction hooks (`hooks`).
 
-Not implemented yet: the `laya-java-client` HTTP module, Android. `Agent.predictLong` dispatches no hook:
-a scan is sized before a hook could rewrite what is asked, so it stays unhooked until the
-reference's start probe and budget check are ported — see
-[Watching and shaping a call](#watching-and-shaping-a-call) and [Router hooks](#router-hooks). **Not published to
+Not implemented yet: the `laya-java-client` HTTP module, Android. **Not published to
 Maven Central** — see [Installing](#installing).
 
 ## Where to go next
@@ -467,7 +464,8 @@ long document. Ties go to the earliest window.
 
 The probability on an answer is **the deciding window's**, not a calibrated number for the whole
 document, which is why `window(id)` exists: without it the number has no stated scope. The window
-is absent when the state fitted one window, because then nothing was decided between windows.
+is absent when the state fitted one window, because then nothing was decided between windows. A
+state fits when it is no longer than the room the questions leave, or than an explicit `window`.
 
 `decode` follows the reference rather than tidying after it, and on the multilingual checkpoint
 that means it is **lossy**: `Metaspace` prepends its marker, so `decode(encode("Hello world"))` is
@@ -551,12 +549,12 @@ removes one copy of each hook it added — not every copy by identity, which wou
 application had installed before the block, and not a snapshot, which would undo an overlapping
 block and discard anything added inside this one.
 
-`Agent.predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
-before any hook could run, and the reference only lets hooks into `predict_long` by way of a start
-probe, a post-chain budget check and two separate "a hook answered the document" paths. None of
-those are ported, and without them a hook that adds one option silently re-truncates every window.
-Window the state yourself and hand the windows to `predictBatch` if you need agent hooks over a
-long document. `Router.predictLong` runs the router's hooks, described below.
+`Agent.predictLong` runs the same chain once per document: a start hook sees the windows as
+`ctx.states()`. The scan is sized before any hook runs, so `ctx.skip(...)` takes one result for the
+document (`windows` 0), rewritten states are aggregated with no window named, and a rewritten
+question set or token budget that leaves less room than a window is refused after the call, when the
+hooks have already seen it succeed. An answer an end hook replaced names no window. Per-call hooks
+go in the `HookCall` overload.
 
 There is no `AsyncHook`. It exists in the reference to finish a coroutine from synchronous code,
 and a JVM method call is already synchronous: a hook that wants asynchronous work composes it and
@@ -584,15 +582,15 @@ The agent's own pair still
 fires for the forward pass, so a router-level hook and an agent-level hook see different spans.
 Process-wide defaults (`Hooks.setDefaultHooks`) see only the router's pair: the forward pass runs
 without them, as the reference runs it under `_SKIP_DEFAULTS`, so they fire once per request on
-`predict` and `predictBatch` alike.
+`predict`, `predictLong` and `predictBatch` alike.
 
 `Router.predictLong` dispatches the same events, one pair around the whole scan. A start hook
 that answers or rewrites the state or questions wins, and an error from the scan propagates
 whatever `raiseErrors` says. Hooks are typed for `Prediction`, so they see the scan's answers and
 usage without the windows. The result keeps a window on each answer the hooks left as the same
 instance and carries any reliability reports they attached, such as `OptionStabilityHook`'s, on
-`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 only when a start
-hook answered the call.
+`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 when a start hook,
+the router's or the agent's, answered the call.
 
 `Router.predictBatch` dispatches one pair **per request**, as `predict` does, so a start hook can
 rewrite or `skip` a request before it joins a shared forward pass. The order is the reference's:

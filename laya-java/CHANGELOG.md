@@ -72,13 +72,22 @@ see [Installing](README.md#installing).
   neutral text a long document is mostly made of. Ties take the earliest window. Each answer
   carries the `Window` that decided it, because the probability reported is that window's and not
   a calibrated number for the document.
+- Hooks on `Agent.predictLong`, as the reference runs them: installed, process-wide and, through a
+  new overload taking a `HookCall`, per-call. One pair covers the scan, and a start hook sees the
+  windows as `ctx.states`. A hook that answers gives a result with no window and `windows` 0;
+  rewritten states are aggregated without windows; a rewritten question set or token budget that
+  leaves less room than a window is refused after the call; an end hook's edited answers lose
+  their window. Under `Router.predictLong` the routed agent's hooks now run inside the scan.
+  **Behaviour change:** hooks already installed now fire on `predictLong`, and a state that fits
+  the room the questions leave is answered in one call (`windows` 1) even when it is longer than
+  the default window, which used to scan it.
 - `Router.predictLong`: routes as `predict` does, then scans every window on the chosen
   checkpoint with `Agent.predictLong`, with one pair of router hooks around the whole scan. A
   start hook that answers or rewrites the call wins, and scan errors propagate whatever
   `raiseErrors` says. Hooks are typed for `Prediction`, so unlike the reference they do not see
   the windows or the window count, and `truncated` is a flag rather than a count of windows.
   Answers the hooks leave untouched keep their window, and reliability reports they attach are
-  on the new `LongPrediction.reliability()`. `windows` is 0 only when a start hook answered.
+  on the new `LongPrediction.reliability()`. `windows` is 0 only when no window was scored.
 - Per-call hooks on `Router`: `route`, `predict`, `predictLong` and `predictBatch` take a
   `HookCall`, as Python's `hooks`, `on_predict_start`, `on_predict_end`, `hooks_raise` and
   `hooks_timeout`. Its hooks run after the installed ones, `onRoute` included.
@@ -104,7 +113,7 @@ see [Installing](README.md#installing).
   **process-wide defaults, then installed, then per-call**, which is a contract and not an
   implementation detail — dispatches it, bounds each hook with an optional deadline, serialises
   it behind a lock when asked, and totals usage. `Agent.predict` and `Agent.predictBatch` run
-  it; `Agent.predictLong` deliberately does not, for the reason under *Known limitations*.
+  it, and so does `Agent.predictLong`.
   Everything above is recorded from the reference in `fixtures/hooks.json`, including what a
   start hook sees, what `skip` does to inference, what a throwing hook does under each policy,
   and how a deadline is spelled in the line an overrun reports.
@@ -338,13 +347,6 @@ see [Installing](README.md#installing).
   from synchronous code; a JVM method call is already synchronous, so a hook that wants
   asynchronous work composes it and blocks on it in one line. Porting the wrapper would mean
   choosing a future type for every caller and owning a thread pool to await on.
-- Agent hooks run on `predict` and `predictBatch` only, and `Agent.predictLong` deliberately
-  dispatches no hook. The reference's `predict_long` survives
-  hooks only by way of a start probe, a post-chain budget check and two separate "a hook
-  answered the document" paths, none of which this port has; without them a hook that adds one
-  option silently re-truncates every window, and a hook that answers the call leaves `windows`
-  claiming a scan that never ran. Running hooks there without that machinery would be worse
-  than not running them.
 - `Hooks.withoutDefaultHooks` is a `ThreadLocal` where the reference's `_SKIP_DEFAULTS` is a
   `contextvars.ContextVar`. A `ContextVar` is copied into an asyncio task; a `ThreadLocal` is
   not inherited by a thread started inside the scope. Nothing here dispatches hooks off the

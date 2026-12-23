@@ -26,7 +26,8 @@ public record LongPrediction(String model, Map<String, Windowed> answers, LongUs
                              Map<String, OptionStabilityReport> reliability) {
 
     public LongPrediction {
-        answers = Map.copyOf(answers);
+        // In question order, as the reference's dict is.
+        answers = Collections.unmodifiableMap(new LinkedHashMap<>(answers));
         reliability = reliability == null || reliability.isEmpty()
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(reliability));

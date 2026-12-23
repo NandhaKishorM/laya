@@ -2403,8 +2403,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * <p>Router hooks wrap the whole route and scan, once. A start hook that answers with
      * {@code ctx.skip(...)} or rewrites the state or questions wins; {@code ctx.maxLen} and
      * {@code ctx.headMaxLen} do not reach the scan, which is sized by {@code window}. An error
-     * from the scan always propagates, whatever {@code raiseErrors} says. As in
-     * {@link Agent#predictLong}, the agent's own hooks do not run.
+     * from the scan always propagates, whatever {@code raiseErrors} says. The routed agent's own
+     * hooks run inside the scan, as in {@link Agent#predictLong}; the process-wide ones run once,
+     * around the route and the scan.
      *
      * <p><b>What a hook sees.</b> Hooks are typed for {@link Prediction}, so an end hook is
      * handed the scan's answers and usage without the windows: {@link Usage#truncated} is true
@@ -2412,7 +2413,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * the hooks left as the same instance keeps its window, and reliability reports a hook
      * attached are on {@link LongPrediction#reliability()}. Token counts are the hooks'.
      * {@code windows} is the scan's, and {@code truncatedWindows} too unless a hook changed
-     * {@code truncated}. A call a start hook answered has no windows and {@code windows} 0.
+     * {@code truncated}. A call a start hook answered, the router's or the agent's, has no
+     * windows and {@code windows} 0.
      *
      * @param window    state tokens per window, or null for the routed checkpoint's budget
      * @param stride    token step between windows, or null for half the effective window
@@ -2497,13 +2499,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     private static Prediction hookView(LongPrediction scan, Set<String> asked) {
         Map<String, Answer> answers = new LinkedHashMap<>();
         for (String id : asked) {
-            answers.put(id, scan.answer(id));
+            if (scan.answer(id) != null) {
+                answers.put(id, scan.answer(id));
+            }
         }
+        // The agent's hooks may have left other questions than were asked.
+        scan.answers().forEach((id, one) -> answers.putIfAbsent(id, one.answer()));
         LongPrediction.LongUsage usage = scan.usage();
         return new Prediction(scan.model(), answers,
                 new Usage(usage.inputTokens(), usage.outputTokens(), usage.stateTokens(),
                         usage.stateTokensDropped(), usage.truncatedWindows() > 0,
-                        usage.truncatedQuestions(), usage.collapsedOptions()));
+                        usage.truncatedQuestions(), usage.collapsedOptions()),
+                scan.reliability());
     }
 
     /**

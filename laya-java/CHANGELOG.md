@@ -26,6 +26,10 @@ see [Installing](README.md#installing).
   a state answered in one batched forward pass. Typed answers — `Answer.Choice`, `Answer.Score`,
   `Answer.Noul` — as a sealed interface, so a choice is not a score at the API boundary.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
+- SHA-256 digest checks on `Agent.open` (Python's `verify_digests`): pass a map of path to hex
+  digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is
+  read; a mismatch or unsafe path throws `IllegalArgumentException` and a missing file
+  `FileNotFoundException`, with Python's texts. Recorded from Python in `fixtures/digests.json`.
 - `Usage` and truncation reporting, including which question is blamed for a truncation, and
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence

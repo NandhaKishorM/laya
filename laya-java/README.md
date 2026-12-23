@@ -615,6 +615,32 @@ Question q = Question.choiceOf("What does the customer want?",
 Two options sharing a label are refused there too: a map would have kept only the last, asking a
 question with fewer options than were written.
 
+## Checking a checkpoint's files
+
+Pass the digests you reviewed, and `Agent.open` hashes those files before it reads the config, the
+tokenizer or the graph:
+
+```java
+Map<String, String> digests = new LinkedHashMap<>();
+digests.put("rl_agent_config.json", "<sha256 hex>");
+digests.put("tokenizer/tokenizer.json", "<sha256 hex>");
+digests.put("onnx", "<sha256 hex>");   // laya.onnx in the graph directory
+
+Agent agent = Agent.open(Path.of("./checkpoint"), Path.of("./model"), 0, digests);
+```
+
+Keys are paths relative to the model directory; absolute paths and `..` are refused. `onnx` (or
+`onnx_path`) is the one key that reaches the graph directory, and it names the fused `laya.onnx`
+only: its external data file, and a split export's two graphs, can be listed only when they sit
+under the model directory. A mismatch throws `IllegalArgumentException` and a missing file
+`FileNotFoundException`.
+
+Without a map, every `Agent.open` (the router's included) reads `LAYA_SHA256_DIGESTS`, a JSON
+object of the same shape (the nested per-model form is not supported yet); unset or blank checks
+nothing, and an empty map passed in code masks it.
+The router does not yet take per-checkpoint maps, so the variable applies to every checkpoint it
+opens.
+
 ## Threads
 
 `Agent.open(model, graph)` leaves the thread count to ONNX Runtime, which is what the Python

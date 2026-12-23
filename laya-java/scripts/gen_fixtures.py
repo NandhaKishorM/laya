@@ -5753,6 +5753,155 @@ def _hook_predict_cases():
     return cases
 
 
+def digests():
+    """`verify_digests` outcomes and texts: what an Agent refuses before it loads a checkpoint.
+
+    Needs no checkpoint. Each case lays `files` out in a model directory and `graph` in a separate
+    graph directory, then runs the reference with the graph's `laya.onnx` as `onnx_path`. A file
+    is `[unit, times]`, its content the unit repeated. The model directory is recorded as
+    `{model_dir}`.
+    """
+    import hashlib
+    import tempfile
+
+    from laya.revisions import verify_digests
+
+    files = {
+        "a.bin": ["weights", 1],
+        "sub/b.bin": ["tokenizer", 1],
+        "big.bin": ["0123456789abcdef", 200000],
+        "empty.bin": ["", 0],
+    }
+    graph = {"laya.onnx": ["graph", 1]}
+
+    def sha(spec):
+        return hashlib.sha256((spec[0] * spec[1]).encode("utf-8")).hexdigest()
+
+    a, b, big, empty, g = (sha(spec) for spec in (
+        files["a.bin"], files["sub/b.bin"], files["big.bin"], files["empty.bin"],
+        graph["laya.onnx"]))
+    zero = "0" * 64
+
+    explicit = [
+        ("empty-map", {}),
+        ("match", {"a.bin": a, "sub/b.bin": b, "big.bin": big, "empty.bin": empty}),
+        ("match-uppercase-and-padded", {"a.bin": "\u00a0\t" + a.upper() + "\u3000\n"}),
+        ("match-backslash", {"sub\\b.bin": b}),
+        ("match-dot", {"./a.bin": a}),
+        ("trailing-slash", {"a.bin/": a}),
+        ("trailing-slashes", {"a.bin//": a}),
+        ("trailing-backslash", {"sub\\b.bin\\": b}),
+        ("mismatch", {"a.bin": zero}),
+        ("mismatch-keeps-spelling", {"sub\\b.bin": "  ABC  "}),
+        ("mismatch-blank", {"a.bin": ""}),
+        ("mismatch-second", {"a.bin": a, "big.bin": zero}),
+        ("first-failure-missing", {"gone.bin": zero, "a.bin": zero}),
+        ("first-failure-mismatch", {"a.bin": zero, "gone.bin": zero}),
+        ("missing", {"gone.bin": zero}),
+        ("missing-quote", {"it's.bin": zero}),
+        ("missing-both-quotes", {"it's\".bin": zero}),
+        ("missing-nonprintable", {"caf\u00e9\u00a0\n\U0001f600.bin": zero}),
+        ("missing-unspellable", {"a?b*c": zero}),
+        ("missing-nul", {"a\u0000b": zero}),
+        ("directory", {"sub": zero}),
+        ("directory-dot", {".": zero}),
+        ("trailing-parent", {"sub/..": zero}),
+        ("absolute-posix", {"/etc/passwd": zero}),
+        ("absolute-backslash", {"\\windows\\x": zero}),
+        ("absolute-unc", {"\\\\host\\share\\x": zero}),
+        ("absolute-drive", {"C:/x": zero}),
+        ("absolute-drive-backslash", {"c:\\x": zero}),
+        ("absolute-any-drive-letter", {"\U0001f600:/x": zero}),
+        ("escape-empty", {"": zero}),
+        ("escape-parent", {"..": zero}),
+        ("escape-leading", {"../x": zero}),
+        ("escape-backslash", {"..\\x": zero}),
+        ("escape-middle", {"sub/../../x": zero}),
+        ("escape-even-when-inside", {"sub/../a.bin": a}),
+        ("drive-only", {"C:x": zero}),
+        ("drive-anchored", {"a/b:c": zero}),
+        ("drive-anchored-backslash", {"a\\1:c": zero}),
+        ("drive-anchored-astral", {"a/\U0001f600:c": zero}),
+        ("colon-third", {"ab:c": zero}),
+        ("onnx", {"onnx": g}),
+        ("onnx-path", {"onnx_path": g}),
+        ("onnx-mismatch", {"onnx": zero}),
+        ("onnx-exact-case", {"ONNX": zero}),
+    ]
+    environment = [
+        ("unset", None, None),
+        ("empty", "", None),
+        ("blank", " \t\r\n\u00a0\u3000\x1c ", None),
+        ("empty-object", "{}", None),
+        ("match", ' \u00a0{"a.bin": "%s", "onnx": "%s"}\n' % (a.upper(), g), None),
+        ("mismatch", '{"a.bin": "%s"}' % zero, None),
+        ("duplicate-key-last-wins", '{"a.bin": "%s", "a.bin": "%s"}' % (zero, a), None),
+        ("duplicate-key-keeps-place",
+         '{"gone.bin": "1", "a.bin": "2", "gone.bin": "3"}', None),
+        ("unsafe", '{"../x": "00"}', None),
+        ("value-int", '{"a.bin": 7}', None),
+        ("value-float", '{"a.bin": 1.50}', None),
+        ("value-exponent", '{"a.bin": 1e400}', None),
+        ("value-nan", '{"a.bin": NaN}', None),
+        ("value-true", '{"a.bin": true}', None),
+        ("value-null", '{"a.bin": null}', None),
+        ("value-list", '{"a.bin": ["x", 1]}', None),
+        ("value-object", '{"english": {"a.bin": "%s"}, "a.bin": {"k": null}}' % a, None),
+        ("value-object-mismatch", '{"a.bin": {"k": null}}', None),
+        ("not-a-mapping-list", "[]", None),
+        ("not-a-mapping-string", '"a.bin"', None),
+        ("not-a-mapping-number", "5", None),
+        ("not-a-mapping-null", "null", None),
+        ("unreadable", "{bad", None),
+        ("unreadable-trailing", "{} x", None),
+        ("unreadable-bom", "\ufeff{}", None),
+        ("unreadable-single-quotes", "{'a.bin': '00'}", None),
+        ("unreadable-too-deep", "[", 30000),
+        ("explicit-empty-masks-env", "{bad", {}),
+        ("explicit-wins-over-env", '{"a.bin": "%s"}' % zero, {"a.bin": a}),
+    ]
+    cases = [{"name": name, "expected": expected, "env": None} for name, expected in explicit]
+    for name, raw, extra in environment:
+        case = {"name": "env-" + name, "expected": None, "env": raw}
+        if isinstance(extra, int):
+            case["env_repeat"] = extra
+        elif extra is not None:
+            case["expected"] = extra
+        cases.append(case)
+
+    def write(root, tree):
+        for name, (unit, times) in tree.items():
+            path = os.path.join(root, *name.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write((unit * times).encode("utf-8"))
+
+    saved = os.environ.pop("LAYA_SHA256_DIGESTS", None)
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            model_dir = os.path.join(root, "model")
+            graph_dir = os.path.join(root, "graph")
+            write(model_dir, files)
+            write(graph_dir, graph)
+            for case in cases:
+                os.environ.pop("LAYA_SHA256_DIGESTS", None)
+                if case["env"] is not None:
+                    os.environ["LAYA_SHA256_DIGESTS"] = case["env"] * case.get("env_repeat", 1)
+                try:
+                    verify_digests(model_dir, case["expected"],
+                                   onnx_path=os.path.join(graph_dir, "laya.onnx"))
+                except (ValueError, FileNotFoundError) as exc:
+                    case["error"] = type(exc).__name__
+                    case["message"] = str(exc).replace(model_dir, "{model_dir}")
+                else:
+                    case["error"] = None
+    finally:
+        os.environ.pop("LAYA_SHA256_DIGESTS", None)
+        if saved is not None:
+            os.environ["LAYA_SHA256_DIGESTS"] = saved
+    return {"files": files, "graph": graph, "cases": cases}
+
+
 def calibration_file():
     """`laya.calibrate.apply_calibration_payload` and `apply_binning_map` over the shared
     synthetic corpus in `laya-dotnet/tools/calibration_cases.py`.
@@ -5927,6 +6076,7 @@ def option_stability():
 
 FAMILIES = {
     "calibration_file.json": calibration_file,
+    "digests.json": digests,
     "structured.json": structured,
     "confidence_gate.json": confidence_gate,
     "jev_confidence.json": jev_confidence,

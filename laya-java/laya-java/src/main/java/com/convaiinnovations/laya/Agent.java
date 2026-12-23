@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * The runtime: ask several typed questions about one piece of evidence, in one forward pass.
@@ -86,6 +87,8 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
      *
      * @param modelDirectory holds {@code rl_agent_config.json} and {@code tokenizer/}
      * @param graphDirectory holds {@code laya.onnx}, or {@code encoder.onnx} and {@code head.onnx}
+     * @throws IllegalArgumentException if a digest in {@code LAYA_SHA256_DIGESTS} does not match
+     *     or the variable is refused; see {@link #open(Path, Path, int, Map)}
      */
     public static Agent open(Path modelDirectory, Path graphDirectory) throws IOException {
         // 0 means "let ONNX Runtime choose", which is what the Python runtime does. Pinning one
@@ -96,6 +99,37 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     /** Opens a checkpoint with an explicit intra-op thread count. */
     public static Agent open(Path modelDirectory, Path graphDirectory, int threads)
             throws IOException {
+        return open(modelDirectory, graphDirectory, threads, (Map<String, String>) null);
+    }
+
+    /**
+     * Opens a checkpoint after checking its files against SHA-256 digests, before any of them is
+     * parsed or loaded (Python's {@code expected_sha256}).
+     *
+     * <p>Keys are paths relative to {@code modelDirectory}. The key {@code onnx} (or
+     * {@code onnx_path}) names {@code laya.onnx} in {@code graphDirectory}; it is refused for a
+     * split export. Digests are hex, compared without regard to case or surrounding whitespace.
+     * Files are checked in the map's iteration order, and the first failure is reported.
+     *
+     * @param modelDirectory holds {@code rl_agent_config.json} and {@code tokenizer/}
+     * @param graphDirectory holds {@code laya.onnx}, or {@code encoder.onnx} and {@code head.onnx}
+     * @param threads intra-op threads, or 0 to let ONNX Runtime decide
+     * @param expectedSha256 path to hex digest; null reads the {@code LAYA_SHA256_DIGESTS}
+     *     environment variable (a JSON object) and an empty map checks nothing
+     * @throws java.io.FileNotFoundException if a listed file is absent
+     * @throws IllegalArgumentException if a digest does not match, a path is absolute or leaves
+     *     the model directory, or the environment variable is not a JSON object
+     */
+    public static Agent open(Path modelDirectory, Path graphDirectory, int threads,
+                             Map<String, String> expectedSha256) throws IOException {
+        return open(modelDirectory, graphDirectory, threads, expectedSha256, System::getenv);
+    }
+
+    /** As the public form, reading the environment through {@code environment}, for tests. */
+    static Agent open(Path modelDirectory, Path graphDirectory, int threads,
+                      Map<String, String> expectedSha256, Function<String, String> environment)
+            throws IOException {
+        Digests.verify(modelDirectory, expectedSha256, graphDirectory, environment);
         Path name = modelDirectory.getFileName();
         return using(Tokenizer.fromModelDirectory(modelDirectory),
                 AgentConfig.fromModelDirectory(modelDirectory),

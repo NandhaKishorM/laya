@@ -30,6 +30,11 @@ see [Installing](README.md#installing).
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
   building, collation, answer decoding and calibration.
+- `MinConfidence`, Python's `min_confidence`: one threshold or one per option-count bucket, taken
+  by `predict` and `predictBatch` on `Agent` and `Router`. The verdicts are on the new
+  `Prediction.gate()`, end hooks see them, and a refused value fails before any hook or forward
+  pass. `Decisions.decide` hands its threshold to an `Agent` or `Router`, so their end hooks see
+  it too. A refused NaN or infinity is now spelled `nan` / `inf`, as Python spells it.
 - Question-level `option_order`: `Question.withOptionOrder` shows slot `s` the option
   `order[s]` on `predict`, `predictBatch` and `predictLong`, with probabilities returned in the
   order the question was defined. A non-permutation is refused with Python's message. The order

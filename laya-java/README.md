@@ -346,6 +346,21 @@ AgentConfig cfg = AgentConfig.fromModelDirectory(Path.of("./checkpoint"));
 
 ## Abstaining on a low-confidence answer
 
+Pass a `MinConfidence` to `predict` or `predictBatch`, on an `Agent` or a `Router`, and read the
+verdicts from `Prediction.gate()`. End hooks see the same report.
+
+```java
+var p = agent.predict(ticket, questions, null, MinConfidence.of(0.8));
+var p2 = router.predict(ticket, questions, Router.RouteOptions.none(),
+        MinConfidence.of(Map.of("choice:3-5", 0.6, "default", 0.8)));
+p.gate().ifPresent(report -> report.forEach((id, v) -> { /* v.abstention(), v.threshold() */ }));
+```
+
+A verdict belongs to the answer it judged. An end hook that rebuilds a `Prediction` passes
+`gate()` on to keep it; a replaced answer drops its own. `predictLong` takes no threshold.
+
+The gate can also be applied to answers you already have:
+
 ```java
 var gated = ConfidenceGate.apply(prediction.answers(), 0.8);   // null = no gate at all
 gated.ifPresent(report -> report.forEach((id, v) -> {

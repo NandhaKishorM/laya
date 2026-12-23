@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.locks.Lock;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * Composing, dispatching and bounding hooks — the parts of {@code laya.hooks} that are not a type.
@@ -726,6 +727,17 @@ public final class Hooks {
      */
     public static List<Prediction> around(List<? extends Hook> hooks, PredictContext ctx,
                                           Policy policy, Inference inference) {
+        return around(hooks, ctx, policy, inference, UnaryOperator.identity());
+    }
+
+    /**
+     * {@link #around(List, PredictContext, Policy, Inference)} with a last step over the results,
+     * run after usage is totalled and before {@code on_predict_end}, on the failure path too. It
+     * is where the reference applies {@code min_confidence}, and it must not throw.
+     */
+    public static List<Prediction> around(List<? extends Hook> hooks, PredictContext ctx,
+                                          Policy policy, Inference inference,
+                                          UnaryOperator<List<Prediction>> beforeEnd) {
         Throwable raised = null;
         try {
             dispatch(hooks, Event.PREDICT_START, ctx, policy);
@@ -752,6 +764,7 @@ public final class Hooks {
         ctx.elapsedMs((System.nanoTime() - ctx.startedAt()) / 1_000_000.0);
         if (ctx.results() != null) {
             ctx.usage(aggregateUsage(ctx.results()));
+            ctx.results(beforeEnd.apply(ctx.results()));
         }
         try {
             dispatch(hooks, Event.PREDICT_END, ctx, policy);
@@ -829,6 +842,17 @@ public final class Hooks {
      */
     public static void aroundGroup(List<? extends Hook> hooks, List<PredictContext> contexts,
                                    Policy policy, Consumer<List<PredictContext>> inference) {
+        aroundGroup(hooks, contexts, policy, inference, UnaryOperator.identity());
+    }
+
+    /**
+     * {@link #aroundGroup(List, List, Policy, Consumer)} with a last step over each context's
+     * results, run before any end event. On the failure path it therefore precedes
+     * {@code on_error}, as the reference's batch path gates. It must not throw.
+     */
+    public static void aroundGroup(List<? extends Hook> hooks, List<PredictContext> contexts,
+                                   Policy policy, Consumer<List<PredictContext>> inference,
+                                   UnaryOperator<List<Prediction>> beforeEnd) {
         List<PredictContext> started = new ArrayList<>(contexts.size());
         Throwable raised = null;
         try {
@@ -863,6 +887,11 @@ public final class Hooks {
             raised = problem;
         }
 
+        for (PredictContext ctx : started) {
+            if (ctx.results() != null) {
+                ctx.results(beforeEnd.apply(ctx.results()));
+            }
+        }
         double now = System.nanoTime();
         for (PredictContext ctx : started) {
             ctx.elapsedMs((now - ctx.startedAt()) / 1_000_000.0);

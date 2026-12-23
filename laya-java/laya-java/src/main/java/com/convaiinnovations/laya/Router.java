@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /**
  * Decides which laya checkpoint a request should go to. A port of {@code laya.router}.
@@ -1513,7 +1514,29 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options) {
         return predictRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), Agent::predict);
+                options == null ? null : options.lang(), Agent::predict, null);
+    }
+
+    /**
+     * {@link #predict(Object, Map, RouteOptions)} with an abstention threshold; the verdicts are
+     * on {@link Prediction#gate()}. End hooks see the gated result.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     routing, hook or forward pass
+     */
+    public Prediction predict(Object state, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence) {
+        return predictRouted(() -> route(state, questions, options), state, questions,
+                options == null ? null : options.lang(), Agent::predict, minConfidence);
+    }
+
+    /** {@link #predict(RouteDecision, Object, Map)} with an abstention threshold. */
+    public Prediction predict(RouteDecision decision, Object state,
+            Map<String, Question> questions, MinConfidence minConfidence) {
+        requireNonNull(decision, "decision");
+        return predictRouted(() -> decision, state, questions, null, Agent::predict,
+                minConfidence);
     }
 
     /**
@@ -1525,7 +1548,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions) {
         requireNonNull(decision, "decision");
-        return predictRouted(() -> decision, state, questions, null, Agent::predict);
+        return predictRouted(() -> decision, state, questions, null, Agent::predict, null);
     }
 
     /**
@@ -1608,7 +1631,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                             language, batchSize);
                     scanned.set(scan);
                     return hookView(scan, asked.keySet());
-                });
+                }, null);
         return fromHooks(left, scanned.get());
     }
 
@@ -1666,7 +1689,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * {@code on_predict_end}, as it does inside the reference's {@code try}.
      */
     private Prediction predictRouted(Supplier<RouteDecision> decide, Object state,
-            Map<String, Question> questions, String lang, Pass pass) {
+            Map<String, Question> questions, String lang, Pass pass, MinConfidence minConfidence) {
         // Before routing, as the reference does: a malformed call must not cold-load a
         // checkpoint, fire on_load or evict a resident one before it is refused.
         if (state == null) {
@@ -1676,11 +1699,13 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         if (questions == null) {
             throw new IllegalArgumentException("questions must not be null");
         }
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
         List<Hook> composed = hooks.composeFor(HookCall.none());
         if (composed.isEmpty()) {
             RouteDecision decision = decide.get();
             try (Lease lease = lease(decision.model())) {          // unchanged fast path
-                return pass.run(lease.agent(), state, questions, languageFor(decision, lang));
+                return gate.apply(Collections.singletonList(pass.run(lease.agent(), state,
+                        questions, languageFor(decision, lang)))).get(0);
             }
         }
         Hooks.Policy policy = hooks.policyFor(HookCall.none());
@@ -1711,7 +1736,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     decision.model().wireName(), this);
             answered = Hooks.around(composed, ctx, policy,
                     (states, asked, maxLen, headMaxLen) -> withoutDefaultHooks(() ->
-                            List.of(pass.run(held.agent(), states.get(0), asked, resolved))));
+                            List.of(pass.run(held.agent(), states.get(0), asked, resolved))),
+                    gate);
         }
         if (answered == null || answered.isEmpty()) {
             // Only a hook can cause this, by skipping with no result. Inventing one would report
@@ -1759,12 +1785,24 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     /** {@link #predictBatch(List, Map)} with the same routing options on every state. */
     public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
             RouteOptions options) {
+        return predictBatch(states, questions, options, null);
+    }
+
+    /**
+     * {@link #predictBatch(List, Map, RouteOptions)} with an abstention threshold.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     */
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        MinConfidence.gating(minConfidence);
         requireNonNull(states, "states");
         List<Request> requests = new ArrayList<>(states.size());
         for (Object state : states) {
             requests.add(new Request(state, questions, options, null, null));
         }
-        return predictBatch(requests);
+        return predictBatch(requests, 0, false, minConfidence);
     }
 
     /** {@link #predictBatch(List, int, boolean)} with every state at once and no sorting. */
@@ -1796,6 +1834,22 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public List<Prediction> predictBatch(List<Request> requests, int batchSize,
             boolean sortByLength) {
+        return predictBatch(requests, batchSize, sortByLength, null);
+    }
+
+    /**
+     * {@link #predictBatch(List, int, boolean)} with one abstention threshold for every request;
+     * the verdicts are on each {@link Prediction#gate()}. End hooks see gated results, and so
+     * does {@code on_error} for the requests of a failed checkpoint that already had one.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     routing, hook or forward pass
+     */
+    public List<Prediction> predictBatch(List<Request> requests, int batchSize,
+            boolean sortByLength, MinConfidence minConfidence) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
         requireNonNull(requests, "requests");
         if (batchSize < 0) {
             throw new IllegalArgumentException("batchSize must be 0 or positive, got " + batchSize);
@@ -1853,7 +1907,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     indexOf.put(ctx, i);
                 }
                 Hooks.aroundGroup(composed, contexts, policy, pending -> answer(held.agent(),
-                        pending, indexOf, requests, decisions, batchSize, sortByLength));
+                        pending, indexOf, requests, decisions, batchSize, sortByLength), gate);
             }
             for (PredictContext ctx : contexts) {
                 int i = indexOf.get(ctx);

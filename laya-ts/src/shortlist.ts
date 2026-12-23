@@ -458,9 +458,10 @@ export function cachedEmbedFn(embedFn: EmbedFn, maxsize: number = DEFAULT_SHORTL
     if (missing.length > 0) {
       const fresh = await embeddings(embedFn, missing);
 
-      // Validate dimensions of all returned rows before caching any
-      const heldDim = rowsByText.size > 0 ? rowsByText.values().next().value?.length : undefined;
-      checkDimensions(fresh, heldDim);
+      // After a clear, only this call's hits belong to the same generation as its misses.
+      // Otherwise also check rows populated by concurrent calls while we were awaiting.
+      const reference = generation === genAtStart ? rowsByText : found;
+      checkDimensions(fresh, reference.values().next().value?.length);
 
       for (let i = 0; i < missing.length; i++) {
         found.set(missing[i], fresh[i]);

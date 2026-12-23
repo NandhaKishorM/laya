@@ -26,6 +26,8 @@ goldens: 0.5.12).
   digests (a nested `LAYA_SHA256_DIGESTS` entry is picked up), and automatic routing never picks one. `Attach` of an unknown name
   registers it with no source. A refused call leaves the router unchanged, a changed source unloads the resident engine, and
   `Unregister` waits for a build in flight (builds now run outside the router lock, one at a time, like Python's `_loading`).
+  Re-registering or unregistering a name while it is loading keeps the old build out of the cache: only the callers already waiting
+  get it, and it is disposed when their calls end (one handed out by `Load` is the caller's: `Unload()` and `Dispose` dispose it if it is still referenced).
   `OnEvict` fires as in Python. Texts are Python's. `RouteDecision` is now a record with a `Name`; `Model` still works for the
   built-in checkpoints (throws for a registered name), as does the `LayaCheckpoint` constructor and `Deconstruct`. `Preload` sizes
   `MaxLoaded` by the union of the names and the resident ones, as Python does.

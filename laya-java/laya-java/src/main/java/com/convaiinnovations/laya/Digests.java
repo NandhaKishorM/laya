@@ -11,10 +11,17 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * SHA-256 checks of a checkpoint's files, ported from {@code verify_digests} in
@@ -61,14 +68,67 @@ final class Digests {
                         + ": no such file under " + modelDirectory);
             }
             String got = sha256(path);
-            // Python's str(want): a string as itself, any other JSON value as its repr.
-            String text = want instanceof String s ? s : PythonJson.repr(want);
+            String text = text(want);
             if (!got.equals(UnicodeTables.strip(text).toLowerCase(Locale.ROOT))) {
                 throw new IllegalArgumentException("laya: SHA-256 mismatch for " + rel
                         + ": expected " + text + ", got " + got + ". The artifact does not match "
                         + "the reviewed digest; refusing to load it.");
             }
         }
+    }
+
+    /**
+     * Python's {@code Router._digests_from_env}: the per-checkpoint maps a nested
+     * {@value #ENV} ({@code {model: {path: digest}}}) names, plus an empty map for every other
+     * name in {@code models}, which keeps {@link #verify} from reading the nested object as a map
+     * of files. Empty for the flat form, which {@code verify} applies itself, and for a value
+     * that is unset or no JSON object, which {@code verify} reports.
+     *
+     * @throws IllegalArgumentException for a value mixing the two forms, or an unknown name
+     */
+    static Map<String, Map<String, String>> perModel(Function<String, String> environment,
+            Collection<String> models, UnaryOperator<String> resolve) {
+        Map<String, Map<String, String>> out = new LinkedHashMap<>();
+        String value = environment.apply(ENV);
+        String raw = value == null ? "" : UnicodeTables.strip(value);
+        if (raw.isEmpty()) {
+            return out;
+        }
+        Object data;
+        try {
+            data = Json.parsePython(raw);
+        } catch (Json.JsonException unreadable) {
+            return out;
+        }
+        if (!(data instanceof Map<?, ?> object) || object.isEmpty()
+                || object.values().stream().allMatch(v -> v instanceof String)) {
+            return out;
+        }
+        if (!object.values().stream().allMatch(v -> v instanceof Map)) {
+            List<String> keys = new ArrayList<>();
+            object.keySet().forEach(k -> keys.add((String) k));
+            // Python sorts strings by code point, not by UTF-16 unit.
+            keys.sort((a, b) -> Arrays.compare(a.codePoints().toArray(),
+                    b.codePoints().toArray()));
+            throw new IllegalArgumentException(ENV + " must be either {artifact: digest} for every"
+                    + " checkpoint or {model: {artifact: digest}} per checkpoint; "
+                    + PythonJson.repr((Object) keys)
+                    + " mixes the two or holds a value that is neither");
+        }
+        object.forEach((model, files) -> {
+            Map<String, String> entry = new LinkedHashMap<>();
+            ((Map<?, ?>) files).forEach((path, want) -> entry.put((String) path, text(want)));
+            out.put(resolve.apply((String) model), Collections.unmodifiableMap(entry));
+        });
+        for (String model : models) {
+            out.putIfAbsent(resolve.apply(model), Map.of());
+        }
+        return out;
+    }
+
+    /** Python's {@code str(want)}: a string as itself, any other JSON value as its repr. */
+    private static String text(Object want) {
+        return want instanceof String s ? s : PythonJson.repr(want);
     }
 
     @SuppressWarnings("unchecked")

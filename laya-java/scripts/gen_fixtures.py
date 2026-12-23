@@ -6159,6 +6159,133 @@ def digests():
     return {"files": files, "graph": graph, "cases": cases}
 
 
+def router_digests():
+    """Which `expected_sha256` a `Router` builds each checkpoint with.
+
+    Needs no checkpoint: `laya.agent` is replaced by a stub that records the keyword. Each case
+    gives the environment value, the constructor's `models` and `sha256_digests`, and a list of
+    steps run on the router; a `load` step records the map its build received, null for none.
+    """
+    import types
+    from unittest import mock
+
+    from laya.router import Router
+
+    built = []
+
+    class Recorder:
+        def __init__(self, repo, **kwargs):
+            expected = kwargs.get("expected_sha256")
+            # Java holds each digest as Python reads it, `str(want)`.
+            built.append(None if expected is None else {k: str(v) for k, v in expected.items()})
+
+    stub = types.ModuleType("laya.agent")
+    stub.Agent = Recorder
+
+    a, b, c = "a" * 64, "b" * 64, "c" * 64
+    flat = json.dumps({"model.safetensors": a})
+    nested = json.dumps({"english": {"model.safetensors": a},
+                         "multilingual": {"model.safetensors": b, "tokenizer.json": c}})
+    every = [["load", "english"], ["load", "multilingual"], ["load", "typed-decisions"]]
+    papers = [["register", "papers", "/p"], ["load", "papers"]]
+
+    cases = []
+
+    def case(name, env=None, models=None, digests=None, steps=()):
+        cases.append({"name": name, "env": env, "models": models or {}, "digests": digests,
+                      "steps": [{"step": list(step)} for step in steps]})
+
+    case("unconfigured", steps=every)
+    for name, env in [("unset-empty", ""), ("blank", " \t\n\u00a0\u3000 "), ("unparseable", "{not json"),
+                      ("list", "[]"), ("string", '"digests"'), ("number", "7"), ("empty-object", "{}"),
+                      ("flat", flat)]:
+        case("env-" + name, env=env, steps=every + papers)
+    case("env-nested", env=nested, models={"papers": "/p"}, steps=every + [["load", "papers"]])
+    case("env-nested-padded", env="\u00a0" + nested + "\u3000", steps=every)
+    case("env-nested-aliases", env=json.dumps({" EN ": {"x": a}, "ml": {"y": b}}), steps=every)
+    case("env-nested-alias-collision", env=json.dumps({"en": {"x": a}, "english": {"y": b}}), steps=every)
+    case("env-nested-duplicate-key", env='{"english": {"x": "1"}, "english": {"y": "2"}}', steps=every)
+    case("env-nested-empty-entry", env=json.dumps({"english": {}}), steps=every)
+    case("env-nested-values", env=json.dumps({"english": {"i": 5, "f": 1.5, "n": None, "t": True,
+                                                          "l": ["x"], "o": {"k": "v"}}}),
+         steps=[["load", "english"]])
+    case("env-nested-registered-name", env=json.dumps({"Papers": {"x": a}}), models={"papers": "/p"},
+         steps=[["load", "papers"]])
+    case("env-mixed", env=json.dumps({"model.safetensors": a, "english": {"x": a}}))
+    case("env-neither", env=json.dumps({"b": 1, "a": 2}))
+    case("env-neither-list", env=json.dumps({"english": ["x"]}))
+    case("env-mixed-code-point-order", env=json.dumps({"\uffff": "x", "\U0001f600": {}, "B": 1, "a": 1}))
+    case("env-unknown-name", env=json.dumps({"engligh": {"x": a}}))
+    case("env-unknown-before-argument", env=json.dumps({"engligh": {"x": a}}), digests={"nope": {}})
+    case("argument-only", digests={"english": {"x": a}, "multilingual": None, "typed": {}}, steps=every)
+    case("argument-aliases-last-wins", digests={"en": {"x": a}, "english": {"y": b}}, steps=every)
+    case("argument-registered", models={"papers": "/p"}, digests={" PAPERS ": {"x": a}},
+         steps=[["load", "papers"]])
+    case("argument-unknown", digests={"papers": {"x": a}})
+    case("argument-replaces-env-entry", env=nested, digests={"multilingual": {"z": c}}, steps=every)
+    case("argument-none-masks-env-entry", env=nested, digests={"english": None}, steps=every)
+    case("argument-over-flat-env", env=flat, digests={"english": {"x": b}, "multilingual": None},
+         steps=every)
+    case("register-nested-unnamed", env=nested, steps=papers)
+    case("register-nested-later", steps=[["env", nested], ["register", "papers", "/p"], ["load", "papers"],
+                                         ["load", "english"]])
+    case("register-keeps-entry", models={"papers": "/p"}, digests={"papers": {"x": a}},
+         steps=[["env", nested], ["register", "papers", "/q"], ["load", "papers"]])
+    case("register-keeps-env-entry", env=json.dumps({"papers": {"x": a}}), models={"papers": "/p"},
+         steps=[["env", ""], ["register", "papers", "/q"], ["load", "papers"]])
+    case("unregister-drops-argument", models={"papers": "/p"}, digests={"papers": {"x": a}},
+         steps=[["unregister", "papers"]] + papers)
+    case("unregister-rereads-env", env=json.dumps({"english": {}}), models={"papers": "/p"},
+         digests={"papers": {"x": a}}, steps=[["unregister", "papers"]] + papers)
+    case("register-refused-mixed", models={"papers": "/p"},
+         steps=[["env", '{"a": "x", "b": {}}'], ["register", "tone", "/t"], ["load", "tone"],
+                ["register", "papers", "/q"], ["env", ""], ["load", "papers"]])
+    case("register-unknown-env-name", steps=[["env", json.dumps({"engligh": {}})],
+                                             ["register", "papers", "/p"], ["load", "papers"]])
+
+    saved = os.environ.get("LAYA_SHA256_DIGESTS")
+
+    def set_env(value):
+        if value is None:
+            os.environ.pop("LAYA_SHA256_DIGESTS", None)
+        else:
+            os.environ["LAYA_SHA256_DIGESTS"] = value
+
+    def attempt(record, action):
+        try:
+            action()
+        except ValueError as exc:
+            record["message"] = str(exc)
+
+    try:
+        with mock.patch.dict(sys.modules, {"laya.agent": stub}):
+            for entry in cases:
+                set_env(entry["env"])
+                made = {}
+                attempt(entry, lambda: made.setdefault("router", Router(
+                    models=entry["models"], sha256_digests=entry["digests"], max_loaded=8,
+                    vega=False)))
+                if "router" not in made:
+                    continue
+                router = made["router"]
+                for record in entry["steps"]:
+                    step = record["step"]
+                    if step[0] == "env":
+                        set_env(step[1])
+                    elif step[0] == "register":
+                        attempt(record, lambda: router.register(step[1], step[2]))
+                    elif step[0] == "unregister":
+                        router.unregister(step[1])
+                    else:
+                        del built[:]
+                        attempt(record, lambda: router.load(step[1]))
+                        if "message" not in record:
+                            record["expected"] = built[0]
+    finally:
+        set_env(saved)
+    return {"cases": cases}
+
+
 def calibration_file():
     """`laya.calibrate.apply_calibration_payload` and `apply_binning_map` over the shared
     synthetic corpus in `laya-dotnet/tools/calibration_cases.py`.
@@ -6334,6 +6461,7 @@ def option_stability():
 FAMILIES = {
     "calibration_file.json": calibration_file,
     "digests.json": digests,
+    "router_digests.json": router_digests,
     "structured.json": structured,
     "confidence_gate.json": confidence_gate,
     "jev_confidence.json": jev_confidence,

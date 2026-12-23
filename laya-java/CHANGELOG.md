@@ -30,6 +30,10 @@ see [Installing](README.md#installing).
   digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is
   read; a mismatch or unsafe path throws `IllegalArgumentException` and a missing file
   `FileNotFoundException`, with Python's texts. Recorded from Python in `fixtures/digests.json`.
+- Per-checkpoint digests on `Router`: `Router.Builder.sha256Digests`, and the nested
+  `{model: {path: digest}}` form of `LAYA_SHA256_DIGESTS`, as Python's `sha256_digests`. Both
+  factory interfaces gain a `create` overload that receives the map; its default refuses a
+  non-empty one. Recorded from Python in `fixtures/router_digests.json`.
 - `Usage` and truncation reporting, including which question is blamed for a truncation, and
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence

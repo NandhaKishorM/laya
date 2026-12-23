@@ -28,6 +28,7 @@ import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
@@ -271,6 +272,24 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
 
         /** Build the agent for {@code checkpoint}. */
         Agent create(Checkpoint checkpoint) throws IOException;
+
+        /**
+         * Build the agent for {@code checkpoint}, checking its files against
+         * {@code expectedSha256} before anything is loaded. The router calls this form.
+         *
+         * <p>{@code expectedSha256} is what {@link Agent#open(Path, Path, int, Map)} takes: null
+         * when the router has no entry for the checkpoint, and empty to check nothing, not even
+         * {@code LAYA_SHA256_DIGESTS}. A factory that uses digests overrides this and passes the
+         * map on. The default calls {@link #create(Checkpoint)} and refuses a non-empty map,
+         * which it has no way to check.
+         *
+         * @throws IllegalStateException from the default, for a non-empty map
+         */
+        default Agent create(Checkpoint checkpoint, Map<String, String> expectedSha256)
+                throws IOException {
+            refuseUnchecked(checkpoint.wireName(), expectedSha256);
+            return create(checkpoint);
+        }
     }
 
     /**
@@ -285,9 +304,45 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
 
         /** Build the agent registered as {@code name}, from {@code source}. */
         Agent create(String name, ModelSpec source) throws IOException;
+
+        /**
+         * {@link #create(String, ModelSpec)} with the digests to check, on the terms of
+         * {@link AgentFactory#create(Checkpoint, Map)}.
+         *
+         * @throws IllegalStateException from the default, for a non-empty map
+         */
+        default Agent create(String name, ModelSpec source, Map<String, String> expectedSha256)
+                throws IOException {
+            refuseUnchecked(name, expectedSha256);
+            return create(name, source);
+        }
     }
 
-    private static Agent openLocal(String name, ModelSpec source) throws IOException {
+    private static void refuseUnchecked(String name, Map<String, String> expectedSha256) {
+        if (expectedSha256 != null && !expectedSha256.isEmpty()) {
+            throw new IllegalStateException("the agent factory for " + name + " does not check"
+                    + " SHA-256 digests; override create(..., expectedSha256) to pass them to"
+                    + " Agent.open, or remove this checkpoint's digests");
+        }
+    }
+
+    /** The default {@link RegisteredAgentFactory}: a local directory, its digests checked. */
+    private static final class LocalDirectory implements RegisteredAgentFactory {
+
+        @Override
+        public Agent create(String name, ModelSpec source) throws IOException {
+            return create(name, source, null);
+        }
+
+        @Override
+        public Agent create(String name, ModelSpec source, Map<String, String> expectedSha256)
+                throws IOException {
+            return openLocal(source, expectedSha256);
+        }
+    }
+
+    private static Agent openLocal(ModelSpec source, Map<String, String> expectedSha256)
+            throws IOException {
         Path directory = source.repo() == null ? null : Path.of(source.repo());
         if (directory != null && source.subfolder() != null) {
             directory = directory.resolve(source.subfolder());
@@ -297,7 +352,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     + " not download from the hub; give Router.builder().registeredAgents(factory)"
                     + " a factory that does.");
         }
-        return Agent.open(directory, directory);
+        return Agent.open(directory, directory, 0, expectedSha256);
     }
 
     /**
@@ -434,6 +489,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         private volatile boolean retired;
         /** The registration as it was when this build was queued. */
         private final Source source;
+        /** The digest entry at that time, or null. */
+        private final Map<String, String> expectedSha256;
         /** The retired build of the same name this one runs after, or null. */
         private InFlight previous;
         private Slot slot;
@@ -441,8 +498,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         /** Joiners that came through {@link Router#load}, which never gives a lease back. */
         private int handOuts;
 
-        private InFlight(Source source) {
+        private InFlight(Source source, Map<String, String> expectedSha256) {
             this.source = source;
+            this.expectedSha256 = expectedSha256;
         }
     }
 
@@ -540,6 +598,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     private final Map<String, Source> models = new LinkedHashMap<>();
     /** Guarded by lock. */
     private final Map<String, String> descriptions = new LinkedHashMap<>();
+    /** Each checkpoint's own digest map; no entry leaves the environment's. Guarded by lock. */
+    private final Map<String, Map<String, String>> digests = new LinkedHashMap<>();
+    private final Function<String, String> environment;
     /** The built-ins as constructed: these go to {@link #agents}, anything else is registered. */
     private final Map<Checkpoint, ModelSpec> builtInSpecs;
     private final RegisteredAgentFactory registeredAgents;
@@ -580,6 +641,11 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 new Source(spec, !builder.standaloneRepos
                         || builder.overrides.containsKey(checkpoint))));
         builder.registrations.forEach(this::add);
+        this.environment = builder.environment;
+        digests.putAll(Digests.perModel(environment, models.keySet(), this::resolve));
+        Map<String, Map<String, String>> given = new LinkedHashMap<>();
+        builder.sha256Digests.forEach((name, files) -> given.put(resolve(name), files));
+        digests.putAll(given);
         this.registeredAgents = builder.registeredAgents;
         this.defaultName = resolve(builder.defaultName);
         this.autoTaskDetection = builder.autoTaskDetection;
@@ -604,7 +670,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         private final Map<Checkpoint, ModelSpec> overrides = new LinkedHashMap<>();
         /** In the order given; validated by {@link #build}. */
         private final Map<String, Source> registrations = new LinkedHashMap<>();
-        private RegisteredAgentFactory registeredAgents = Router::openLocal;
+        private RegisteredAgentFactory registeredAgents = new LocalDirectory();
         // Follows the reference, which moved this to multilingual: undecided Latin text is no
         // evidence of English, and multilingual leads on 50 of the 51 languages swept.
         private String defaultName = Checkpoint.MULTILINGUAL.wireName();
@@ -613,6 +679,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         private LanguageHint langGuess;
         private AgentFactory agents;
         private int maxLoaded = DEFAULT_MAX_LOADED;
+        private final Map<String, Map<String, String>> sha256Digests = new LinkedHashMap<>();
+        private Function<String, String> environment = System::getenv;
 
         private Builder() {
         }
@@ -709,6 +777,38 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
 
         /**
+         * SHA-256 digests per checkpoint (Python's {@code sha256_digests}): checkpoint name or
+         * alias to the map {@link Agent#open(Path, Path, int, Map)} takes, checked each time the
+         * router loads that checkpoint. A null or empty map checks nothing for it, not even
+         * {@code LAYA_SHA256_DIGESTS}. The maps are copied, and a second call replaces the first.
+         *
+         * <p>A checkpoint not named here takes its entry from a per-checkpoint
+         * {@code LAYA_SHA256_DIGESTS} ({@code {model: {path: digest}}}), read when the router is
+         * built and when a name is registered; an entry given here replaces that one whole. The
+         * flat {@code {path: digest}} form applies to every checkpoint with no entry at all.
+         * {@link Router#unregister} removes a name's entry, one given here included.
+         *
+         * <p>{@link #checkpointsRoot(Path)} and the default registered factory check these. A
+         * factory of your own has to override the {@code create} that takes the map.
+         *
+         * <p>{@link #build} throws {@link IllegalArgumentException} for an unknown name, or an
+         * environment value that mixes the two forms.
+         */
+        public Builder sha256Digests(Map<String, ? extends Map<String, String>> value) {
+            requireNonNull(value, "sha256Digests");
+            this.sha256Digests.clear();
+            value.forEach((name, files) -> this.sha256Digests.put(name, files == null ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(files))));
+            return this;
+        }
+
+        /** Where {@code LAYA_SHA256_DIGESTS} is read, for tests. */
+        Builder environment(Function<String, String> value) {
+            this.environment = value;
+            return this;
+        }
+
+        /**
          * Load each checkpoint from {@code <root>/<name>}, graph included.
          *
          * <p>The layout {@code Agent.open} expects, with the subdirectory named as the reference
@@ -722,8 +822,19 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         public Builder checkpointsRoot(Path models, Path graphs) {
             requireNonNull(models, "models");
             requireNonNull(graphs, "graphs");
-            return agents(checkpoint -> Agent.open(models.resolve(checkpoint.wireName()),
-                    graphs.resolve(checkpoint.wireName())));
+            return agents(new AgentFactory() {
+                @Override
+                public Agent create(Checkpoint checkpoint) throws IOException {
+                    return create(checkpoint, null);
+                }
+
+                @Override
+                public Agent create(Checkpoint checkpoint, Map<String, String> expectedSha256)
+                        throws IOException {
+                    return Agent.open(models.resolve(checkpoint.wireName()),
+                            graphs.resolve(checkpoint.wireName()), 0, expectedSha256);
+                }
+            });
         }
 
         /** Point one checkpoint somewhere else -- a mirror, or a local export. */
@@ -804,6 +915,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * source still in flight is waited for, answers only the callers already waiting for it, and is
      * never cached.
      *
+     * <p>A name keeps the digest entry it has; one with none takes its entry from a
+     * per-checkpoint {@code LAYA_SHA256_DIGESTS}, on the terms of {@link Builder#sha256Digests}.
+     *
      * @param name   letters, digits, {@code .}, {@code _} and {@code -}, starting with a letter or
      *               digit; trimmed and lowercased. {@code auto} and {@code vega} are reserved
      * @param source a local directory or a hub repository id, built by
@@ -841,6 +955,23 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             boolean existed = models.containsKey(key);
             Source before = models.get(key);
             key = add(name, source);
+            if (!digests.containsKey(key)) {
+                Map<String, String> fromEnvironment;
+                try {
+                    fromEnvironment = Digests.perModel(environment, List.of(key),
+                            Router::canonicalName).get(key);
+                } catch (RuntimeException refused) {    // leave the router as it was
+                    if (existed) {
+                        models.put(key, before);
+                    } else {
+                        models.remove(key);
+                    }
+                    throw refused;
+                }
+                if (fromEnvironment != null) {
+                    digests.put(key, fromEnvironment);
+                }
+            }
             if (description != null) {
                 descriptions.put(key, description);
             }
@@ -856,8 +987,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /**
-     * Remove a registered checkpoint: its source, description and resident agent. A build of it in
-     * flight is waited for; its callers get the agent they asked for, which is never cached.
+     * Remove a registered checkpoint: its source, description, digests and resident agent. A build
+     * of it in flight is waited for; its callers get the agent they asked for, which is never cached.
      *
      * @throws IllegalArgumentException for an unknown name, a built-in, or this router's default
      */
@@ -877,6 +1008,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             requireOpen();
             models.remove(key);
             descriptions.remove(key);
+            digests.remove(key);
             retired = retireName(key);
         } finally {
             lock.unlock();
@@ -1610,8 +1742,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             previous = loading.get(key);
             if (previous == null || previous.retired) {
                 // The registration is captured now, so a later replacement cannot change the
-                // source of a request already queued for this one.
-                mine = new InFlight(models.get(key));
+                // source or digests of a request already queued for this one.
+                mine = new InFlight(models.get(key), digests.get(key));
                 mine.previous = previous;
                 loading.put(key, mine);
             } else {
@@ -1701,7 +1833,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 } finally {
                     lock.unlock();
                 }
-                Agent agent = create(key, inflight.source);
+                Agent agent = create(key, inflight.source, inflight.expectedSha256);
                 boolean duplicate = false;
                 lock.lock();
                 try {
@@ -1775,7 +1907,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         return built;
     }
 
-    private Agent create(String key, Source source) {
+    private Agent create(String key, Source source, Map<String, String> expectedSha256) {
         ModelSpec spec = source == null ? null : source.spec();
         if (spec == null) {
             throw new IllegalArgumentException("checkpoint " + PythonJson.repr(key) + " has no"
@@ -1791,7 +1923,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     + " or call route(...) and load the checkpoint yourself.");
         }
         try {
-            Agent agent = stock ? agents.create(checkpoint) : registeredAgents.create(key, spec);
+            Agent agent = stock ? agents.create(checkpoint, expectedSha256)
+                    : registeredAgents.create(key, spec, expectedSha256);
             if (agent == null) {
                 throw new IllegalStateException("the agent factory returned null for " + key);
             }

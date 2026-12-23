@@ -719,11 +719,42 @@ only: its external data file, and a split export's two graphs, can be listed onl
 under the model directory. A mismatch throws `IllegalArgumentException` and a missing file
 `FileNotFoundException`.
 
-Without a map, every `Agent.open` (the router's included) reads `LAYA_SHA256_DIGESTS`, a JSON
-object of the same shape (the nested per-model form is not supported yet); unset or blank checks
-nothing, and an empty map passed in code masks it.
-The router does not yet take per-checkpoint maps, so the variable applies to every checkpoint it
-opens.
+Without a map, every `Agent.open` reads `LAYA_SHA256_DIGESTS`, a JSON object of the same shape;
+unset or blank checks nothing, and an empty map passed in code masks it.
+
+A router pins each checkpoint with its own map, keyed by name or alias:
+
+```java
+Router router = Router.builder()
+        .checkpointsRoot(Path.of("./checkpoints"))
+        .sha256Digests(Map.of("english", Map.of("tokenizer/tokenizer.json", "<sha256 hex>")))
+        .build();
+```
+
+The variable can do the same when it is nested, `{"english": {...}, "multilingual": {...}}`: the
+router then checks nothing for a checkpoint it does not name, and `Agent.open` on its own refuses
+the nested form. A map given in code replaces the variable's entry for that checkpoint, and an empty
+one checks nothing for it. A flat value applies to every checkpoint with no entry. A queued load
+keeps the digests it was queued with, and `unregister` removes a name's entry.
+
+`checkpointsRoot` and the default factory for registered checkpoints check these maps. A factory of
+your own has to override the `create` that takes one, or the router refuses a checkpoint with
+digests:
+
+```java
+.agents(new Router.AgentFactory() {
+    public Agent create(Router.Checkpoint checkpoint) throws IOException {
+        return create(checkpoint, null);
+    }
+
+    @Override
+    public Agent create(Router.Checkpoint checkpoint, Map<String, String> expectedSha256)
+            throws IOException {
+        Path directory = Path.of("./checkpoints", checkpoint.wireName());
+        return Agent.open(directory, directory, 4, expectedSha256);
+    }
+})
+```
 
 ## Threads
 

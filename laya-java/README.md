@@ -210,6 +210,25 @@ shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
 `(s, q) -> router.predictBatch(s, q, options)` as the runner.
 
+### Checkpoints of your own
+
+```java
+router.register("papers", "/models/laya-papers", "fine-tuned on paper sections");
+router.predict(state, questions, Router.RouteOptions.none().model("papers"));
+router.registered();      // {papers=RegisteredCheckpoint[source=/models/laya-papers, description=...]}
+router.unregister("papers");
+```
+
+A registered name works wherever a built-in one does, and is never chosen automatically unless it
+is the router's default (`Builder.register` with `defaultModel`). It has no `Checkpoint` constant:
+read `RouteDecision.modelName`, `Lease.modelName` and `loadedNames()`; `loaded()` and `unload` report
+the built-ins only. By default the source is a local directory holding the checkpoint and its
+graphs; nothing is downloaded, so give `Builder.registeredAgents` a factory for anything else.
+
+Registering a name again with a different source unloads it. If that happens while it is loading,
+callers already waiting get the old agent and later ones build the new source. An agent `load`
+returned that way stays open until `unloadAll` or `close`.
+
 ## Detection on its own
 
 `lang.LanguageDetection` is the router's evidence, usable without one:
@@ -517,7 +536,7 @@ events no agent can:
 | event | when |
 |---|---|
 | `onRoute` | after a checkpoint is chosen, from every branch of `route` |
-| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload`, or attached while that build ran — not on a cache hit |
+| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload` — not on a cache hit, nor when an `attach` during the build wins |
 | `onEvict` | after one is dropped, by `maxLoaded`, `unload` or `unloadAll` — before the `onLoad` that caused it, as in the reference |
 
 `Router.predict` also dispatches one `onPredictStart`/`onPredictEnd` pair for the answer. As in the

@@ -134,6 +134,11 @@ see [Installing](README.md#installing).
 - `Presets`: the five preset question sets, compared against the reference word for word.
 - `Router`: checkpoint selection with its reason strings, plus a load-and-evict lifecycle with
   leases, so a checkpoint in use is never closed under a caller.
+- `Router.register`, `unregister` and `registered`: checkpoints of the caller's own, served by name
+  beside the built-ins, with the reference's refusals. A name replaced or removed while it is
+  loading still answers the callers already waiting, is never cached, and its session is closed
+  after its last user. `RouteDecision.modelName`, `Lease.modelName`, `loadedNames`, `resolve`,
+  `Builder.register`, `defaultModel` and `registeredAgents` go with them.
 - `Shortlist`: cosine ranking over a caller's embedder, with an LRU cache and numpy's tie order.
 - `Shortlist.predictTournament`: elimination rounds over a large choice, a port of
   `predict_tournament`, with no embedder.

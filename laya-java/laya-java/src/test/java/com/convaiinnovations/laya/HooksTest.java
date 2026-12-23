@@ -935,8 +935,8 @@ final class HooksTest {
                 "a call that overrides one knob must not reset the other");
         assertEquals(Duration.ofMillis(10),
                 registry.policyFor(HookCall.none().timeout(Duration.ofMillis(10))).timeout());
-        assertThrows(IllegalArgumentException.class,
-                () -> HookCall.none().timeout(Duration.ZERO));
+        HookCall zero = HookCall.none().timeout(Duration.ZERO);
+        assertThrows(IllegalArgumentException.class, () -> registry.policyFor(zero));
         assertSame(HookCall.none(), HookCall.none(), "the empty call is a constant");
         assertTrue(HookCall.none().isEmpty());
         assertFalse(HookCall.none().raiseErrors(true).isEmpty());

@@ -82,6 +82,9 @@ see [Installing](README.md#installing).
 - Per-call hooks on `Router`: `route`, `predict`, `predictLong` and `predictBatch` take a
   `HookCall`, as Python's `hooks`, `on_predict_start`, `on_predict_end`, `hooks_raise` and
   `hooks_timeout`. Its hooks run after the installed ones, `onRoute` included.
+- `PredictContext.decision()` and `PredictContext.router()`, Python's `ctx.decision` and
+  `ctx.router`. An `onRoute` hook can replace the decision, which `route`, `routeBatch`,
+  `predict`, `predictBatch` and `predictLong` then return and use.
 - `sequence.WindowPlan`: how a scan over a state longer than one sequence is sized —
   `stateRoom`, `budget` and `batchCap`, ported from `laya.common`. The window is capped at the
   room the questions leave, and at the *smallest* room when several are asked, because a window
@@ -232,6 +235,12 @@ see [Installing](README.md#installing).
   returning (`(double) (float) x`), replacing any value that is non-finite after narrowing
   (including finite doubles outside float32 range such as `1e300`) with `0.0`, matching Python's
   `cached_embed_fn` bit for bit (#1748).
+- `Router` hooks match Python. `onRoute` sees the state, the questions and the decision, with no
+  `model()`. `predict` applies the `maxLen` and `headMaxLen` a start hook sets. `predictBatch`
+  routes every request before composing the predict hooks, so a routing or load failure reaches
+  no `onError` or `onPredictEnd`, and a null request fails after the ones before it were routed.
+- A zero or negative `hooks_timeout` is refused with Python's text. On a `HookCall` it is now
+  refused by the call it is passed to, as in Python, not when the `HookCall` is built.
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value
@@ -329,9 +338,8 @@ see [Installing](README.md#installing).
   from synchronous code; a JVM method call is already synchronous, so a hook that wants
   asynchronous work composes it and blocks on it in one line. Porting the wrapper would mean
   choosing a future type for every caller and owning a thread pool to await on.
-- Agent hooks run on `predict` and `predictBatch` only. `PredictContext` has no
-  `router`/`decision` pair, and `Agent.predictLong` deliberately dispatches no hook. The reference's
-  `predict_long` survives
+- Agent hooks run on `predict` and `predictBatch` only, and `Agent.predictLong` deliberately
+  dispatches no hook. The reference's `predict_long` survives
   hooks only by way of a start probe, a post-chain budget check and two separate "a hook
   answered the document" paths, none of which this port has; without them a hook that adds one
   option silently re-truncates every window, and a hook that answers the call leaves `windows`

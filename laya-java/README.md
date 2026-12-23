@@ -578,7 +578,9 @@ events no agent can:
 reference, routing and loading run first, so the order is `onRoute`, any `onEvict`/`onLoad`, then
 the pair, and on success `elapsedMs` does not include a cold load. A routing or loading failure
 reaches `onError` and `onPredictEnd`, with no start event, and its `elapsedMs` covers the routing
-and the failed load. The agent's own pair still
+and the failed load. An `onRoute` hook is handed a copy of
+the questions, so unlike the reference an in-place edit there does not change what is asked.
+The agent's own pair still
 fires for the forward pass, so a router-level hook and an agent-level hook see different spans.
 Process-wide defaults (`Hooks.setDefaultHooks`) see only the router's pair: the forward pass runs
 without them, as the reference runs it under `_SKIP_DEFAULTS`, so they fire once per request on
@@ -596,11 +598,9 @@ hook answered the call.
 rewrite or `skip` a request before it joins a shared forward pass. The order is the reference's:
 every `onRoute`, then per checkpoint its `onEvict`/`onLoad`, its requests' starts in order and
 their ends in reverse. If a checkpoint's inference fails, each of its started requests gets
-`onError` and its end before the failure propagates. A routing failure reaches that request, and a
-loading failure every request of that checkpoint, as `onError` and `onPredictEnd` with no start —
-as on `predict`, where the reference's `predict_batch` reports neither. The agent's installed hooks fire once
-per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
-from a router-level start hook, since a request's own budget is seeded there.
+`onError` and its end before the failure propagates. Unlike `predict`, a routing or loading
+failure reaches no `onError` or `onPredictEnd`, as in the reference's `predict_batch`. The agent's
+installed hooks fire once per forward pass, not per request.
 
 `route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
 hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
@@ -619,13 +619,12 @@ Hooks are dispatched outside the router's lock, so a hook may call back into the
 router-level `on_predict_start` that calls `router.predict` recurses until the stack runs out,
 because that inner call dispatches the same hook again.
 
-`ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook are not honoured by
-`Router.predict`: `Agent.predict` takes no budget arguments. `predictBatch` honours them, and an
-agent-level hook can set them on either path.
+`ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook apply on `predict` and
+`predictBatch`. They do not reach a `predictLong` scan, which is sized by `window`.
 
 ```java
 router.hooks().addHook(new Hook() {
-    @Override public void onRoute(PredictContext ctx) { log.info("routed to {}", ctx.model()); }
+    @Override public void onRoute(PredictContext ctx) { log.info("routed to {}", ctx.decision().modelName()); }
     @Override public void onEvict(PredictContext ctx) { meter.increment("evictions"); }
 });
 ```
@@ -637,12 +636,11 @@ router.hooks().addHook(new Hook() {
 | a throwing `on_evict` hook fails `Router.close()` | and the remaining evictions are not dispatched. In try-with-resources that masks the body's own failure |
 | calling back into the router from `on_evict` **during `close()`** | throws `this Router is closed`: `close()` marks the router closed before unloading |
 | `concurrent(false)` with an `AsyncHook` whose callback dispatches a hook on the same registry | deadlocks with no deadline, and stalls until it with one. Serial dispatch holds a lock across the callback, and the callback is on another thread, so the inner dispatch cannot re-enter that lock. A callback that dispatches nothing — `loaded()`, a cached `load` — is fine |
-| `ctx.maxLen` / `ctx.headMaxLen`, and states past the first | ignored by `Router.predict`, which calls `Agent.predict` with no budget arguments; `predictBatch` honours the budgets. Both answer only the first state |
+| states past the first | `predict` and `predictBatch` answer only the first state a start hook leaves |
 
-`on_route` carries its own context, not the predict pair's, so `runId` differs between them. Correlate
-on the model name, not on `runId`. That context holds the chosen checkpoint in `ctx.model()` and no
-states, questions or decision: unlike the reference, a hook here observes the route but cannot
-replace it.
+`on_route` carries its own context, not the predict pair's, so `runId` differs between them. That
+context holds the state, the questions, the router and `ctx.decision()`, with a null `ctx.model()`.
+`ctx.decision(...)` replaces the decision, and the replacement is what gets returned and used.
 
 `AsyncHook.of(hook, executor)` runs a hook on a particular thread — a framework request scope, an
 actor, a UI loop. It waits for the callback, so an exception still reaches the hook policy and the

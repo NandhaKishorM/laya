@@ -3,6 +3,7 @@ package com.convaiinnovations.laya.hooks;
 import com.convaiinnovations.laya.Prediction;
 import com.convaiinnovations.laya.Predictor;
 import com.convaiinnovations.laya.Question;
+import com.convaiinnovations.laya.Router;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,12 +32,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * after its deadline expires while the call moves on without it — see {@link #states(List)} for
  * what this class does about that and what it cannot do.
  *
- * <p>Two of the reference's fields are absent. {@code router} and {@code decision} carry a
- * {@code RouteDecision} to an {@code on_route} hook. {@link com.convaiinnovations.laya.Router}
- * dispatches {@code on_route} with the chosen checkpoint in {@link #model()} and no states,
- * questions or decision, so a hook here observes the route but cannot replace it, which the
- * reference allows. What the reference splits across {@code agent} and {@code router} is one field
- * here, {@link #predictor}, because both are a {@link Predictor}.
+ * <p>An {@code on_route} hook reads and may replace {@link #decision}; {@link #model} is null
+ * there, as in the reference. What the reference splits across {@code agent} and {@code router}
+ * is one field here, {@link #predictor}, because both are a {@link Predictor}; {@link #router}
+ * is the same object when a router is answering.
  */
 public final class PredictContext {
 
@@ -59,6 +58,7 @@ public final class PredictContext {
     private volatile Hooks.Totals usage;
     private volatile Double elapsedMs;
     private volatile Throwable error;
+    private volatile Router.RouteDecision decision;
 
     /**
      * Threads the call stopped waiting for -- on a deadline or an interrupt -- whose writes are
@@ -128,6 +128,31 @@ public final class PredictContext {
     /** The agent or router answering this call, or null. */
     public Predictor predictor() {
         return predictor;
+    }
+
+    /** The router answering this call, or null when an agent is. */
+    public Router router() {
+        return predictor instanceof Router router ? router : null;
+    }
+
+    /**
+     * The router's decision, or null on an agent's call and where routing failed. From
+     * {@code onRoute} on.
+     */
+    public Router.RouteDecision decision() {
+        return decision;
+    }
+
+    /**
+     * Replaces the decision. From {@code onRoute} the replacement is what the router returns and
+     * uses; the predict events read it and replacing it there changes nothing.
+     *
+     * @throws IllegalStateException when the call has already stopped waiting for this thread; see
+     *     {@link #states(List)}
+     */
+    public void decision(Router.RouteDecision replacement) {
+        refuseIfAbandoned("decision");
+        this.decision = replacement;
     }
 
     /** The states this call will be answered over. */

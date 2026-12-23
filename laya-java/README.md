@@ -18,10 +18,7 @@ state builder (`LayaEmail`), the abstention gate (`ConfidenceGate`), scanning a 
 the context window (`predictLong`, on `Agent` and `Router`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
 and the prediction hooks (`hooks`).
 
-Not implemented yet: the `laya-java-client` HTTP module, Android. `Agent.predictLong` dispatches no hook:
-a scan is sized before a hook could rewrite what is asked, so it stays unhooked until the
-reference's start probe and budget check are ported — see
-[Watching and shaping a call](#watching-and-shaping-a-call) and [Router hooks](#router-hooks). **Not published to
+Not implemented yet: the `laya-java-client` HTTP module, Android. **Not published to
 Maven Central** — see [Installing](#installing).
 
 ## Where to go next
@@ -470,7 +467,8 @@ long document. Ties go to the earliest window.
 
 The probability on an answer is **the deciding window's**, not a calibrated number for the whole
 document, which is why `window(id)` exists: without it the number has no stated scope. The window
-is absent when the state fitted one window, because then nothing was decided between windows.
+is absent when the state fitted one window, because then nothing was decided between windows. A
+state fits when it is no longer than the room the questions leave, or than an explicit `window`.
 
 `decode` follows the reference rather than tidying after it, and on the multilingual checkpoint
 that means it is **lossy**: `Metaspace` prepends its marker, so `decode(encode("Hello world"))` is
@@ -554,12 +552,12 @@ removes one copy of each hook it added — not every copy by identity, which wou
 application had installed before the block, and not a snapshot, which would undo an overlapping
 block and discard anything added inside this one.
 
-`Agent.predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
-before any hook could run, and the reference only lets hooks into `predict_long` by way of a start
-probe, a post-chain budget check and two separate "a hook answered the document" paths. None of
-those are ported, and without them a hook that adds one option silently re-truncates every window.
-Window the state yourself and hand the windows to `predictBatch` if you need agent hooks over a
-long document. `Router.predictLong` runs the router's hooks, described below.
+`Agent.predictLong` runs the same chain once per document: a start hook sees the windows as
+`ctx.states()`. The scan is sized before any hook runs, so `ctx.skip(...)` takes one result for the
+document (`windows` 0), rewritten states are aggregated with no window named, and a rewritten
+question set or token budget that leaves less room than a window is refused after the call, when the
+hooks have already seen it succeed. An answer an end hook replaced names no window. Per-call hooks
+go in the `HookCall` overload.
 
 There is no `AsyncHook`. It exists in the reference to finish a coroutine from synchronous code,
 and a JVM method call is already synchronous: a hook that wants asynchronous work composes it and
@@ -581,29 +579,29 @@ events no agent can:
 reference, routing and loading run first, so the order is `onRoute`, any `onEvict`/`onLoad`, then
 the pair, and on success `elapsedMs` does not include a cold load. A routing or loading failure
 reaches `onError` and `onPredictEnd`, with no start event, and its `elapsedMs` covers the routing
-and the failed load. The agent's own pair still
+and the failed load. An `onRoute` hook is handed a copy of
+the questions, so unlike the reference an in-place edit there does not change what is asked.
+The agent's own pair still
 fires for the forward pass, so a router-level hook and an agent-level hook see different spans.
 Process-wide defaults (`Hooks.setDefaultHooks`) see only the router's pair: the forward pass runs
 without them, as the reference runs it under `_SKIP_DEFAULTS`, so they fire once per request on
-`predict` and `predictBatch` alike.
+`predict`, `predictLong` and `predictBatch` alike.
 
 `Router.predictLong` dispatches the same events, one pair around the whole scan. A start hook
 that answers or rewrites the state or questions wins, and an error from the scan propagates
 whatever `raiseErrors` says. Hooks are typed for `Prediction`, so they see the scan's answers and
 usage without the windows. The result keeps a window on each answer the hooks left as the same
 instance and carries any reliability reports they attached, such as `OptionStabilityHook`'s, on
-`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 only when a start
-hook answered the call.
+`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 when a start hook,
+the router's or the agent's, answered the call.
 
 `Router.predictBatch` dispatches one pair **per request**, as `predict` does, so a start hook can
 rewrite or `skip` a request before it joins a shared forward pass. The order is the reference's:
 every `onRoute`, then per checkpoint its `onEvict`/`onLoad`, its requests' starts in order and
 their ends in reverse. If a checkpoint's inference fails, each of its started requests gets
-`onError` and its end before the failure propagates. A routing failure reaches that request, and a
-loading failure every request of that checkpoint, as `onError` and `onPredictEnd` with no start —
-as on `predict`, where the reference's `predict_batch` reports neither. The agent's installed hooks fire once
-per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
-from a router-level start hook, since a request's own budget is seeded there.
+`onError` and its end before the failure propagates. Unlike `predict`, a routing or loading
+failure reaches no `onError` or `onPredictEnd`, as in the reference's `predict_batch`. The agent's
+installed hooks fire once per forward pass, not per request.
 
 `route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
 hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
@@ -622,13 +620,12 @@ Hooks are dispatched outside the router's lock, so a hook may call back into the
 router-level `on_predict_start` that calls `router.predict` recurses until the stack runs out,
 because that inner call dispatches the same hook again.
 
-`ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook are not honoured by
-`Router.predict`: `Agent.predict` takes no budget arguments. `predictBatch` honours them, and an
-agent-level hook can set them on either path.
+`ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook apply on `predict` and
+`predictBatch`. They do not reach a `predictLong` scan, which is sized by `window`.
 
 ```java
 router.hooks().addHook(new Hook() {
-    @Override public void onRoute(PredictContext ctx) { log.info("routed to {}", ctx.model()); }
+    @Override public void onRoute(PredictContext ctx) { log.info("routed to {}", ctx.decision().modelName()); }
     @Override public void onEvict(PredictContext ctx) { meter.increment("evictions"); }
 });
 ```
@@ -640,12 +637,11 @@ router.hooks().addHook(new Hook() {
 | a throwing `on_evict` hook fails `Router.close()` | and the remaining evictions are not dispatched. In try-with-resources that masks the body's own failure |
 | calling back into the router from `on_evict` **during `close()`** | throws `this Router is closed`: `close()` marks the router closed before unloading |
 | `concurrent(false)` with an `AsyncHook` whose callback dispatches a hook on the same registry | deadlocks with no deadline, and stalls until it with one. Serial dispatch holds a lock across the callback, and the callback is on another thread, so the inner dispatch cannot re-enter that lock. A callback that dispatches nothing — `loaded()`, a cached `load` — is fine |
-| `ctx.maxLen` / `ctx.headMaxLen`, and states past the first | ignored by `Router.predict`, which calls `Agent.predict` with no budget arguments; `predictBatch` honours the budgets. Both answer only the first state |
+| states past the first | `predict` and `predictBatch` answer only the first state a start hook leaves |
 
-`on_route` carries its own context, not the predict pair's, so `runId` differs between them. Correlate
-on the model name, not on `runId`. That context holds the chosen checkpoint in `ctx.model()` and no
-states, questions or decision: unlike the reference, a hook here observes the route but cannot
-replace it.
+`on_route` carries its own context, not the predict pair's, so `runId` differs between them. That
+context holds the state, the questions, the router and `ctx.decision()`, with a null `ctx.model()`.
+`ctx.decision(...)` replaces the decision, and the replacement is what gets returned and used.
 
 `AsyncHook.of(hook, executor)` runs a hook on a particular thread — a framework request scope, an
 actor, a UI loop. It waits for the callback, so an exception still reaches the hook policy and the

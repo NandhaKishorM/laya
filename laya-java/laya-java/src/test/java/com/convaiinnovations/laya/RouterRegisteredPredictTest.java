@@ -33,7 +33,7 @@ class RouterRegisteredPredictTest {
     private final Hook trace = new Hook() {
         @Override
         public void onRoute(PredictContext ctx) {
-            events.add("route " + ctx.model());
+            events.add("route " + ctx.decision().modelName());
         }
 
         @Override

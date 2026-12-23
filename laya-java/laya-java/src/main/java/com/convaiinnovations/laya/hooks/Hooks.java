@@ -4,6 +4,8 @@ import static java.util.Objects.requireNonNull;
 
 import com.convaiinnovations.laya.Prediction;
 import com.convaiinnovations.laya.Question;
+import com.convaiinnovations.laya.json.PythonJson;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -454,8 +456,12 @@ public final class Hooks {
             return null;
         }
         if (value.isZero() || value.isNegative()) {
+            // The reference's text, with the duration as its float of seconds.
+            double given = BigDecimal.valueOf(value.getSeconds())
+                    .add(BigDecimal.valueOf(value.getNano(), 9)).doubleValue();
             throw new IllegalArgumentException(
-                    "a hook timeout must be a positive duration or null; got " + value);
+                    "hooks_timeout must be a positive finite number or None; got "
+                    + PythonJson.repr(given));
         }
         return value;
     }

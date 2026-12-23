@@ -38,7 +38,7 @@ class RouterHooksTest {
 
         @Override
         public void onRoute(PredictContext ctx) {
-            note("route", ctx);
+            events.add("route:" + ctx.decision().modelName());
         }
 
         @Override

@@ -32,12 +32,8 @@ import org.junit.jupiter.api.io.TempDir;
  * that a hook's edits reach the tokenizer rather than being recorded and dropped. None of it can
  * come from the fixture, because the reference's inference is a different implementation.
  *
- * <p>The sharpest test here is the last one. {@link Agent#predictLong} deliberately runs NO
- * hooks — not per-call, not installed, not process-wide — because the reference's
- * {@code predict_long} only survives contact with them by way of a start probe, a post-chain
- * budget check and two separate "a hook answered the document" paths, none of which this port
- * has. A silent regression there would be a hook firing once per WINDOW instead of once per
- * document, with a scan whose windows were sized before the hook could change anything.
+ * <p>The last test pins that {@link Agent#predictLong} dispatches once per document, not once
+ * per window; {@link AgentPredictLongHooksTest} covers what its hooks can change.
  */
 final class AgentHooksTest {
 
@@ -221,8 +217,8 @@ final class AgentHooksTest {
     }
 
     @Test
-    @DisplayName("predictLong runs no hook: not per-call, not installed, not process-wide")
-    void predictLongIsDeliberatelyUnhooked(@TempDir Path root) throws IOException {
+    @DisplayName("predictLong dispatches one hook pair per document, installed and process-wide")
+    void predictLongDispatchesOncePerDocument(@TempDir Path root) throws IOException {
         TinyCheckpoint.write(root, 128, 48);
         Map<String, Question> questions = Map.of("urgent", Question.noul("Needs a human."));
         try (TinyCheckpoint.RecordingSession session = new TinyCheckpoint.RecordingSession();
@@ -232,25 +228,16 @@ final class AgentHooksTest {
             agent.hooks().addHook(installed);
             Hooks.setDefaultHooks(List.of(processWide));
 
-            // Long enough to need several windows, which is the case where a hook firing per
-            // call rather than per document would be visible.
             LongPrediction scanned = agent.predictLong("y".repeat(600), questions);
             assertTrue(scanned.usage().windows() > 1, "the state has to actually be scanned");
-            // ...and short enough to be answered in one call, which takes the other branch.
+            assertEquals(scanned.usage().windows(), installed.start.states().size());
+            assertEquals(List.of("start", "end"), installed.events);
+            assertEquals(List.of("start", "end"), processWide.events);
+
             LongPrediction single = agent.predictLong("short", questions);
             assertEquals(1, single.usage().windows());
-
-            assertEquals(List.of(), installed.events,
-                    "a scan dispatched the installed hooks; see predictLong's javadoc for why "
-                    + "it must not until the reference's start probe and budget check are ported");
-            assertEquals(List.of(), processWide.events,
-                    "a scan dispatched the process-wide defaults, so a tracer installed for the "
-                    + "whole process would see one event per window and call it a prediction");
-
-            // The ordinary path still dispatches, so the assertion above is about predictLong
-            // and not about the hooks having been switched off entirely.
-            agent.predict("alpha", questions);
-            assertEquals(List.of("start", "end"), installed.events);
+            assertEquals(List.of("short"), installed.start.states());
+            assertEquals(List.of("start", "end", "start", "end"), installed.events);
         }
     }
 }

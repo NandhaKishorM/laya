@@ -155,7 +155,7 @@ class RouterCallHooksTest {
                     HookCall.of(trace("call")).andThen(new Hook() {
                         @Override
                         public void onRoute(PredictContext ctx) {
-                            seen.add(ctx.model());
+                            seen.add(ctx.decision().modelName());
                         }
                     }));
             assertEquals(List.of("installed:route", "call:route", "installed:load",
@@ -242,14 +242,14 @@ class RouterCallHooksTest {
     }
 
     @Test
-    @DisplayName("a bad per-call timeout is refused when the HookCall is built, before any call")
+    @DisplayName("a bad per-call timeout is refused by the call, before any hook or load")
     void badTimeout() {
         try (Router router = router()) {
             router.hooks().addHook(trace("installed"));
             IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                     () -> router.route(TEXT, questions(), Router.RouteOptions.none(),
                             HookCall.none().timeout(Duration.ZERO)));
-            assertEquals("a hook timeout must be a positive duration or null; got PT0S",
+            assertEquals("hooks_timeout must be a positive finite number or None; got 0.0",
                     refused.getMessage());
             assertTrue(events.isEmpty());
             assertTrue(sessions.isEmpty());
@@ -257,14 +257,14 @@ class RouterCallHooksTest {
     }
 
     @Test
-    @DisplayName("a routing failure reaches the call's on_error and on_predict_end")
+    @DisplayName("a routing failure reaches the call's hooks from predict and not from predictBatch")
     void routingFailure() {
         Router.RouteOptions unknown = Router.RouteOptions.none().model("nope");
         List<String> expected = List.of("call:error", "call:end", "callback:end");
         try (Router router = router()) {
             assertEquals(expected, during(() -> assertThrows(IllegalArgumentException.class,
                     () -> router.predict(TEXT, questions(), unknown, null, traced()))));
-            assertEquals(expected, during(() -> assertThrows(IllegalArgumentException.class,
+            assertEquals(List.of(), during(() -> assertThrows(IllegalArgumentException.class,
                     () -> router.predictBatch(List.of(TEXT), questions(), unknown, null,
                             traced()))));
             assertTrue(sessions.isEmpty());

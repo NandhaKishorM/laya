@@ -188,7 +188,7 @@ class RouterRouteBatchTest {
                 router.hooks().addHook(new Hook() {
                     @Override
                     public void onRoute(PredictContext ctx) {
-                        events.add(ctx.model());
+                        events.add(ctx.decision().modelName());
                     }
                 });
                 List<Router.Request> requests = list(recorded.get("requests")).stream()
@@ -313,7 +313,7 @@ class RouterRouteBatchTest {
         HookCall call = HookCall.of(new Hook() {
             @Override
             public void onRoute(PredictContext ctx) {
-                events.add(ctx.model());
+                events.add(ctx.decision().modelName());
             }
         });
 
@@ -335,7 +335,7 @@ class RouterRouteBatchTest {
                 router.hooks().addHook(new Hook() {
                     @Override
                     public void onRoute(PredictContext inner) {
-                        late.add(inner.model());
+                        late.add(inner.decision().modelName());
                     }
                 });
             }

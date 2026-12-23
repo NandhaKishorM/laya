@@ -1417,10 +1417,26 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public RouteDecision route(Object state, Map<String, Question> questions,
             RouteOptions options, HookCall call, boolean explain) {
         RouteDecision decision = decide(state, questions, options, explain);
+        // After routing, as in the reference: a routing error is the one reported.
+        Hooks.validateTimeout(call == null ? null : call.timeout());
+        List<Hook> composed = hooks.composeFor(call);
+        if (composed.isEmpty()) {
+            return decision;
+        }
         // One dispatch point: `decide` returns from six branches, and a hook that fired from five
         // of them would be worse than none.
-        dispatchLifecycle(Hooks.Event.ROUTE, decision.modelName(), call);
-        return decision;
+        return onRoute(composed, hooks.policyFor(call), decision, state, questions);
+    }
+
+    /** Lets {@code onRoute} hooks see and replace the decision, and returns what they left. */
+    private RouteDecision onRoute(List<Hook> composed, Hooks.Policy policy,
+            RouteDecision decision, Object state, Map<String, Question> questions) {
+        // No model, as in the reference: the checkpoint is on the decision, which a hook may swap.
+        PredictContext ctx = new PredictContext(Collections.singletonList(state),
+                questions == null ? Map.of() : questions, null, this);
+        ctx.decision(decision);
+        Hooks.dispatch(composed, Hooks.Event.ROUTE, ctx, policy);
+        return ctx.decision();
     }
 
     /** {@link #routeBatch(List, HookCall, boolean)} with no per-call hooks or diagnostics. */
@@ -1449,6 +1465,10 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public List<RouteDecision> routeBatch(List<Request> requests, HookCall call,
             boolean explain) {
         requireNonNull(requests, "requests");
+        if (requests.isEmpty()) {
+            return List.of();
+        }
+        Hooks.validateTimeout(call == null ? null : call.timeout());
         List<Hook> composed = hooks.composeFor(call);
         Hooks.Policy policy = composed.isEmpty() ? null : hooks.policyFor(call);
         List<RouteDecision> decisions = new ArrayList<>(requests.size());
@@ -1460,8 +1480,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             RouteDecision decision = decide(request.state(), request.questions(),
                     request.options(), explain);
             if (!composed.isEmpty()) {
-                Hooks.dispatch(composed, Hooks.Event.ROUTE, new PredictContext(List.of(),
-                        Map.of(), decision.modelName(), this), policy);
+                decision = onRoute(composed, policy, decision, request.state(),
+                        request.questions());
             }
             decisions.add(decision);
         }
@@ -1673,10 +1693,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     private void dispatchLifecycle(Hooks.Event event, String name) {
         // Load and evict take the router's hooks and policy only, as in the reference.
-        dispatchLifecycle(event, name, HookCall.none());
-    }
-
-    private void dispatchLifecycle(Hooks.Event event, String name, HookCall call) {
+        HookCall call = HookCall.none();
         List<Hook> composed = hooks.composeFor(call);
         if (composed.isEmpty()) {
             return;                        // no hooks: build no context, resolve no policy
@@ -2386,8 +2403,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * <p>Router hooks wrap the whole route and scan, once. A start hook that answers with
      * {@code ctx.skip(...)} or rewrites the state or questions wins; {@code ctx.maxLen} and
      * {@code ctx.headMaxLen} do not reach the scan, which is sized by {@code window}. An error
-     * from the scan always propagates, whatever {@code raiseErrors} says. As in
-     * {@link Agent#predictLong}, the agent's own hooks do not run.
+     * from the scan always propagates, whatever {@code raiseErrors} says. The routed agent's own
+     * hooks run inside the scan, as in {@link Agent#predictLong}; the process-wide ones run once,
+     * around the route and the scan.
      *
      * <p><b>What a hook sees.</b> Hooks are typed for {@link Prediction}, so an end hook is
      * handed the scan's answers and usage without the windows: {@link Usage#truncated} is true
@@ -2395,7 +2413,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * the hooks left as the same instance keeps its window, and reliability reports a hook
      * attached are on {@link LongPrediction#reliability()}. Token counts are the hooks'.
      * {@code windows} is the scan's, and {@code truncatedWindows} too unless a hook changed
-     * {@code truncated}. A call a start hook answered has no windows and {@code windows} 0.
+     * {@code truncated}. A call a start hook answered, the router's or the agent's, has no
+     * windows and {@code windows} 0.
      *
      * @param window    state tokens per window, or null for the routed checkpoint's budget
      * @param stride    token step between windows, or null for half the effective window
@@ -2480,13 +2499,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     private static Prediction hookView(LongPrediction scan, Set<String> asked) {
         Map<String, Answer> answers = new LinkedHashMap<>();
         for (String id : asked) {
-            answers.put(id, scan.answer(id));
+            if (scan.answer(id) != null) {
+                answers.put(id, scan.answer(id));
+            }
         }
+        // The agent's hooks may have left other questions than were asked.
+        scan.answers().forEach((id, one) -> answers.putIfAbsent(id, one.answer()));
         LongPrediction.LongUsage usage = scan.usage();
         return new Prediction(scan.model(), answers,
                 new Usage(usage.inputTokens(), usage.outputTokens(), usage.stateTokens(),
                         usage.stateTokensDropped(), usage.truncatedWindows() > 0,
-                        usage.truncatedQuestions(), usage.collapsedOptions()));
+                        usage.truncatedQuestions(), usage.collapsedOptions()),
+                scan.reliability());
     }
 
     /**
@@ -2550,6 +2574,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             throw new IllegalArgumentException("questions must not be null");
         }
         UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
+        Hooks.validateTimeout(call == null ? null : call.timeout());
         List<Hook> composed = hooks.composeFor(call);
         if (composed.isEmpty()) {
             RouteDecision decision = decide.get();
@@ -2568,6 +2593,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         } catch (RuntimeException | Error failure) {
             PredictContext failed = new PredictContext(Collections.singletonList(state), questions,
                     decision == null ? null : decision.modelName(), this);
+            // A failed load keeps the decision, as the reference sets it before loading.
+            failed.decision(decision);
             Hooks.failedBeforeStart(composed, failed, policy, failure, startedAt);
             throw failure;
         }
@@ -2581,6 +2608,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             String resolved = languageFor(decision, lang);
             PredictContext ctx = new PredictContext(Collections.singletonList(state), questions,
                     decision.modelName(), this);
+            ctx.decision(decision);
             // The token budgets a Router-level start hook sets reach the single pass, as they do
             // for predictBatch. A scan is sized by its window and leaves them out.
             answered = Hooks.around(composed, ctx, policy,
@@ -2686,9 +2714,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * then that checkpoint's start events in request order, so a start hook can rewrite or skip a
      * request before it joins a forward pass, then its end events in reverse. If its inference
      * fails, every started request of that checkpoint gets the error and its end before the
-     * failure propagates; checkpoints already answered have ended normally. A routing failure
-     * reaches its own request, and a loading failure every request of that checkpoint, as
-     * {@code on_error} and {@code on_predict_end} with no start, as in {@link #predict}.
+     * failure propagates; checkpoints already answered have ended normally. A routing or loading
+     * failure reaches no {@code on_error} or {@code on_predict_end}, unlike {@link #predict}, as
+     * in the reference.
      *
      * @param batchSize    states per graph call, or 0 for each group at once
      * @param sortByLength forwarded to {@link Agent#predictBatch}; changes no answer
@@ -2743,28 +2771,24 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         if (batchSize < 0) {
             throw new IllegalArgumentException("batchSize must be 0 or positive, got " + batchSize);
         }
-        // Before any routing, as predict does: a malformed batch must not route, load or evict.
-        for (int i = 0; i < requests.size(); i++) {
-            if (requests.get(i) == null) {
-                throw new IllegalArgumentException("request " + i + " is null");
-            }
+        // As the reference: every request is routed first, outside the predict hooks' reach, so
+        // a routing failure reaches no onError or onPredictEnd.
+        List<RouteDecision> decisions = routeBatch(requests, call);
+        if (decisions.isEmpty()) {
+            return List.of();
         }
+        // Composed after routing, as the reference composes it.
         List<Hook> composed = hooks.composeFor(call);
         Hooks.Policy policy = hooks.policyFor(call);
-        List<RouteDecision> decisions = new ArrayList<>(requests.size());
-        for (Request request : requests) {
-            long startedAt = System.nanoTime();
-            try {
-                decisions.add(route(request.state(), request.questions(), request.options(),
-                        call));
-            } catch (RuntimeException | Error failure) {
-                failedBeforeStart(composed, policy, request, null, failure, startedAt);
-                throw failure;
-            }
-        }
         Map<String, List<Integer>> groups = new LinkedHashMap<>();
         for (int i = 0; i < decisions.size(); i++) {
-            groups.computeIfAbsent(decisions.get(i).modelName(), key -> new ArrayList<>()).add(i);
+            RouteDecision decision = decisions.get(i);
+            if (decision == null) {
+                throw new IllegalStateException(
+                        "an onRoute hook left no decision for request " + i);
+            }
+            // Resolved, so a hook's alias shares its checkpoint's forward pass.
+            groups.computeIfAbsent(resolve(decision.modelName()), key -> new ArrayList<>()).add(i);
         }
 
         Prediction[] out = new Prediction[requests.size()];
@@ -2778,24 +2802,16 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             // would otherwise leave the lease held with no owner able to release it.
             List<PredictContext> contexts = new ArrayList<>(group.getValue().size());
             Map<PredictContext, Integer> indexOf = new IdentityHashMap<>();
-            // Loaded before the starts, as the reference loads, so elapsedMs excludes a cold load.
-            long startedAt = System.nanoTime();
-            Lease lease;
-            try {
-                lease = lease(checkpoint);
-            } catch (RuntimeException | Error failure) {
-                for (int i : group.getValue()) {
-                    failedBeforeStart(composed, policy, requests.get(i), checkpoint, failure,
-                            startedAt);
-                }
-                throw failure;
-            }
+            // Loaded before the starts, as the reference loads, so elapsedMs excludes a cold load
+            // and a load failure reaches no predict hook.
+            Lease lease = lease(checkpoint);
             try (Lease held = lease) {
                 for (int i : group.getValue()) {
                     Request request = requests.get(i);
                     PredictContext ctx = new PredictContext(
                             Collections.singletonList(request.state()), request.questions(),
                             checkpoint, this, request.maxLen(), request.headMaxLen());
+                    ctx.decision(decisions.get(i));
                     contexts.add(ctx);
                     indexOf.put(ctx, i);
                 }
@@ -2827,18 +2843,6 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
         // Not List.of: an end hook may leave a null result, which predict returns as it is.
         return Collections.unmodifiableList(Arrays.asList(out));
-    }
-
-    /** One request's {@link Hooks#failedBeforeStart}, skipped when no hook would see it. */
-    private void failedBeforeStart(List<Hook> composed, Hooks.Policy policy, Request request,
-            String checkpoint, Throwable failure, long startedAt) {
-        if (composed.isEmpty()) {
-            return;
-        }
-        PredictContext failed = new PredictContext(Collections.singletonList(request.state()),
-                request.questions(), checkpoint, this,
-                request.maxLen(), request.headMaxLen());
-        Hooks.failedBeforeStart(composed, failed, policy, failure, startedAt);
     }
 
     /** Answers one checkpoint's pending requests, one agent call per compatible group. */

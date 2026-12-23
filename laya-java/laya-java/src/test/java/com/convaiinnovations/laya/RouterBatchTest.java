@@ -403,7 +403,7 @@ class RouterBatchTest {
 
         @Override
         public void onRoute(PredictContext ctx) {
-            events.add("route:" + ctx.model());
+            events.add("route:" + ctx.decision().modelName());
         }
 
         @Override
@@ -460,7 +460,7 @@ class RouterBatchTest {
     }
 
     @Test
-    @DisplayName("a load failure reaches every request of its checkpoint, with no start")
+    @DisplayName("a load failure reaches no predict hook of its checkpoint, as in the reference")
     void loadFailureBeforeStart() throws IOException {
         Lifecycle trace = new Lifecycle();
         try (Router router = Router.builder().agents(building(Checkpoint.MULTILINGUAL))
@@ -475,14 +475,12 @@ class RouterBatchTest {
                     || failure.getMessage().contains("cannot build multilingual"),
                     failure.toString());
             assertEquals(List.of("route:english", "route:multilingual", "route:multilingual",
-                    "load:english", "start:a", "end:a",
-                    "error:b@multilingual", "end:b", "error:c@multilingual", "end:c"),
-                    trace.events);
+                    "load:english", "start:a", "end:a"), trace.events);
         }
     }
 
     @Test
-    @DisplayName("a routing failure reaches its own request before anything loads")
+    @DisplayName("a routing failure reaches no predict hook, and nothing loads")
     void routeFailureBeforeStart() throws IOException {
         Lifecycle trace = new Lifecycle();
         try (Router router = Router.builder().agents(building()).build()) {
@@ -492,7 +490,7 @@ class RouterBatchTest {
                     Request.of("bad", urgent()).options(RouteOptions.none().model("nope")),
                     Request.of("c", urgent()).options(ENGLISH))));
             assertEquals(List.of(), router.loaded());
-            assertEquals(List.of("route:english", "error:bad@null", "end:bad"), trace.events);
+            assertEquals(List.of("route:english"), trace.events);
         }
     }
 

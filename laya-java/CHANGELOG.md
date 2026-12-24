@@ -162,6 +162,11 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `CalibrationFile.apply`: accept boxed `Integer`, `Short`, `Byte` (widened to `Long`) and `Float`
+  (widened to `Double` via `(double) f`) wherever `Long` and `Double` are accepted — across
+  `version`, `temperature`, `temperature_by_options`, `binning_map` `bins`/`values`, and
+  type-name error reporting — while keeping `Boolean` rejected and preserving all results and
+  error messages for `Json.parsePython` outputs (#1771).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

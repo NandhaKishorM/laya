@@ -245,7 +245,7 @@ public final class CalibrationFile {
     // ------------------------------------------------------------------ version
 
     private static BigInteger readVersion(Map<?, ?> root) {
-        Object raw = root.get("version");
+        Object raw = widen(root.get("version"));
         if (raw == null) {
             return BigInteger.ONE;
         }
@@ -329,7 +329,7 @@ public final class CalibrationFile {
                         at + " must be an object with \"bins\" and \"values\", got "
                         + typeName(entryRaw));
             }
-            Object binsRaw = entry.get("bins");
+            Object binsRaw = widen(entry.get("bins"));
             Object valuesRaw = entry.get("values");
             BigInteger bins = binsRaw instanceof Long l ? BigInteger.valueOf(l)
                     : binsRaw instanceof BigInteger b ? b : null;
@@ -357,8 +357,9 @@ public final class CalibrationFile {
                 parsed.add(converted);
             }
             for (Object v : values) {
-                if (v instanceof Boolean
-                        || !(v instanceof Long || v instanceof BigInteger || v instanceof Double)) {
+                Object w = widen(v);
+                if (w instanceof Boolean
+                        || !(w instanceof Long || w instanceof BigInteger || w instanceof Double)) {
                     throw new IllegalArgumentException(numbersMsg);
                 }
             }
@@ -437,23 +438,40 @@ public final class CalibrationFile {
 
     // ------------------------------------------------------------------ Python conversions & repr
 
+    /**
+     * Normalises boxed Java numeric types into the types {@link Json#parsePython} produces:
+     * {@link Integer}, {@link Short} and {@link Byte} widen to {@link Long}, and {@link Float}
+     * widens to {@link Double} via {@code (double) f} (matching Python {@code float(np.float32)}).
+     * {@link Boolean} and all other types pass through unchanged.
+     */
+    private static Object widen(Object value) {
+        if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
+            return ((Number) value).longValue();
+        }
+        if (value instanceof Float f) {
+            return (double) f;
+        }
+        return value;
+    }
+
     private static Double tryConvertPythonFloat(Object raw) {
-        if (raw instanceof Boolean b) {
+        Object v = widen(raw);
+        if (v instanceof Boolean b) {
             return b ? 1.0 : 0.0;
         }
-        if (raw instanceof Double d) {
+        if (v instanceof Double d) {
             return d;
         }
-        if (raw instanceof Long l) {
+        if (v instanceof Long l) {
             return l.doubleValue();
         }
-        if (raw instanceof BigInteger big) {
+        if (v instanceof BigInteger big) {
             return big.doubleValue();
         }
-        if (raw instanceof Number n) {
+        if (v instanceof Number n) {
             return n.doubleValue();
         }
-        if (raw instanceof String s) {
+        if (v instanceof String s) {
             return tryParsePythonFloat(s);
         }
         return null;
@@ -518,22 +536,23 @@ public final class CalibrationFile {
     }
 
     private static String typeName(Object value) {
-        if (value == null) {
+        Object v = widen(value);
+        if (v == null) {
             return "NoneType";
         }
-        if (value instanceof Boolean) {
+        if (v instanceof Boolean) {
             return "bool";
         }
-        if (value instanceof Long || value instanceof BigInteger) {
+        if (v instanceof Long || v instanceof BigInteger) {
             return "int";
         }
-        if (value instanceof Double) {
+        if (v instanceof Double) {
             return "float";
         }
-        if (value instanceof String) {
+        if (v instanceof String) {
             return "str";
         }
-        if (value instanceof List<?>) {
+        if (v instanceof List<?>) {
             return "list";
         }
         return "dict";

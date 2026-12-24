@@ -463,4 +463,210 @@ final class CalibrationFileTest {
             assertEquals(0.8, cleared.answer("urgent").answerConfidence(), 1e-4);
         }
     }
+
+    // ------------------------------------------------------------------ boxed number types (#1771)
+
+    private static void assertPayloadsEqual(CalibrationFile.Payload expected,
+                                            CalibrationFile.Payload actual, String label) {
+        assertArrayEquals(expected.temperature(), actual.temperature(), 0.0, label + " temperature");
+        assertEquals(expected.temperatureByOptions(), actual.temperatureByOptions(),
+                label + " temperatureByOptions");
+        assertEquals(expected.binningMap(), actual.binningMap(), label + " binningMap");
+        assertEquals(expected.warnings(), actual.warnings(), label + " warnings");
+    }
+
+    @Test
+    @DisplayName("apply accepts Integer, Short, Byte and Float identically to Long and Double")
+    void boxedNumbersMatchLongAndDoublePayloads() {
+        CalibrationFile.Payload expectedIntPayload = CalibrationFile.apply(Map.of(
+                "version", 2L,
+                "temperature", List.of(1L, 2L, 3L),
+                "temperature_by_options", Map.of("choice:2", 2L),
+                "binning_map", Map.of("choice:2", Map.of("bins", 2L, "values", List.of(0L, 1L)))));
+
+        CalibrationFile.Payload fromInteger = CalibrationFile.apply(Map.of(
+                "version", Integer.valueOf(2),
+                "temperature", List.of(Integer.valueOf(1), Integer.valueOf(2), Integer.valueOf(3)),
+                "temperature_by_options", Map.of("choice:2", Integer.valueOf(2)),
+                "binning_map", Map.of("choice:2", Map.of(
+                        "bins", Integer.valueOf(2),
+                        "values", List.of(Integer.valueOf(0), Integer.valueOf(1))))));
+        assertPayloadsEqual(expectedIntPayload, fromInteger, "Integer");
+
+        CalibrationFile.Payload fromShort = CalibrationFile.apply(Map.of(
+                "version", Short.valueOf((short) 2),
+                "temperature", List.of(
+                        Short.valueOf((short) 1), Short.valueOf((short) 2), Short.valueOf((short) 3)),
+                "temperature_by_options", Map.of("choice:2", Short.valueOf((short) 2)),
+                "binning_map", Map.of("choice:2", Map.of(
+                        "bins", Short.valueOf((short) 2),
+                        "values", List.of(Short.valueOf((short) 0), Short.valueOf((short) 1))))));
+        assertPayloadsEqual(expectedIntPayload, fromShort, "Short");
+
+        CalibrationFile.Payload fromByte = CalibrationFile.apply(Map.of(
+                "version", Byte.valueOf((byte) 2),
+                "temperature", List.of(
+                        Byte.valueOf((byte) 1), Byte.valueOf((byte) 2), Byte.valueOf((byte) 3)),
+                "temperature_by_options", Map.of("choice:2", Byte.valueOf((byte) 2)),
+                "binning_map", Map.of("choice:2", Map.of(
+                        "bins", Byte.valueOf((byte) 2),
+                        "values", List.of(Byte.valueOf((byte) 0), Byte.valueOf((byte) 1))))));
+        assertPayloadsEqual(expectedIntPayload, fromByte, "Byte");
+
+        // Float widens via (double) f, matching Python's float(np.float32(x)).
+        CalibrationFile.Payload expectedFloatPayload = CalibrationFile.apply(Map.of(
+                "version", 2.0,
+                "temperature", List.of((double) 1.5f, (double) 2.25f, (double) 0.3f),
+                "temperature_by_options", Map.of("choice:2", (double) 1.75f),
+                "binning_map", Map.of("choice:2", Map.of(
+                        "bins", 2L,
+                        "values", List.of((double) 0.3f, (double) 0.75f)))));
+        CalibrationFile.Payload fromFloat = CalibrationFile.apply(Map.of(
+                "version", Float.valueOf(2.0f),
+                "temperature", List.of(Float.valueOf(1.5f), Float.valueOf(2.25f), Float.valueOf(0.3f)),
+                "temperature_by_options", Map.of("choice:2", Float.valueOf(1.75f)),
+                "binning_map", Map.of("choice:2", Map.of(
+                        "bins", Integer.valueOf(2),
+                        "values", List.of(Float.valueOf(0.3f), Float.valueOf(0.75f))))));
+        assertPayloadsEqual(expectedFloatPayload, fromFloat, "Float");
+        assertEquals(
+                List.of("laya: calibration temperatures are invalid or outside [0.5, 5]; "
+                        + "using temperature[2]=0.30000001192092896 -> 0.5. "
+                        + "Treat confidence from the affected entries as uncalibrated."),
+                fromFloat.warnings());
+
+        // Out-of-range Integer temperatures produce the same clamped values and warning as Long.
+        CalibrationFile.Payload expectedOos = CalibrationFile.apply(Map.of(
+                "version", 1L,
+                "temperature", List.of(0L, 1L, 2L),
+                "temperature_by_options", Map.of("choice:2", 10L)));
+        CalibrationFile.Payload fromIntOos = CalibrationFile.apply(Map.of(
+                "version", 1,
+                "temperature", List.of(0, 1, 2),
+                "temperature_by_options", Map.of("choice:2", 10)));
+        assertPayloadsEqual(expectedOos, fromIntOos, "Integer out-of-range temperature");
+        assertEquals(
+                List.of("laya: calibration temperatures are invalid or outside [0.5, 5]; "
+                        + "using temperature[0]=0 -> 0.5, choice:2=10 -> 5. "
+                        + "Treat confidence from the affected entries as uncalibrated."),
+                fromIntOos.warnings());
+    }
+
+    @Test
+    @DisplayName("Boolean remains refused and invalid Integer/Short/Float match Python messages")
+    void boxedBooleansAndInvalidNumbersMatchPython() {
+        // Boolean refused in version, bins, binning values; clamped+warned in temperature.
+        IllegalArgumentException boolVersion = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", Boolean.TRUE,
+                        "temperature", List.of(1.0, 1.0, 1.0))));
+        assertEquals("calibration JSON version must be an integer, got True",
+                boolVersion.getMessage());
+
+        IllegalArgumentException boolBins = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", 2,
+                        "temperature", List.of(1.0, 1.0, 1.0),
+                        "binning_map", Map.of("choice:2", Map.of(
+                                "bins", Boolean.TRUE,
+                                "values", List.of(0.5))))));
+        assertEquals(
+                "calibration JSON binning_map['choice:2'] must have an integer \"bins\" >= 1, got True",
+                boolBins.getMessage());
+
+        IllegalArgumentException boolValues = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", 2,
+                        "temperature", List.of(1.0, 1.0, 1.0),
+                        "binning_map", Map.of("choice:2", Map.of(
+                                "bins", 1,
+                                "values", List.of(Boolean.TRUE))))));
+        assertEquals(
+                "calibration JSON binning_map['choice:2'] values must be numbers, got [True]",
+                boolValues.getMessage());
+
+        CalibrationFile.Payload boolTemp = CalibrationFile.apply(Map.of(
+                "version", 1,
+                "temperature", List.of(Boolean.TRUE, 1.0, 1.0)));
+        assertArrayEquals(new double[] {1.0, 1.0, 1.0}, boolTemp.temperature(), 0.0);
+        assertEquals(
+                List.of("laya: calibration temperatures are invalid or outside [0.5, 5]; "
+                        + "using temperature[0]=True -> 1. "
+                        + "Treat confidence from the affected entries as uncalibrated."),
+                boolTemp.warnings());
+
+        // Invalid Integer / Short / Float match Python's apply_calibration_payload messages.
+        IllegalArgumentException zeroBins = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", 2,
+                        "temperature", List.of(1.0, 1.0, 1.0),
+                        "binning_map", Map.of("choice:2", Map.of(
+                                "bins", Integer.valueOf(0),
+                                "values", List.of())))));
+        assertEquals(
+                "calibration JSON binning_map['choice:2'] must have an integer \"bins\" >= 1, got 0",
+                zeroBins.getMessage());
+
+        IllegalArgumentException negShortBins = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", 2,
+                        "temperature", List.of(1.0, 1.0, 1.0),
+                        "binning_map", Map.of("choice:2", Map.of(
+                                "bins", Short.valueOf((short) -1),
+                                "values", List.of())))));
+        assertEquals(
+                "calibration JSON binning_map['choice:2'] must have an integer \"bins\" >= 1, got -1",
+                negShortBins.getMessage());
+
+        IllegalArgumentException floatBins = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", 2,
+                        "temperature", List.of(1.0, 1.0, 1.0),
+                        "binning_map", Map.of("choice:2", Map.of(
+                                "bins", Float.valueOf(2.0f),
+                                "values", List.of(0.5, 0.8))))));
+        assertEquals(
+                "calibration JSON binning_map['choice:2'] must have an integer \"bins\" >= 1, got 2.0",
+                floatBins.getMessage());
+
+        IllegalArgumentException nonIntFloatVersion = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", Float.valueOf(1.5f),
+                        "temperature", List.of(1.0, 1.0, 1.0))));
+        assertEquals("calibration JSON version must be an integer, got 1.5",
+                nonIntFloatVersion.getMessage());
+
+        IllegalArgumentException outOfRangeIntValue = assertThrows(IllegalArgumentException.class,
+                () -> CalibrationFile.apply(Map.of(
+                        "version", 2,
+                        "temperature", List.of(1.0, 1.0, 1.0),
+                        "binning_map", Map.of("choice:2", Map.of(
+                                "bins", 1,
+                                "values", List.of(Integer.valueOf(2)))))));
+        assertEquals(
+                "calibration JSON binning_map['choice:2'] values must be in [0, 1], got [2]",
+                outOfRangeIntValue.getMessage());
+
+        // typeName reports "int" / "float" for boxed Integer/Short/Byte/Float.
+        assertEquals("calibration JSON must be an object, got int",
+                assertThrows(IllegalArgumentException.class,
+                        () -> CalibrationFile.apply(Integer.valueOf(1))).getMessage());
+        assertEquals("calibration JSON must be an object, got float",
+                assertThrows(IllegalArgumentException.class,
+                        () -> CalibrationFile.apply(Float.valueOf(1.5f))).getMessage());
+        assertEquals(
+                "calibration JSON temperature_by_options must be an object of bucket -> float, got int",
+                assertThrows(IllegalArgumentException.class,
+                        () -> CalibrationFile.apply(Map.of(
+                                "version", 2,
+                                "temperature", List.of(1.0, 1.0, 1.0),
+                                "temperature_by_options", Integer.valueOf(1)))).getMessage());
+        assertEquals(
+                "calibration JSON binning_map must be an object of bucket -> {bins, values}, got float",
+                assertThrows(IllegalArgumentException.class,
+                        () -> CalibrationFile.apply(Map.of(
+                                "version", 2,
+                                "temperature", List.of(1.0, 1.0, 1.0),
+                                "binning_map", Float.valueOf(1.5f)))).getMessage());
+    }
 }

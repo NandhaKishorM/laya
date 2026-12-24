@@ -245,9 +245,11 @@ public final class ConfidenceGate {
     public static Optional<String> optionBucket(Answer answer) {
         int options;
         if (answer instanceof Answer.Choice choice) {
-            options = choice.probabilities().size();
+            Map<String, Double> probabilities = choice.probabilities();
+            options = probabilities == null ? 0 : probabilities.size();
         } else if (answer instanceof Answer.Score score) {
-            options = score.probabilities().size();
+            Map<String, Double> probabilities = score.probabilities();
+            options = probabilities == null ? 0 : probabilities.size();
         } else if (answer instanceof Answer.Noul) {
             // A noul carries no probability map, and the reference falls back to 2 for it rather
             // than refusing to bucket it.
@@ -329,7 +331,12 @@ public final class ConfidenceGate {
                         + "'default', got %s",
                         entry.getKey() == null ? "None" : PythonJson.repr(entry.getKey())));
             }
-            out.put(entry.getKey(), checkMinConfidence(entry.getValue().doubleValue()));
+            Number value = entry.getValue();
+            if (value == null) {
+                throw new IllegalArgumentException(
+                        "min_confidence must be a float in [0.0, 1.0], got None");
+            }
+            out.put(entry.getKey(), checkMinConfidence(value.doubleValue()));
         }
         return Map.copyOf(out);
     }

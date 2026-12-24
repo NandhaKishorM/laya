@@ -162,6 +162,12 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `ConfidenceGate`: avoid `NullPointerException` when `Answer.Choice` or `Answer.Score` carries
+  `null` probabilities in `optionBucket` (returning `Optional.empty()` so `resolve` and
+  `apply(answers, Map)` fall back to `"default"` and then `0.0`, matching Python's
+  `_option_bucket`) and when a per-bucket threshold map in `checkMinConfidenceMap` contains a
+  `null` value (throwing `IllegalArgumentException` with Python's exact message
+  `"min_confidence must be a float in [0.0, 1.0], got None"`) (#1769).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

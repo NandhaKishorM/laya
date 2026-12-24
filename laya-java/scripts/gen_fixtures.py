@@ -2027,6 +2027,46 @@ def lang_temperatures():
         ("tbo-nonzero-int", {"de": {"temperature_by_options": 1}}),
         ("tbo-nonzero-float", {"de": {"temperature_by_options": 1.5}}),
         ("tbo-true", {"de": {"temperature_by_options": True}}),
+        # String temperature parsing follows Python's `float(s)`, not Java's `Double.parseDouble`.
+        ("str-java-only-rejected", {"de": {
+            "temperature": ["2.0f", "2.0d", "3.5D"],
+            "temperature_by_options": {"choice:2": "0x1.8p+0", "choice:3-5": "2.0F"},
+        }}),
+        ("str-python-underscores-and-unicode", {"de": {
+            "temperature": ["1_2", "2.5_0", "\u00a02.5\u00a0"],
+            "temperature_by_options": {
+                "choice:2": "\u0662.\u0665",
+                "choice:3-5": "\u20072.5",
+                "choice:6-10": "\u3000 2.5",
+                "choice:11+": "2.5e0_1",
+            },
+        }}),
+        ("str-special-floats-and-overflow", {"de": {
+            "temperature": ["inf", "-inf", "nan"],
+            "temperature_by_options": {
+                "choice:2": "Infinity",
+                "choice:3-5": "1e999",
+                "choice:6-10": "1e-999",
+                "choice:11+": 10 ** 400,
+            },
+        }}),
+        ("str-whitespace-signs-dots", {"de": {
+            "temperature": [" 2.5 ", "\t2.5\n", "+2.5"],
+            "temperature_by_options": {
+                "choice:2": ".5",
+                "choice:3-5": "5.",
+                "choice:6-10": "-2.5",
+            },
+        }}),
+        ("str-malformed-rejected", {"de": {
+            "temperature": ["1__2", "_12", "12_"],
+            "temperature_by_options": {
+                "choice:2": "",
+                "choice:3-5": "   ",
+                "choice:6-10": "\u0661\u066b\u0665",
+                "choice:11+": "\u001c2.5",
+            },
+        }}),
     ]
 
     cases = []

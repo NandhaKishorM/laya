@@ -162,6 +162,10 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `Router.predict`: forward the token and head budgets a Router-level start hook sets through
+  `ctx.maxLen` / `ctx.headMaxLen` to the agent, as `Router.predictBatch` and Python's
+  `Router.predict` already do, so a state over the hook's budget is truncated and reported as such
+  (#1775).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

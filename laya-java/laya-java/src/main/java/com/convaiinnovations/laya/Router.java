@@ -1566,9 +1566,6 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
         // `Hooks.around` so ctx.skip, the error-before-end order, failure suppression and
         // elapsed/usage all behave as they do on an Agent.
-        //
-        // ctx.maxLen/headMaxLen are NOT forwarded: Agent.predict takes no budget arguments, so a
-        // Router-level start hook that sets one is ignored here.
         List<Prediction> answered;
         try (Lease held = lease) {
             // Resolved inside the try, not above it: a statement between the acquisition and this
@@ -1577,9 +1574,12 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             String resolved = languageFor(decision, lang);
             PredictContext ctx = new PredictContext(Collections.singletonList(state), questions,
                     decision.model().wireName(), this);
+            // The token budgets a Router-level start hook sets are seeded on the agent call, as
+            // they are for predictBatch; this is the single-state path of the same inference.
             answered = Hooks.around(composed, ctx, policy,
                     (states, asked, maxLen, headMaxLen) -> withoutDefaultHooks(() ->
-                            List.of(held.agent().predict(states.get(0), asked, resolved))));
+                            held.agent().predictBatch(states, asked, resolved, 0, false,
+                                    HookCall.none(), maxLen, headMaxLen)));
         }
         if (answered == null || answered.isEmpty()) {
             // Only a hook can cause this, by skipping with no result. Inventing one would report

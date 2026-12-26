@@ -12,6 +12,9 @@ see [Installing](README.md#installing).
 
 ### Added
 
+- `shield.Shield`, Python's `laya.shield`: `check` / `confirm` / `report` / `save` over `Event` and
+  `Answer`, `Event.fromJson`, and state and key files that load in either runtime. Recorded from
+  Python in `fixtures/shield.json`. The HTTP endpoints are not ported.
 - Per-call `max_len` / `head_max_len` on `Agent.predict`, `Agent.predictBatch` and single
   `Router.predict`, as Python's. A start hook can replace them; a budget that leaves no room for a
   question's options is refused with Python's message.

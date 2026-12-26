@@ -775,6 +775,33 @@ digests:
 })
 ```
 
+## Shield
+
+`com.convaiinnovations.laya.shield.Shield` is Python's `laya.shield`: a firewall against attacks by
+AI agents on your own logins, look-ups, changes and payments. It is fixed rules and memory, with no
+model and no checkpoint.
+
+```java
+Shield shield = Shield.builder().statePath(Path.of("shield.json")).build();
+Answer answer = shield.check(
+        Event.of("payment").account("4471").device("d-19").to("5501928831").amount(480).build());
+switch (answer.verdict()) {
+    case "allow_now" -> { /* go on */ }
+    case "require_approval" -> { /* ask for a second step, then shield.confirm(answer.checkId()) */ }
+    default -> { /* block: stop */ }
+}
+shield.save();
+```
+
+Send only what your own server knows, never what the caller claims, and do not show the reasons to
+the caller. `report(checkId, "attack")` protects every account from that payee, device and session,
+and `"safe"` takes it back. `Event.fromJson` reads an event from decoded JSON and refuses a field it
+does not know. `traps`, `maxAccounts` and `askNewDevice` are on the builder.
+
+A `Shield` is safe to share between threads. Keep one per process and send an account always to the
+same one. The state file and its `.key` file are Python's: either runtime loads what the other saved.
+`laya-serve`'s HTTP endpoints for the shield are not part of this SDK.
+
 ## Threads
 
 `Agent.open(model, graph)` leaves the thread count to ONNX Runtime, which is what the Python

@@ -6844,7 +6844,15 @@ def metrics():
     return {"qtypes": QTYPES, "ece": ece, "confidence_from_probs": probs}
 
 
+def shield():
+    """What `laya.shield` answers and saves, recorded by `shield_cases.py`: its docstring has the format."""
+    import shield_cases
+
+    return shield_cases.record()
+
+
 FAMILIES = {
+    "shield.json": shield,
     "calibration_file.json": calibration_file,
     "digests.json": digests,
     "router_digests.json": router_digests,
@@ -6893,6 +6901,15 @@ def render(payload):
     order and this generator builds them deterministically, so the output is still canonical.
     """
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def renderer(filename):
+    """`shield.json` keeps one step or case per line, so that a change to a story reads as a change."""
+    if filename == "shield.json":
+        import shield_cases
+
+        return shield_cases.render
+    return render
 
 
 def unverifiable(payload):
@@ -6989,7 +7006,7 @@ def main(argv=None):
         examined += 1
         path = os.path.join(target_dir, filename)
         payload = build()
-        fresh = render(payload)
+        fresh = renderer(filename)(payload)
         # A fresh --out directory holds nothing to protect, so "left alone" there would leave the
         # file absent and look like success; under --strict it is the error it is everywhere else.
         if unverifiable(payload) and (os.path.exists(path) or (args.out and args.strict)):

@@ -1,5 +1,8 @@
 package com.convaiinnovations.laya;
 
+import com.convaiinnovations.laya.hooks.OptionStabilityReport;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,10 +22,19 @@ import java.util.Optional;
  * confident one for a choice or a score, and reports that window's own numbers so the fields stay
  * mutually consistent. {@link Window} is what makes that readable rather than mysterious.
  */
-public record LongPrediction(String model, Map<String, Windowed> answers, LongUsage usage) {
+public record LongPrediction(String model, Map<String, Windowed> answers, LongUsage usage,
+                             Map<String, OptionStabilityReport> reliability) {
 
     public LongPrediction {
         answers = Map.copyOf(answers);
+        reliability = reliability == null || reliability.isEmpty()
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(reliability));
+    }
+
+    /** Backwards-compatible constructor with no reliability reports. */
+    public LongPrediction(String model, Map<String, Windowed> answers, LongUsage usage) {
+        this(model, answers, usage, Map.of());
     }
 
     /**
@@ -97,6 +109,11 @@ public record LongPrediction(String model, Map<String, Windowed> answers, LongUs
     public Answer answer(String questionId) {
         Windowed windowed = answers.get(questionId);
         return windowed == null ? null : windowed.answer();
+    }
+
+    /** Shorthand for one reliability report, or null when none was attached for that id. */
+    public OptionStabilityReport reliability(String questionId) {
+        return reliability.get(questionId);
     }
 
     /** The window that decided one question, empty when no window did. */

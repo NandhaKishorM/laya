@@ -1,0 +1,13 @@
+[package]
+name = "laya-termux"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "OpenAI-compatible Laya decision server for Android/Termux"
+license = "Apache-2.0"
+
+[dependencies]
+laya-onnx = { package = "laya-onnx", path = "..", default-features = false, features = ["load-dynamic"] }
+serde = "1"
+serde_json = "1"
+

@@ -1,5 +1,5 @@
 [workspace]
-members = ["samples/laya-sample", "samples/laya-benchmark", "samples/laya-routing"]
+members = ["samples/laya-sample", "samples/laya-benchmark", "samples/laya-routing", "termux"]
 
 [package]
 # Published on crates.io as `laya-onnx`; the library itself is still

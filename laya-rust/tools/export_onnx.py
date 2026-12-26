@@ -280,8 +280,12 @@ def export_onnx(model, out_dir: str, opset: int = 18):
     dummy = _dummy_inputs()
 
     # Declare all three free dimensions: batch, seq, markers.
-    batch = Dim("batch", min=1, max=1024)
-    seq = Dim("seq", min=1, max=8192)
+    # PyTorch 2.9's exporter specializes the attention path away from singleton
+    # dimensions and rejects a dynamic range whose lower bound includes 1.
+    # Runtime inference still accepts batch/sequence length 1; these bounds only
+    # describe the exported symbolic graph and avoid that exporter constraint.
+    batch = Dim("batch", min=2, max=1024)
+    seq = Dim("seq", min=2, max=8192)
     markers = Dim("markers", min=2, max=512)   # min=2: TopK(k=2) constraint
 
     dynamic_shapes = (
@@ -382,7 +386,13 @@ def copy_tokenizer(model_dir: str, out_dir: str):
         # (a strip-and-cache SDK regenerates them at load time from tokenizer.json).
         if fname.endswith(".nopost.json") or fname.endswith(".nopost.json.meta"):
             continue
-        shutil.copy2(os.path.join(src_tok, fname), os.path.join(dst_tok, fname))
+        destination = os.path.join(dst_tok, fname)
+        # Hugging Face's cache may materialize snapshots read-only. Make an
+        # existing generated artifact writable before an intentional --force
+        # refresh instead of deleting it or failing mid-export.
+        if os.path.exists(destination):
+            os.chmod(destination, 0o600)
+        shutil.copy2(os.path.join(src_tok, fname), destination)
         n += 1
     print("  tokenizer/  (%d files)" % n)
 

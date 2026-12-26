@@ -506,6 +506,8 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         }
         options.Revision = spec.Revision;
         options.ExpectedSha256 = spec.ExpectedSha256;
+        // router.py `_build` hands the agent the source's own pair; a built-in source loads from the template's repository.
+        options.CalibrationSource = (spec.IsBuiltInSource ? options.HuggingFaceRepo : source.Repo, source.Subfolder);
         return options;
     }
 

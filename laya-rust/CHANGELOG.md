@@ -8,6 +8,12 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
 
 ### Added
 
+- `LayaEngine::load_calibration(path)` (Python `load_calibration`): apply a calibration file to an
+  engine already built, replacing the temperatures and the binning map as a whole; a refused file
+  changes nothing. A version 2 file fitted for another checkpoint now warns (at construction too)
+  and still loads, as in Python.
+- `Calibration::ece_score` (Python `ece_score`): expected calibration error over equal-width
+  confidence bins.
 - `OptionStabilityHook`, ported from Python's `laya/hooks.py`: a reliability signal from reordered
   and renamed copies of each choice question that ride in the same batch. New
   `OptionStabilityHook`, `OptionStabilityOptions`, `OptionLayout`, `ProbesSpec`, `VariantsSpec`,
@@ -131,9 +137,7 @@ regenerated from laya (Python) 0.4.14 for the supported paths (see the known gap
   `routing/calibration_probe.json`). A `binning_map` recalibrates `answer_confidence` only, from
   the unrounded temperature-scaled value and before the four-place rounding, so the
   `min_confidence` gate and `predict_long`'s window choice see the binned value; a call whose `lang`
-  selects a `lang_temperatures` entry skips it, as in Python. Not ported: the warning for a version
-  2 file fitted to another checkpoint, because an ONNX agent has no `model_id_or_path` to compare
-  (such a file loads as Python loads it, without that warning). API notes: `LayaOptions` has a new
+  selects a `lang_temperatures` entry skips it, as in Python. API notes: `LayaOptions` has a new
   public field, `calibration`, so code that builds it without `..Default::default()` must add it;
   `LayaEngine::binning_map` and the public `calibration_file` module are new.
 - `LayaShortlist::predict_tournament`, Python's `predict_tournament`: a choice with more than

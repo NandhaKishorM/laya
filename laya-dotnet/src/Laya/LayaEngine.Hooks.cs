@@ -34,8 +34,7 @@ public sealed partial class LayaEngine
         _fakeInference = infer;
         _tokenizer = null!;
         _langTemperatures = new Dictionary<string, ResolvedLangTemperature>();
-        _temperature = null!;
-        _temperatureByOptions = null!;
+        _calibration = new([1.0, 1.0, 1.0], new Dictionary<string, double>(), null);
         Config = null!;
         Artifacts = null!;
     }

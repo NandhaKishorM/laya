@@ -194,6 +194,74 @@ public static class Calibration
     }
 
     /// <summary>
+    /// Expected Calibration Error across <paramref name="bins"/> equal-width confidence bins, Python's <c>ece_score</c>
+    /// (<c>common.py</c>). The first bin is closed at 0 and every other is open below; an empty input is NaN.
+    /// </summary>
+    /// <param name="conf">The confidence of each answer.</param>
+    /// <param name="correct">1 for a right answer and 0 for a wrong one, in the order of <paramref name="conf"/>.</param>
+    /// <param name="bins">The number of bins, at least 1.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="bins"/> is below 1, with Python's <c>ValueError</c> text; or the two lists differ in length.
+    /// </exception>
+    public static double EceScore(IReadOnlyList<double> conf, IReadOnlyList<double> correct, int bins = 15)
+    {
+        ArgumentNullException.ThrowIfNull(conf);
+        ArgumentNullException.ThrowIfNull(correct);
+        if (bins < 1) throw new ArgumentException($"bins must be an integer of at least 1, got {bins}");
+        if (conf.Count == 0) return double.NaN;
+
+        var step = 1.0 / bins;
+        var error = 0.0;
+        var selected = new double[conf.Count];
+        var right = new double[conf.Count];
+        for (var i = 0; i < bins; i++)
+        {
+            // np.linspace(0, 1, bins + 1): i * (1 / bins), with the last edge exactly 1.
+            var lo = i * step;
+            var hi = i == bins - 1 ? 1.0 : (i + 1) * step;
+            var count = 0;
+            for (var j = 0; j < conf.Count; j++)
+            {
+                if (!((i == 0 ? conf[j] >= lo : conf[j] > lo) && conf[j] <= hi)) continue;
+                // numpy indexes `correct` with a mask of conf's length, and refuses another length there.
+                if (correct.Count != conf.Count)
+                    throw new ArgumentException($"conf and correct must have the same length, got {conf.Count} and {correct.Count}");
+                selected[count] = conf[j];
+                right[count++] = correct[j];
+            }
+            if (count == 0) continue;
+            var gap = PairwiseSum(selected.AsSpan(0, count)) / count - PairwiseSum(right.AsSpan(0, count)) / count;
+            error += (double)count / conf.Count * Math.Abs(gap);
+        }
+        return error;
+    }
+
+    // numpy's pairwise summation, which `mean` uses: a plain running sum differs from it in the last digits.
+    private static double PairwiseSum(ReadOnlySpan<double> a)
+    {
+        if (a.Length < 8)
+        {
+            var total = 0.0;
+            foreach (var v in a) total += v;
+            return total;
+        }
+        if (a.Length <= 128)
+        {
+            Span<double> r = stackalloc double[8];
+            a[..8].CopyTo(r);
+            var i = 8;
+            for (; i < a.Length - a.Length % 8; i += 8)
+                for (var j = 0; j < 8; j++) r[j] += a[i + j];
+            var total = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+            for (; i < a.Length; i++) total += a[i];
+            return total;
+        }
+        var half = a.Length / 2;
+        half -= half % 8;
+        return PairwiseSum(a[..half]) + PairwiseSum(a[half..]);
+    }
+
+    /// <summary>
     /// The expected level of a score answer: the probability-weighted mean of the level indices,
     /// so a fractional value rather than the most likely level.
     /// </summary>

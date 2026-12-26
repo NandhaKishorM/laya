@@ -491,6 +491,16 @@ optionally, a histogram-binning map; this SDK reads and applies one, it does not
 using var engine = LayaEngine.Create(new LayaOptions { Calibration = "calibration.json" });
 ```
 
+`engine.LoadCalibration("other.json")` does the same to an engine already built (Python's `load_calibration`). The file is
+the whole calibration state: a second one replaces both temperature tables and the binning map (a file without one clears it),
+`LangTemperatures` are kept, and a refused file changes nothing. It is safe to call while predictions run.
+
+A `"version": 2` file records the checkpoint it was fitted for (`model_id_or_path`, `subfolder`, `config`). When that differs from
+the engine's, a warning says so and the file still loads. The engine's `model_id_or_path` is `ModelDirectory` (or
+`LAYA_ONNX_DIR`) when set, else `HuggingFaceRepo` with the checkpoint's subfolder; under a router, the registered source (a built-in checkpoint keeps `HuggingFaceRepo`).
+
+`Calibration.EceScore(conf, correct, bins: 15)` is Python's `ece_score`, for measuring a fit on held-out data.
+
 ```json
 {
   "version": 1,
@@ -1263,7 +1273,7 @@ them.
 | Type | Members | Purpose |
 |---|---|---|
 | `SequenceBuilder` (static) | `TypeName(QuestionType)`, `RenderInstructions(Question)`, `RenderOptions(Question)`, `Build(ILayaTokenizer, object? state, Question, int maxLen, int headMaxLen, bool truncateLeft = false)` | Builds `[CLS] <type> question: … [SEP] [MASK] opt0 [MASK] opt1 … [SEP] state [SEP]` and returns the marker positions. Useful for seeing exactly how an option is rendered. |
-| `Calibration` (static) | `TempMin` (0.5), `TempMax` (5.0), `ClampTemperature`, `TempBucket`, `ResolveTemperature`, `Probabilities`, `Softmax`, `ConfidenceFromProbs`, `AnswerConfidence`, `ExpectedScore`, `ArgMax`, `Round4` | Logits to calibrated probabilities, confidence and scores. |
+| `Calibration` (static) | `TempMin` (0.5), `TempMax` (5.0), `ClampTemperature`, `TempBucket`, `ResolveTemperature`, `Probabilities`, `Softmax`, `ConfidenceFromProbs`, `AnswerConfidence`, `EceScore`, `ExpectedScore`, `ArgMax`, `Round4` | Logits to calibrated probabilities, confidence and scores. |
 | `Collator` (static) | `MinMarkers` (2), `Collate(IReadOnlyList<SequenceItem>, int padId)` | Pads a batch into the tensors the ONNX graph takes. |
 | `CollatedBatch`, `SequenceItem` | tensor arrays and shapes | Collator input and output. |
 | `PythonJson` (static) | `State`, `Criterion`, `Instructions`, `Dumps(value, escapeNonAscii, fallbackToStr)`, `Repr(double)` | Serialization that matches Python's `json.dumps` byte for byte, in the three dialects the prompt uses. |
@@ -1478,10 +1488,6 @@ Where this SDK deliberately does not match the Python reference, so nobody has t
   `LayaRouter.Predict` and `LayaBatchOptions.Lang` / `MaxLen` / `HeadMaxLen` on `LayaRouter.PredictBatch` throw
   `ArgumentException`: Python's `predict` has the one `lang` argument, and `predict_batch` has no such arguments (it is a
   `TypeError` there), only the per-request keys.
-- **A version 2 calibration file's checkpoint-identity warning is not emitted.** Python warns when the `model_id_or_path`,
-  `subfolder` or `config` a file records differs from the agent's, but its `model_id_or_path` is the string the caller
-  passed (a PyTorch checkpoint path or Hub id), which this SDK has no equivalent of. Temperatures, binning and errors are
-  unaffected, and the file loads as Python's does.
 - **A calibration file's refusals are `InvalidDataException`.** Python raises `ValueError` (and an `OverflowError` for an
   integer too large for a float); the message here is the exception's name and text, as for a malformed checkpoint config.
   The clamp warning is a `RuntimeWarning` in Python; it reaches `Trace` here as text, with no category, shown once per call

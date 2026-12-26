@@ -30,8 +30,6 @@ const NOT_JS = new Set([
   "a refusal beats an identity warning",
 ]);
 
-const IDENTITY = "calibration was fitted for model_id_or_path=";
-
 function fakeProvider() {
   return {
     async runEncoder(_b: any) {
@@ -43,6 +41,13 @@ function fakeProvider() {
   };
 }
 const Q = { q: { type: "choice" as const, instructions: "Pick one", criteria: { a: "A", b: "B" } } };
+
+// `JSON.parse` keeps no float-ness or big integers, so this port prints the values the clamp
+// warning lists as `9`, `0` and `inf` where Python prints `9.0`, `-0.0` and every digit.
+const asParsed = (message: string): string =>
+  message.startsWith("laya: calibration temperatures")
+    ? message.replace(/-0\.0\b/g, "0").replace(/(\d)\.0\b/g, "$1").replace(/=10{50,}/g, "=inf")
+    : message;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -57,7 +62,9 @@ describe("calibration_probe.json payloads", () => {
     const skip = payload === undefined || NOT_JS.has(row.label);
     it.skipIf(skip)(row.label, () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const make = () => new Agent({ provider: fakeProvider(), cfg: row.identity.cfg, calibration: payload } as any);
+      const { cfg, model_id_or_path: modelIdOrPath, subfolder } = row.identity;
+      const options = { provider: fakeProvider(), cfg, modelIdOrPath, subfolder };
+      const make = () => new Agent({ ...options, calibration: payload } as any);
       if (row.error_message !== undefined) {
         expect(make).toThrow(row.error_message);
         expect(warn).not.toHaveBeenCalled();
@@ -67,10 +74,18 @@ describe("calibration_probe.json payloads", () => {
       expect(agent.temperature).toEqual(row.result.temperature);
       expect(agent.temperatureByOptions).toEqual(row.result.temperature_by_options);
       expect(agent.binningMap).toEqual(row.result.binning_map);
-      // The checkpoint identity warning has no TS equivalent: the port is not told the
-      // model id or subfolder a Python agent compares against.
-      const expected = row.warnings.map((w: any) => w.message).filter((m: string) => !m.startsWith(IDENTITY));
-      expect(warn.mock.calls.length).toBe(expected.length);
+      const expected = row.warnings.map((w: any) => asParsed(w.message));
+      expect(warn.mock.calls.map((c) => c[0])).toEqual(expected);
+
+      // The same file applied to an agent already built.
+      warn.mockClear();
+      const built = new Agent(options as any);
+      warn.mockClear();
+      built.loadCalibration(payload);
+      expect(built.temperature).toEqual(row.result.temperature);
+      expect(built.temperatureByOptions).toEqual(row.result.temperature_by_options);
+      expect(built.binningMap).toEqual(row.result.binning_map);
+      expect(warn.mock.calls.map((c) => c[0])).toEqual(expected);
     });
   }
 });
@@ -97,6 +112,45 @@ describe("calibration_probe.json lookups", () => {
       else expect(call()).toBe(expected);
     });
   }
+});
+
+describe("Agent.loadCalibration", () => {
+  const map = { "choice:2": { bins: 2, values: [0.3, 0.55] } };
+
+  it("replaces the whole state on a second load and keeps the language overrides", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const agent = new Agent({ provider: fakeProvider(), lang_temperatures: { de: { temperature: [2, 2, 2] } } } as any);
+    agent.loadCalibration({ temperature: [1.5, 1.5, 1.5], temperature_by_options: { "choice:2": 3 }, binning_map: map });
+    expect((await agent.systemOne("hello", Q)).answers.q.answer_confidence).toBe(0.55);
+
+    agent.loadCalibration({ temperature: [1, 1, 1] });
+    expect(agent.temperatureByOptions).toEqual({});
+    expect(agent.binningMap).toBeNull();
+    expect((await agent.systemOne("hello", Q)).answers.q.answer_confidence).toBeCloseTo(0.8808, 4);
+    expect(agent.langTemperatures.de.temperature).toEqual([2, 2, 2]);
+  });
+
+  it("changes nothing when the payload is refused", () => {
+    const agent = new Agent({ provider: fakeProvider() } as any);
+    agent.loadCalibration({ temperature: [1.5, 2, 1.25], binning_map: map });
+    expect(() => agent.loadCalibration({ temperature: [1, 1] })).toThrow(
+      "calibration JSON must contain temperature: [3 floats]",
+    );
+    expect(agent.temperature).toEqual([1.5, 2, 1.25]);
+    expect(agent.binningMap).toEqual(map);
+  });
+
+  it("compares the checkpoint's own config, not the option overrides", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const agent = new Agent({
+      provider: fakeProvider(), cfg: { max_len: 512, temperature: [1, 1, 1] }, max_len: 64, binningMap: map,
+      modelIdOrPath: "repo", subfolder: "sub",
+    } as any);
+    agent.loadCalibration({
+      version: 2, temperature: [1, 1, 1], model_id_or_path: "repo", subfolder: "sub", config: { max_len: 512 },
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
 });
 
 describe("Agent calibration", () => {

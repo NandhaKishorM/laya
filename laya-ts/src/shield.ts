@@ -79,15 +79,18 @@ const FIELDS = [
 
 /**
  * A copy with every field filled in. A field it does not know is refused, as Python's `Event(...)` refuses it:
- * a misspelt `payee` would otherwise be a payment to nobody. A `null` action or role stays `null`.
+ * a misspelt `payee` would otherwise be a payment to nobody. Only `ok` and `balance` may be `null`: Python does
+ * not read `None` as left out, so reading `null` that way could let through what it would stop.
  */
 function fill(e: ShieldEvent): Event {
-  for (const name of Object.keys(e)) {
+  for (const [name, value] of Object.entries(e)) {
     if (!FIELDS.includes(name)) throw new Error(`Event.__init__() got an unexpected keyword argument '${name}'`);
+    if (value === null && name !== "ok" && name !== "balance") {
+      throw new Error(name === "action" ? `action must be one of ${ACTIONS.join(", ")}` : `${name} must not be null`);
+    }
   }
   return {
-    action: e.action === undefined ? "other" : e.action, account: e.account ?? "",
-    role: e.role === undefined ? "customer" : e.role, session: e.session ?? "", ip: e.ip ?? "", device: e.device ?? "",
+    action: e.action ?? "other", account: e.account ?? "", role: e.role ?? "customer", session: e.session ?? "", ip: e.ip ?? "", device: e.device ?? "",
     ok: e.ok ?? null, resource: e.resource ?? "", owner: e.owner ?? "", amount: e.amount ?? 0, to: e.to ?? "",
     balance: e.balance ?? null, text: e.text ?? "",
   };
@@ -965,7 +968,6 @@ export class Shield {
   private async write(path: string): Promise<void> {
     const fs = nodeFs().promises;
     await fs.writeFile(`${path}.key.part`, hex(this.key), { mode: 0o600 });
-    await fs.rename(`${path}.key.part`, `${path}.key`);
     const file = await fs.open(`${path}.part`, "w", 0o600);
     try {
       // Written as it is built: the whole state can be longer than the longest string V8 can hold.
@@ -1002,6 +1004,8 @@ export class Shield {
     } finally {
       await file.close();
     }
+    // Both are whole before either takes its place: a new key beside an old state would lose every fingerprint.
+    await fs.rename(`${path}.key.part`, `${path}.key`);
     await fs.rename(`${path}.part`, path);
   }
 

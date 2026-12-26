@@ -564,3 +564,51 @@ describe("shield state file is streamed", () => {
     expect(() => new Shield({ statePath: path })).toThrow();
   });
 });
+
+describe("shield refuses a null field", () => {
+  it.each(["account", "role", "session", "ip", "device", "resource", "owner", "amount", "to", "text"])(
+    "%s, which Python does not read as left out", (name) => {
+      const f = new Shield();
+      const event = { action: "payment", account: "y", [name]: null } as unknown as ShieldEvent;
+      expect(() => f.check(event, T)).toThrow(`${name} must not be null`);
+      expect(() => f.report(event, "attack", T)).toThrow(`${name} must not be null`);
+      expect(inside(f).accounts.map.size).toBe(0);
+    },
+  );
+
+  it("still takes a null ok and balance", () => {
+    expect(new Shield().check({ action: "payment", account: "y", ok: null, balance: null }, T).allow).toBe(true);
+  });
+});
+
+describe("shield save is not left half done", () => {
+  it("keeps the old key beside the old state when writing the state fails", async () => {
+    const path = join(folder(), "s.json");
+    const f = new Shield();
+    f.check({ account: "a", action: "login", ok: true }, T);
+    await f.save(path);
+    const key = readFileSync(`${path}.key`, "utf8"), state = readFileSync(path, "utf8");
+
+    const real = process.getBuiltinModule("node:fs");
+    const spy = vi.spyOn(process, "getBuiltinModule").mockImplementation(() => ({
+      ...real,
+      promises: {
+        ...real.promises,
+        open: async (name: string, flags: string, mode: number) => {
+          const handle = await real.promises.open(name, flags, mode);
+          return {
+            writeFile: () => Promise.reject(new Error("disk full")),
+            close: () => handle.close(),
+          };
+        },
+      },
+    }) as never);
+    try {
+      await expect(new Shield().save(path)).rejects.toThrow("disk full");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readFileSync(`${path}.key`, "utf8")).toBe(key);
+    expect(readFileSync(path, "utf8")).toBe(state);
+  });
+});

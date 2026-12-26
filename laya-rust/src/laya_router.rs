@@ -1089,7 +1089,7 @@ impl LayaRouter {
     #[track_caller]
     pub fn new(options: LayaRouterOptions) -> Result<Self> {
         Self::with_named_factory(options, |_, opts| {
-            let engine = LayaEngine::create(opts.clone())?;
+            let engine = LayaEngine::create_routed(opts.clone())?;
             Ok(Arc::new(engine) as Arc<dyn LayaPredictor>)
         })
     }

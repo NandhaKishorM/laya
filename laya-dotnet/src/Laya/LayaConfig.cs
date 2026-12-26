@@ -114,6 +114,9 @@ public sealed class LayaConfig
     /// </summary>
     internal object? TemperatureSource { get; }
 
+    /// <summary>The whole parsed file, Python's <c>cfg</c>: what a calibration file's recorded config is compared against.</summary>
+    internal IReadOnlyDictionary<string, object?> Values { get; private init; } = new Dictionary<string, object?>();
+
     /// <summary>Read a config from a <c>rl_agent_config.json</c> file.</summary>
     /// <remarks>The model named in a temperature error is the directory that holds the file.</remarks>
     public static LayaConfig Load(string path) => Load(path, null);
@@ -182,7 +185,7 @@ public sealed class LayaConfig
             temperature,
             byOptions,
             temperatureSource,
-            beforeWarning);
+            beforeWarning) { Values = root };
     }
 
     // `cfg.get("max_len", 512)` and `cfg.get("head_max_len", 192)`. Python keeps whatever the JSON held and fails at

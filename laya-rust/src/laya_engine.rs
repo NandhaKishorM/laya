@@ -18,7 +18,7 @@ use crate::answers::{
 };
 use crate::batch_prediction::{self, BatchOptions};
 use crate::calibration::Calibration;
-use crate::calibration_file::{BinningMap, CalibrationFile};
+use crate::calibration_file::{BinningMap, CalibrationFile, CheckpointIdentity};
 use crate::collator::{CollatedBatch, Collator, SequenceItem};
 use crate::confidence::apply_confidence_gate;
 use crate::error::{LayaError, Result};
@@ -32,6 +32,7 @@ use crate::laya_options::{LayaCheckpoint, LayaExecutionProvider, LayaOptions};
 use crate::long_prediction::{self, LongOptions};
 use crate::model_artifacts::{ModelArtifacts, ModelPaths};
 use crate::predict_options::PredictOptions;
+use crate::python_json_reader::PyJson;
 use crate::questions::{Question, QuestionSet, QuestionType};
 use crate::sequence_builder::SequenceBuilder;
 use crate::structured::{self, DecisionResult};
@@ -47,7 +48,7 @@ use std::collections::HashMap;
 use std::path::Path;
 #[cfg(any(test, feature = "test-hooks"))]
 use std::sync::RwLock;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MODEL_NAME: &str = "laya-rl-agent";
 
@@ -108,6 +109,39 @@ pub(crate) fn refuse_null_states(states: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// Python's `(model_id_or_path, subfolder, cfg)` for this engine. A directory the caller named
+/// (`model_directory`, `LAYA_ONNX_DIR`) is the path Python would be given; otherwise it is the
+/// repository and its subfolder. A router names its source whatever directory serves it.
+fn identity_of(
+    options: &LayaOptions,
+    artifacts: &ModelArtifacts,
+    routed: bool,
+    config: PyJson,
+) -> CheckpointIdentity {
+    let directory = options
+        .model_directory
+        .as_deref()
+        .filter(|dir| !dir.as_os_str().is_empty());
+    let by_path = artifacts.checkpoint.is_none()
+        && options.cache_subdirectory.is_none()
+        && (directory.is_some() || !routed);
+    let (model, subfolder) = if by_path {
+        let path = directory.unwrap_or(&artifacts.directory);
+        (path.to_string_lossy().into_owned(), None)
+    } else {
+        let subfolder = options.hugging_face_download_subfolder();
+        (
+            options.hugging_face_repo.clone(),
+            Some(subfolder).filter(|s| !s.is_empty()),
+        )
+    };
+    CheckpointIdentity::new(
+        PyJson::Str(model),
+        subfolder.map_or(PyJson::Null, PyJson::Str),
+        config,
+    )
+}
+
 fn question_ids(questions: &QuestionSet) -> Vec<String> {
     questions.ids().map(str::to_string).collect()
 }
@@ -121,18 +155,78 @@ enum ModelSessions {
     Split { encoder: Session, head: Session },
 }
 
+/// The state a calibration file replaces. [`LayaEngine::load_calibration`] appends a node and
+/// never edits one, so [`LayaEngine::config`] and [`LayaEngine::binning_map`] can lend from `&self`
+/// while predictions run, and a forward pass reads one file's values.
+struct Calibrated {
+    config: LayaConfig,
+    /// Python's `self.binning_map`: the histogram-binning map a calibration file installed, if any.
+    binning_map: Option<BinningMap>,
+    next: OnceLock<Box<Calibrated>>,
+}
+
+impl Calibrated {
+    fn new(config: LayaConfig, binning_map: Option<BinningMap>) -> Self {
+        Calibrated {
+            config,
+            binning_map,
+            next: OnceLock::new(),
+        }
+    }
+
+    /// The node in force: the last of the chain.
+    fn latest(&self) -> &Calibrated {
+        let mut node = self;
+        while let Some(next) = node.next.get() {
+            node = next;
+        }
+        node
+    }
+
+    /// Puts what `file` holds in force. A file that changes nothing adds nothing, so reloading
+    /// one does not grow the chain.
+    fn install(&self, file: CalibrationFile) {
+        let current = self.latest();
+        let mut config = current.config.clone();
+        file.install_temperatures(&mut config);
+        if config.temperature_raw == current.config.temperature_raw
+            && config.temperature_by_options_raw == current.config.temperature_by_options_raw
+            && file.binning_map == current.binning_map
+        {
+            return;
+        }
+        let mut node = Box::new(Calibrated::new(config, file.binning_map));
+        let mut tail = current;
+        while let Err(refused) = tail.next.set(node) {
+            node = refused;
+            tail = tail.latest();
+        }
+    }
+}
+
+impl Drop for Calibrated {
+    // Unlinks the chain in a loop: the derived drop would recurse once per node.
+    fn drop(&mut self) {
+        let mut next = self.next.take();
+        while let Some(mut node) = next {
+            next = node.next.take();
+        }
+    }
+}
+
 /// Answers typed questions about a piece of state in one forward pass. See the module docs.
 pub struct LayaEngine {
     sessions: Mutex<ModelSessions>,
     tokenizer: Box<dyn LayaTokenizer>,
-    config: LayaConfig,
+    /// The checkpoint's config and binning map, or those of the calibration file in force.
+    calibrated: Calibrated,
+    /// What a version 2 calibration file is compared against.
+    identity: CheckpointIdentity,
     artifacts: ModelArtifacts,
     /// Python's `self.lang_temperatures`: the resolved per-language overrides.
     lang_temperatures: LangTemperatures,
     /// The installed hooks and the hook policy this engine was built with.
     hooks: EngineHooks,
-    /// Python's `self.binning_map`: the histogram-binning map a calibration file installed, if any.
-    binning_map: Option<BinningMap>,
     /// Test seam, absent from default builds; `None` unless a test installs one.
     #[cfg(any(test, feature = "test-hooks"))]
     forward_hook: RwLock<Option<ForwardHook>>,
@@ -158,6 +252,18 @@ impl LayaEngine {
     /// `model_directory` is trusted as-is.
     #[track_caller]
     pub fn create(options: LayaOptions) -> Result<Self> {
+        Self::build(options, false)
+    }
+
+    /// [`Self::create`] for a router, whose options name the source Python's router would hand
+    /// the agent.
+    #[track_caller]
+    pub(crate) fn create_routed(options: LayaOptions) -> Result<Self> {
+        Self::build(options, true)
+    }
+
+    #[track_caller]
+    fn build(options: LayaOptions, routed: bool) -> Result<Self> {
         let artifacts = ModelArtifacts::resolve(&options)?;
         // `resolve` has already verified `expected_sha256` (else `LAYA_SHA256_DIGESTS`), before
         // it looked for the config or the tokenizer: nothing below runs on an unverified file.
@@ -197,27 +303,26 @@ impl LayaEngine {
         // Python reads the calibration file last in `ONNXAgent.__init__`, after the checkpoint's
         // temperatures and the lang table, and `if calibration:` skips an empty path. A file's
         // temperatures replace both of the checkpoint's maps and make the list three long.
-        let binning_map = match options
+        let identity = identity_of(&options, &artifacts, routed, deferred.values);
+        let mut binning_map = None;
+        if let Some(path) = options
             .calibration
             .as_deref()
             .filter(|path| !path.as_os_str().is_empty())
         {
-            Some(path) => {
-                let file = CalibrationFile::load(path)?;
-                file.install_temperatures(&mut config);
-                file.binning_map
-            }
-            None => None,
-        };
+            let file = CalibrationFile::load_for(path, &identity)?;
+            file.install_temperatures(&mut config);
+            binning_map = file.binning_map;
+        }
 
         Ok(LayaEngine {
             sessions: Mutex::new(sessions),
             tokenizer: Box::new(tokenizer),
-            config,
+            calibrated: Calibrated::new(config, binning_map),
+            identity,
             artifacts,
             lang_temperatures,
             hooks: EngineHooks::new(options.hooks)?,
-            binning_map,
             #[cfg(any(test, feature = "test-hooks"))]
             forward_hook: RwLock::new(None),
         })
@@ -233,16 +338,35 @@ impl LayaEngine {
         })
     }
 
-    /// The histogram-binning map a calibration file installed ([`LayaOptions::calibration`]);
-    /// `None` when there was no file or the file held no `binning_map`.
+    /// Apply a calibration file to this engine, Python's `load_calibration`, read as
+    /// [`LayaOptions::calibration`] is at construction. The file is the whole calibration state: it
+    /// replaces the per-type and per-bucket temperatures and the binning map (a file without one
+    /// clears it), including what an earlier file installed. [`LayaOptions::lang_temperatures`] are
+    /// kept. A version 2 file fitted for another checkpoint warns and still loads.
+    ///
+    /// Safe to call while predictions run: each forward pass is decoded with one file's values,
+    /// though the windows of a [`Self::predict_long`] under way may see both. Each load that
+    /// changes something keeps the state it replaced until the engine is dropped.
+    ///
+    /// A missing or unreadable file is [`LayaError::Io`], and a file Python refuses is the error
+    /// [`CalibrationFile::parse`] gives it. Either way the engine is left as it was.
+    pub fn load_calibration(&self, path: impl AsRef<Path>) -> Result<()> {
+        let file = CalibrationFile::load_for(path.as_ref(), &self.identity)?;
+        self.calibrated.install(file);
+        Ok(())
+    }
+
+    /// The histogram-binning map in force, from [`LayaOptions::calibration`] or
+    /// [`Self::load_calibration`]; `None` when there was no file or the file held no `binning_map`.
     pub fn binning_map(&self) -> Option<&BinningMap> {
-        self.binning_map.as_ref()
+        self.calibrated.latest().binning_map.as_ref()
     }
 
     /// The loaded checkpoint's configuration. With a calibration file its `temperature` fields are
-    /// the file's, as Python's `agent.temperature` is after `load_calibration`.
+    /// the file's, as Python's `agent.temperature` is after `load_calibration`. A later
+    /// [`Self::load_calibration`] does not change a reference already held.
     pub fn config(&self) -> &LayaConfig {
-        &self.config
+        &self.calibrated.latest().config
     }
 
     /// The resolved per-language temperatures ([`LayaOptions::lang_temperatures`]); empty when
@@ -440,8 +564,8 @@ impl LayaEngine {
         let (budget, warnings) = long_prediction::window_budget_warned(
             tokenizer,
             questions,
-            self.config.max_len,
-            self.config.head_max_len,
+            self.config().max_len,
+            self.config().head_max_len,
             explicit_window,
             options.stride.unwrap_or(0),
         )?;
@@ -493,7 +617,7 @@ impl LayaEngine {
             long_prediction::batch_cap(
                 spans.len(),
                 budget.window,
-                long_prediction::default_window(self.config.max_len, self.config.head_max_len),
+                long_prediction::default_window(self.config().max_len, self.config().head_max_len),
                 options.batch_size.unwrap_or(0),
             )
             .unwrap_or(spans.len()),
@@ -623,8 +747,8 @@ impl LayaEngine {
         let Some(questions) = evidence.questions.as_ref().filter(|q| !q.is_empty()) else {
             return Ok(()); // nothing to fit
         };
-        let config_max_len = SequenceBuilder::signed(self.config.max_len);
-        let config_head_max_len = SequenceBuilder::signed(self.config.head_max_len);
+        let config_max_len = SequenceBuilder::signed(self.config().max_len);
+        let config_head_max_len = SequenceBuilder::signed(self.config().head_max_len);
         let max_len = evidence.max_len.unwrap_or(config_max_len);
         let head_max_len = evidence.head_max_len.unwrap_or(config_head_max_len);
         if max_len == config_max_len
@@ -881,9 +1005,9 @@ impl LayaEngine {
     ) -> CallParams<'a> {
         CallParams {
             lang,
-            max_len: max_len.unwrap_or_else(|| SequenceBuilder::signed(self.config.max_len)),
+            max_len: max_len.unwrap_or_else(|| SequenceBuilder::signed(self.config().max_len)),
             head_max_len: head_max_len
-                .unwrap_or_else(|| SequenceBuilder::signed(self.config.head_max_len)),
+                .unwrap_or_else(|| SequenceBuilder::signed(self.config().head_max_len)),
         }
     }
 
@@ -1001,6 +1125,7 @@ impl LayaEngine {
         // hardcoded so this stays correct if the graph is re-exported with a wider action head.
         let n_act = output.act_logits.len() / batch.count;
 
+        let calibrated = self.calibrated.latest();
         let mut results = Vec::with_capacity(state_count);
         for (state_index, state_usage) in state_usages.into_iter().enumerate() {
             let offset = state_index * ids.len();
@@ -1017,7 +1142,11 @@ impl LayaEngine {
                     .lang_temperatures
                     .temperature_for(params.lang, question.question_type(), k)
                     .unwrap_or_else(|| {
-                        Calibration::resolve_temperature(&self.config, question.question_type(), k)
+                        Calibration::resolve_temperature(
+                            &calibrated.config,
+                            question.question_type(),
+                            k,
+                        )
                     });
                 let row_start = row * batch.marker_count;
                 let row_logits = &output.logits[row_start..row_start + batch.marker_count];
@@ -1035,7 +1164,7 @@ impl LayaEngine {
 
                 let answer_confidence = decoded_answer_confidence(
                     &p,
-                    self.binning_map.as_ref().filter(|_| !lang_override),
+                    calibrated.binning_map.as_ref().filter(|_| !lang_override),
                     question.question_type(),
                 )?;
                 answers.insert(
@@ -1807,6 +1936,100 @@ mod tests {
 
         assert_eq!(answer.answer_confidence(), answer.confidence());
         assert_eq!(0.7, answer.answer_confidence());
+    }
+
+    fn calibration(json: &str) -> CalibrationFile {
+        CalibrationFile::parse(json).unwrap()
+    }
+
+    fn chain_length(head: &Calibrated) -> usize {
+        std::iter::successors(Some(head), |node| node.next.get().map(|next| &**next)).count()
+    }
+
+    #[test]
+    fn a_calibration_file_replaces_what_is_in_force_and_an_unchanged_one_adds_nothing() {
+        let state = Calibrated::new(LayaConfig::parse("{}").unwrap(), None);
+        let held = state.latest();
+        let binned = r#"{"temperature": [2, 2, 2], "temperature_by_options": {"noul:2": 3},
+            "binning_map": {"noul:2": {"bins": 1, "values": [0.5]}}}"#;
+        state.install(calibration(binned));
+        state.install(calibration(binned));
+        assert_eq!(2, chain_length(&state));
+        assert!(state.latest().binning_map.is_some());
+        assert_eq!(vec![1.0; 3], held.config.temperature, "a held state stays");
+
+        state.install(calibration(r#"{"temperature": [4, 4, 4]}"#));
+        let latest = state.latest();
+        assert_eq!(vec![4.0; 3], latest.config.temperature);
+        assert!(latest.config.temperature_by_options.is_empty());
+        assert!(latest.binning_map.is_none());
+    }
+
+    #[test]
+    fn concurrent_loads_all_land_and_a_long_chain_drops() {
+        let state = Calibrated::new(LayaConfig::parse("{}").unwrap(), None);
+        std::thread::scope(|scope| {
+            for t in [1.5, 2.5] {
+                let state = &state;
+                scope.spawn(move || {
+                    for i in 0..500 {
+                        let t = t + f64::from(i % 2);
+                        let file = format!(r#"{{"temperature": [{t}, {t}, {t}]}}"#);
+                        state.install(calibration(&file));
+                        let seen = &state.latest().config.temperature;
+                        assert!(seen.iter().all(|x| *x == seen[0]), "{seen:?}");
+                    }
+                });
+            }
+        });
+        let mut long = Calibrated::new(state.config.clone(), None);
+        for _ in 0..200_000 {
+            let mut head = Calibrated::new(state.config.clone(), None);
+            head.next = OnceLock::from(Box::new(long));
+            long = head;
+        }
+        drop(long);
+    }
+
+    #[test]
+    fn the_identity_is_the_named_directory_else_the_repository_and_subfolder() {
+        let artifacts = |checkpoint| ModelArtifacts {
+            directory: "cache/laya".into(),
+            model: ModelPaths::Fused {
+                model_path: "cache/laya/model.onnx".into(),
+            },
+            config_path: "cache/laya/rl_agent_config.json".into(),
+            tokenizer_path: "cache/laya/tokenizer.json".into(),
+            tokenizer_config_path: None,
+            checkpoint,
+            revision: None,
+        };
+        let warned = |options: &LayaOptions, checkpoint, routed, model: &str, subfolder: &str| {
+            let config = PyJson::parse(r#"{"max_len": 8, "temperature": [1, 1, 1]}"#).unwrap();
+            let identity = identity_of(options, &artifacts(checkpoint), routed, config);
+            let file = format!(
+                r#"{{"version": 2, "temperature": [1, 1, 1], "model_id_or_path": {model},
+                    "subfolder": {subfolder}, "config": {{"max_len": 8.0}}}}"#
+            );
+            let (warnings, _) = CalibrationFile::parse_for_identity(&file, &identity);
+            assert_eq!(
+                Vec::<String>::new(),
+                warnings,
+                "{model} {subfolder} routed={routed}"
+            );
+        };
+        let mut options = LayaOptions::default();
+        let multilingual = Some(LayaCheckpoint::Multilingual);
+        let repo = r#""convaiinnovations/laya""#;
+        warned(&options, multilingual, false, repo, r#""multilingual""#);
+        // `LAYA_ONNX_DIR`: a directory with no checkpoint.
+        warned(&options, None, false, r#""cache/laya""#, "null");
+        warned(&options, None, true, repo, r#""multilingual""#);
+        options.checkpoint = LayaCheckpoint::English;
+        warned(&options, Some(LayaCheckpoint::English), false, repo, "null");
+        options.model_directory = Some("my/export".into());
+        warned(&options, None, false, r#""my/export""#, "null");
+        warned(&options, None, true, r#""my/export""#, "null");
     }
 
     fn binning(entries: &str) -> BinningMap {

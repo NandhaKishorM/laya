@@ -784,7 +784,7 @@ fitters and `save_calibration` write it.
 
 - **`LayaOptions::calibration`.** The path of a JSON file (also `LayaOptions::set_calibration`),
   read when the engine is built, after the checkpoint's own temperatures and the `lang_temperatures`
-  table, as Python reads it. It is construction-time only: there is no per-call form. A router
+  table, as Python reads it. There is no per-call form. A router
   passes it to every engine it builds. `None`, like an empty path, loads nothing. The file is read
   with the crate's Python-json reader (what `json.load` accepts, including `NaN` and `Infinity`),
   as strict UTF-8 like the checkpoint's config; Python opens it with the locale encoding.
@@ -815,13 +815,17 @@ fitters and `save_calibration` write it.
   and an empty `binning_map` (`{}`) does nothing. The `min_confidence` gate and `predict_long`'s
   window choice read `answer_confidence`, so they see the binned value.
   `LayaEngine::binning_map()` returns the map.
-- **Not ported: the checkpoint-identity warning.** Python warns when a version 2 file records a
-  `model_id_or_path`, `subfolder` or `config` other than the agent's. An ONNX agent's
-  `model_id_or_path` is the string its caller passed to name the PyTorch checkpoint (a Hub id or a
-  path); this crate loads an exported artifact directory and has no such string, so there is
-  nothing faithful to compare. A version 2 file loads exactly as Python loads it, with the same
-  temperatures, binning, errors and clamp warning, but never warns about the checkpoint it was
-  fitted for. Check that the file matches the checkpoint yourself.
+- **On a built engine.** `engine.load_calibration(path)` is Python's `load_calibration`. The file is
+  the whole calibration state: it replaces both temperature tables and the binning map (a file
+  without one clears it), `lang_temperatures` are kept, and a refused file changes nothing. It takes
+  `&self` and is safe to call while predictions run.
+- **Checkpoint identity.** A `"version": 2` file records the `model_id_or_path`, `subfolder` and
+  `config` it was fitted for. When they differ from the engine's, a warning says so and the file
+  still loads. The engine's `model_id_or_path` is `model_directory` (or `LAYA_ONNX_DIR`) when set,
+  else `hugging_face_repo` with the checkpoint's subfolder; under a router, the registered source.
+  `CalibrationFile::load` has no engine to compare with and never warns about it.
+- **`ece_score`.** `Calibration::ece_score(conf, correct, 15)` is Python's `ece_score` (expected
+  calibration error over equal-width confidence bins), for measuring a fit on held-out data.
 
 ---
 

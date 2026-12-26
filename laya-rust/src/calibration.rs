@@ -5,12 +5,36 @@
 //! Grouped as associated functions on a `Calibration` type rather than free functions, so the
 //! call sites read as `Calibration::temp_bucket(...)` etc.
 
+use crate::error::{LayaError, Result};
 use crate::laya_config::LayaConfig;
 use crate::questions::QuestionType;
 use crate::sequence_builder::SequenceBuilder;
 
 /// Namespace for calibration math. See the module docs for the source this ports.
 pub struct Calibration;
+
+/// numpy's `add.reduce` over contiguous doubles: unrolled by eight up to 128 values, and split on a
+/// multiple of eight above that.
+fn pairwise_sum(values: &[f64]) -> f64 {
+    let n = values.len();
+    if n < 8 {
+        return values.iter().fold(0.0, |sum, v| sum + v);
+    }
+    if n <= 128 {
+        let mut r = [0.0; 8];
+        r.copy_from_slice(&values[..8]);
+        let (blocks, rest) = values[8..].as_chunks::<8>();
+        for block in blocks {
+            for (sum, v) in r.iter_mut().zip(block) {
+                *sum += v;
+            }
+        }
+        let head = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        return rest.iter().fold(head, |sum, v| sum + v);
+    }
+    let half = n / 2 - (n / 2) % 8;
+    pairwise_sum(&values[..half]) + pairwise_sum(&values[half..])
+}
 
 impl Calibration {
     /// Lowest temperature that will be applied. A fitted temperature below 1 sharpens logits
@@ -164,6 +188,59 @@ impl Calibration {
             }
         }
         max.clamp(0.0, 1.0)
+    }
+
+    /// Expected Calibration Error across `bins` equal-width confidence bins, Python's `ece_score`
+    /// (`common.py`). The first bin is closed at 0 and every other is open below; an empty input is
+    /// NaN. `conf` holds the confidence of each answer and `correct` 1 for a right one and 0 for a
+    /// wrong one, in the same order. Sums are numpy's pairwise ones, so the result is Python's bit
+    /// for bit.
+    ///
+    /// `bins` below 1 is [`LayaError::InvalidConfig`] with Python's `ValueError` text, checked
+    /// first; so are two slices of different lengths when `conf` is not empty.
+    pub fn ece_score(conf: &[f64], correct: &[f64], bins: i64) -> Result<f64> {
+        if bins < 1 {
+            return Err(LayaError::InvalidConfig(format!(
+                "bins must be an integer of at least 1, got {bins}"
+            )));
+        }
+        if conf.is_empty() {
+            return Ok(f64::NAN);
+        }
+        if conf.len() != correct.len() {
+            return Err(LayaError::InvalidConfig(format!(
+                "conf and correct must have the same length, got {} and {}",
+                conf.len(),
+                correct.len()
+            )));
+        }
+        // `np.linspace(0, 1, bins + 1)`: `i * step`, with the last edge exactly 1.
+        let step = 1.0 / bins as f64;
+        let mut error = 0.0;
+        let mut selected = Vec::with_capacity(conf.len());
+        let mut right = Vec::with_capacity(conf.len());
+        for i in 0..bins {
+            let low = i as f64 * step;
+            let high = if i + 1 == bins {
+                1.0
+            } else {
+                (i + 1) as f64 * step
+            };
+            selected.clear();
+            right.clear();
+            for (&c, &hit) in conf.iter().zip(correct) {
+                if (if i == 0 { c >= low } else { c > low }) && c <= high {
+                    selected.push(c);
+                    right.push(hit);
+                }
+            }
+            if !selected.is_empty() {
+                let count = selected.len() as f64;
+                let gap = pairwise_sum(&selected) / count - pairwise_sum(&right) / count;
+                error += count / conf.len() as f64 * gap.abs();
+            }
+        }
+        Ok(error)
     }
 
     /// The expected level of a score answer: the probability-weighted mean of the level indices, a

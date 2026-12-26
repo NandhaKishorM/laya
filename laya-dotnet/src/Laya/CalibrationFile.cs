@@ -15,6 +15,12 @@ internal sealed record CalibrationPayload(
     IReadOnlyDictionary<string, BinningEntry>? BinningMap);
 
 /// <summary>
+/// The checkpoint an engine holds, as a version 2 calibration file records it: Python's <c>model_id_or_path</c>, <c>subfolder</c> and
+/// parsed <c>rl_agent_config.json</c>.
+/// </summary>
+internal sealed record CalibrationIdentity(object? ModelIdOrPath, object? Subfolder, IReadOnlyDictionary<string, object?>? Config);
+
+/// <summary>
 /// Python's <c>ONNXAgent.load_calibration</c> (<c>onnx_agent.py:266</c>), <c>apply_calibration_payload</c>
 /// (<c>calibrate.py:754</c>) and <c>apply_binning_map</c> (<c>calibrate.py:567</c>). Only the reading and applying side
 /// is ported: the fitters and <c>save_calibration</c> are not.
@@ -25,28 +31,33 @@ internal sealed record CalibrationPayload(
 /// </remarks>
 internal static partial class CalibrationFile
 {
+    /// <summary><c>CALIBRATION_VERSION</c>: files from this version record their checkpoint.</summary>
+    internal const int Version = 2;
+
     // int(str): [sign] digits, underscores only between digits. The input is already reduced to ASCII.
     [GeneratedRegex(@"^[+-]?[0-9]+(?:_[0-9]+)*$")]
     private static partial Regex IntShape();
 
     /// <summary><c>open(path)</c>, <c>json.load</c>, then <see cref="Apply"/>.</summary>
-    internal static CalibrationPayload Load(string path) =>
-        Apply(PythonJsonReader.Parse(PythonJsonReader.ReadAllText(path)));
+    internal static CalibrationPayload Load(string path) => Load(path, null);
+
+    /// <summary><see cref="Load(string)"/> for the engine that holds <paramref name="identity"/>.</summary>
+    internal static CalibrationPayload Load(string path, CalibrationIdentity? identity) =>
+        Apply(PythonJsonReader.Parse(PythonJsonReader.ReadAllText(path)), identity: identity);
 
     /// <summary>
     /// <c>apply_calibration_payload(agent, payload)</c>: validate the shape of <paramref name="payload"/>, and return the temperatures (clamped, with the clamp warning)
     /// and the binning map (<see langword="null"/> when the payload holds none) to install. Warnings go to <paramref name="warn"/>,
-    /// by default <see cref="WarnOnce"/>.
+    /// by default <see cref="WarnOnce"/>. A version 2 file recording another checkpoint than <paramref name="identity"/> warns and
+    /// still loads.
     /// </summary>
-    internal static CalibrationPayload Apply(object? payload, Action<string>? warn = null)
+    internal static CalibrationPayload Apply(object? payload, Action<string>? warn = null, CalibrationIdentity? identity = null)
     {
         warn ??= WarnOnce.Warn;
         if (payload is not IReadOnlyDictionary<string, object?> root)
             throw Refused($"calibration JSON must be an object, got {PythonFloat.TypeName(payload)}");
 
-        // The version is validated, but a version 2 file's recorded checkpoint (`_warn_if_identity_mismatch`) is not compared:
-        // Python's `model_id_or_path` is the string its caller passed, which this SDK has no equivalent of.
-        _ = ReadVersion(root);
+        var version = ReadVersion(root);
 
         if (!root.TryGetValue("temperature", out var temps) || temps is not List<object?> { Count: 3 } temperature)
             throw Refused("calibration JSON must contain temperature: [3 floats]");
@@ -63,7 +74,7 @@ internal static partial class CalibrationFile
         }
 
         var binning = ReadBinningMap(root);
-
+        if (version >= Version && identity is not null) WarnIfIdentityMismatch(root, identity, warn);
 
         var (applied, appliedByOptions) = InstallTemperatures(temperature, byOptions, warn);
         return new CalibrationPayload(applied, appliedByOptions, binning);
@@ -83,6 +94,53 @@ internal static partial class CalibrationFile
         var truncated = Math.Truncate(scaled);
         var bin = truncated <= 0 ? 0 : truncated >= entry.Bins - 1 ? entry.Bins - 1 : (int)truncated;
         return entry.Values[bin];
+    }
+
+    // ── checkpoint identity ──────────────────────────────────────────────────
+
+    /// <summary><c>_warn_if_identity_mismatch</c>: the recorded config is compared as written, the engine's without its temperatures.</summary>
+    private static void WarnIfIdentityMismatch(
+        IReadOnlyDictionary<string, object?> root, CalibrationIdentity current, Action<string> warn)
+    {
+        root.TryGetValue("model_id_or_path", out var model);
+        root.TryGetValue("subfolder", out var subfolder);
+        root.TryGetValue("config", out var config);
+        var currentConfig = current.Config?
+            .Where(kv => kv.Key is not ("temperature" or "temperature_by_options"))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        var sameConfig = PyEquals(config, currentConfig);
+        if (sameConfig && PyEquals(model, current.ModelIdOrPath) && PyEquals(subfolder, current.Subfolder)) return;
+        warn(
+            $"calibration was fitted for model_id_or_path={PythonFloat.Repr(model)} subfolder={PythonFloat.Repr(subfolder)} "
+            + $"but this agent is model_id_or_path={PythonFloat.Repr(current.ModelIdOrPath)} "
+            + $"subfolder={PythonFloat.Repr(current.Subfolder)}.{(sameConfig ? "" : " Checkpoint config identity differs.")} "
+            + "Loading the temperatures anyway.");
+    }
+
+    /// <summary>
+    /// Python's <c>==</c> over values its <c>json</c> module returns: <c>1 == 1.0 == True</c>, dict key order is ignored, and a
+    /// NaN equals a NaN (<c>json</c> hands out one object, which containers compare by identity first).
+    /// </summary>
+    private static bool PyEquals(object? a, object? b)
+    {
+        if (a is null || b is null) return a is null && b is null;
+        if (a is bool x) a = x ? 1L : 0L;
+        if (b is bool y) b = y ? 1L : 0L;
+        switch (a, b)
+        {
+            case (long or BigInteger, long or BigInteger): return Integer(a) == Integer(b);
+            case (double d, double e): return d.Equals(e);
+            case (double d, long or BigInteger): return double.IsInteger(d) && new BigInteger(d) == Integer(b);
+            case (long or BigInteger, double d): return double.IsInteger(d) && new BigInteger(d) == Integer(a);
+            case (string s, string t): return string.Equals(s, t, StringComparison.Ordinal);
+            case (List<object?> l, List<object?> m):
+                return l.Count == m.Count && l.Zip(m).All(p => PyEquals(p.First, p.Second));
+            case (IReadOnlyDictionary<string, object?> l, IReadOnlyDictionary<string, object?> m):
+                return l.Count == m.Count && l.All(kv => m.TryGetValue(kv.Key, out var other) && PyEquals(kv.Value, other));
+            default: return false;
+        }
+
+        static BigInteger Integer(object v) => v is long l ? l : (BigInteger)v;
     }
 
     // ── version ──────────────────────────────────────────────────────────────

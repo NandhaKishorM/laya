@@ -1,19 +1,21 @@
-//! Calibration files and histogram binning, model-free: the loader against Python's own
-//! `apply_calibration_payload` and `apply_binning_map` (the probe `routing/calibration_probe.json`,
-//! recorded over the synthetic inputs of `tools/calibration_cases.py`), the shipped fixture, reading
-//! the file, installing it on a config, the clamp warning through the `log` facade, and the router
-//! handing the path to every engine. The model-backed cases (`calibration_*`) run in the ordinary
-//! parity suites on engines built with the fixture (`common::engines`).
+//! Calibration files, histogram binning and `ece_score`, model-free but for `load_calibration`:
+//! the loader against Python's own `apply_calibration_payload`, `apply_binning_map` and
+//! `ece_score` (the probe `routing/calibration_probe.json`, recorded over the synthetic inputs of
+//! `tools/calibration_cases.py`), the shipped fixture, reading the file, installing it on a config,
+//! the clamp warning through the `log` facade, and the router handing the path to every engine. The
+//! model-backed cases (`calibration_*`) run in the ordinary parity suites on engines built with the
+//! fixture (`common::engines`).
 
 mod common;
 
 use common::routing_golden;
+use laya::calibration::Calibration;
 use laya::calibration_file::{BinningMap, CalibrationFile};
 use laya::error::LayaError;
 use laya::laya_config::LayaConfig;
 use laya::laya_options::{LayaCheckpoint, LayaOptions};
 use laya::laya_router::{LayaPredictor, LayaRouter, LayaRouterOptions};
-use laya::questions::QuestionSet;
+use laya::questions::{Question, QuestionSet};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -109,32 +111,25 @@ fn the_loader_matches_pythons_apply_calibration_payload_on_every_recorded_case()
     let mut identity_warnings = 0;
     for case in probe["payloads"].as_array().unwrap() {
         let label = case["label"].as_str().unwrap();
-        let (warnings, file) = CalibrationFile::parse_probe(case["json"].as_str().unwrap());
+        // The probe's agent: `model_id_or_path`, `subfolder` and `cfg`.
+        let (warnings, file) = CalibrationFile::parse_probe_for(
+            case["json"].as_str().unwrap(),
+            &case["identity"].to_string(),
+        );
         checked += 1;
 
-        // Python also warns, as a UserWarning, when a version 2 file records a model, subfolder or
-        // config other than the agent's. This crate has no `model_id_or_path` to compare (the engine
-        // loads an exported artifact directory), so it never emits that warning: the probe's identity
-        // warnings are the only ones filtered, and each is checked to be exactly that kind. Every
-        // other warning is compared word for word.
-        let mut expected = Vec::new();
-        for warning in case["warnings"].as_array().unwrap() {
-            let (category, message) = (
-                warning["category"].as_str().unwrap(),
-                warning["message"].as_str().unwrap(),
-            );
-            if category == "UserWarning" {
-                assert!(
-                    message.starts_with("calibration was fitted for model_id_or_path=")
-                        && message.ends_with("Loading the temperatures anyway."),
-                    "{label}: an unexpected UserWarning: {message}"
-                );
-                identity_warnings += 1;
-            } else {
-                assert_eq!("RuntimeWarning", category, "{label}");
-                expected.push(message);
-            }
-        }
+        let expected: Vec<&str> = case["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|warning| {
+                let message = warning["message"].as_str().unwrap();
+                if warning["category"] == "UserWarning" {
+                    identity_warnings += 1;
+                }
+                message
+            })
+            .collect();
         assert_eq!(expected, warnings, "{label}: warnings");
 
         if let Some(message) = case.get("error_message") {
@@ -227,6 +222,101 @@ fn binning_matches_pythons_apply_binning_map_on_every_recorded_lookup() {
 
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/calibration_fixture.json")
+}
+
+#[test]
+fn ece_score_matches_pythons_bit_for_bit_on_every_recorded_case() {
+    let Some(probe) = routing_golden::load("calibration_probe.json") else {
+        eprintln!("skip: routing golden not found (calibration_probe.json)");
+        return;
+    };
+    let cases = probe["ece"].as_array().unwrap();
+    for case in cases {
+        let label = case["label"].as_str().unwrap();
+        let numbers = |key: &str| -> Vec<f64> {
+            case[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(recorded_f64)
+                .collect()
+        };
+        let bins = case["bins"].as_i64().unwrap();
+        let score = Calibration::ece_score(&numbers("conf"), &numbers("correct"), bins);
+        if let Some(message) = case.get("error_message") {
+            assert_eq!(
+                message.as_str().unwrap(),
+                the_error_text(&score.expect_err(label)),
+                "{label}"
+            );
+            continue;
+        }
+        let (want, got) = (recorded_f64(&case["result"]), score.unwrap());
+        assert!(
+            want.to_bits() == got.to_bits() || (want.is_nan() && got.is_nan()),
+            "{label}: {want:?} vs {got:?}"
+        );
+    }
+    assert_eq!(17, cases.len(), "every recorded case ran");
+    assert!(Calibration::ece_score(&[0.5, 0.6], &[1.0], 15).is_err());
+}
+
+/// `load_calibration` on a built engine: the whole state is replaced, `lang_temperatures` are
+/// kept, and a refused file changes nothing.
+#[test]
+fn load_calibration_replaces_the_state_of_a_built_engine() {
+    let dir = std::env::temp_dir().join(format!("laya-load-calibration-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let refused = dir.join("refused.json");
+    std::fs::write(&refused, r#"{"temperature": [1.0, 1.0]}"#).unwrap();
+    let plain_file = dir.join("plain.json");
+    std::fs::write(&plain_file, r#"{"temperature": [1.5, 2.0, 1.25]}"#).unwrap();
+    let questions = QuestionSet::new()
+        .with(
+            "topic",
+            Question::choice_labels("What is it about?", ["billing", "delivery", "other"]).unwrap(),
+        )
+        .unwrap();
+
+    for checkpoint in common::engines::checkpoints() {
+        let Some(engine) = common::engines::load(checkpoint) else {
+            continue;
+        };
+        let answer = || {
+            let result = engine.predict("I was charged twice.", &questions).unwrap();
+            format!("{:?}", result["topic"])
+        };
+        let (plain, shipped) = (answer(), engine.config().temperature.clone());
+        let lang = format!("{:?}", engine.lang_temperatures());
+        assert!(engine.binning_map().is_none());
+
+        engine
+            .load_calibration(common::engines::calibration_fixture())
+            .unwrap();
+        let calibrated = answer();
+        assert_ne!(plain, calibrated);
+        assert_eq!(vec![1.8, 2.2, 1.3], engine.config().temperature);
+        assert_eq!(4, engine.config().temperature_by_options.len());
+        assert!(engine.binning_map().is_some());
+
+        assert_eq!(
+            "calibration JSON must contain temperature: [3 floats]",
+            the_error_text(&engine.load_calibration(&refused).unwrap_err())
+        );
+        assert!(matches!(
+            engine.load_calibration(dir.join("missing.json")),
+            Err(LayaError::Io(_))
+        ));
+        assert_eq!(calibrated, answer(), "a refused file changes nothing");
+
+        engine.load_calibration(&plain_file).unwrap();
+        assert_eq!(vec![1.5, 2.0, 1.25], engine.config().temperature);
+        assert!(engine.config().temperature_by_options.is_empty());
+        assert!(engine.binning_map().is_none());
+        assert_eq!(lang, format!("{:?}", engine.lang_temperatures()));
+        assert_ne!(shipped, engine.config().temperature);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -387,8 +477,8 @@ fn the_clamp_warning_reaches_the_log_once_per_text_and_a_version_2_file_adds_no_
     log::set_logger(&LOGGER).unwrap();
     log::set_max_level(log::LevelFilter::Warn);
 
-    // Accepted temperatures, and a version 2 file recorded for another checkpoint, say nothing:
-    // the identity warning is not ported.
+    // Accepted temperatures, and a version 2 file recorded for another checkpoint read with no
+    // engine to compare it with, say nothing.
     CalibrationFile::parse(r#"{"temperature": [1.5, 2.0, 1.25]}"#).unwrap();
     CalibrationFile::parse(
         r#"{"version": 2, "temperature": [1.5, 2.0, 1.25], "model_id_or_path": "elsewhere",

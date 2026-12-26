@@ -10,9 +10,7 @@ A payload case is `(label, text, identity)`. `text` is the JSON document, writte
 hold what Python's `json.load` accepts and a typed value cannot state (`NaN`, `Infinity`, an integer past
 float range, a duplicate key); a port reads it with its Python-json reader. `identity` names an entry of
 `IDENTITIES`: the `model_id_or_path`, `subfolder` and parsed `rl_agent_config.json` of the agent the payload is
-applied to, which a version 2 file is compared against. An SDK that has no equivalent of
-Python's `model_id_or_path` (the .NET and Rust SDKs have none) does not emit that comparison's warning: its tests skip the
-recorded warnings whose text starts "calibration was fitted for model_id_or_path=" and assert every other one.
+applied to, which a version 2 file is compared against (a mismatch warns).
 
 A lookup case is `(label, map name, bucket, confidence)` for `apply_binning_map`; the name picks an entry of `MAPS`,
 which are already validated maps, so only a valid one is written. A non-finite `confidence` is written as "nan"/"inf"/"-inf".
@@ -269,3 +267,31 @@ LOOKUP_CASES = (
        ("-inf", "main", "choice:3-5", float("-inf")), ("nan on a miss", "main", "score:3-5", float("nan")),
        ("inf on a miss", "main", "score:3-5", float("inf"))]
 )
+
+
+# `laya.common.ece_score` inputs: `(label, conf, correct, bins)`. A non-finite confidence is written as a string.
+def _spread(n, mul, mod):
+    """`n` confidences over [0, 1], many of them not exact in binary, and which were right."""
+    conf = [((i * mul) % mod) / (mod - 1) for i in range(n)]
+    return conf, [float((i * 7919) % 101 < 100 * c) for i, c in enumerate(conf)]
+
+
+ECE_CASES = [
+    ("empty", [], [], 15),
+    ("one right answer", [0.9], [1.0], 15),
+    ("zero is in the first bin", [0.0, 0.0], [1.0, 0.0], 15),
+    ("an edge belongs to the bin below it", [0.25, 0.5, 0.75, 1.0], [1.0, 0.0, 1.0, 1.0], 4),
+    ("edges that are not exact", [i / 15 for i in range(16)], [float(i % 2) for i in range(16)], 15),
+    ("tenths", [i / 10 for i in range(11)], [1.0] * 11, 10),
+    ("outside the range is in no bin", [-0.5, 1.5, 0.5], [1.0, 1.0, 0.0], 15),
+    ("nan is in no bin", [float("nan"), 0.5], [1.0, 0.0], 15),
+    ("one bin", [0.1, 0.7, 0.95], [0.0, 1.0, 1.0], 1),
+    ("more bins than values", [0.1, 0.7, 0.95], [0.0, 1.0, 1.0], 1000),
+    ("a short block", *_spread(7, 37, 101), 1),
+    ("an unrolled block", *_spread(100, 37, 101), 1),
+    ("a split block", *_spread(277, 613, 997), 1),
+    ("many values", *_spread(500, 613, 997), 15),
+    ("bins of zero", [0.5], [1.0], 0),
+    ("negative bins", [0.5], [1.0], -1),
+    ("bins are checked before the input", [], [], 0),
+]

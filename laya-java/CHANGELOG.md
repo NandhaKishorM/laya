@@ -18,8 +18,10 @@ see [Installing](README.md#installing).
 - The `routing` block on `Router` results: `Prediction.routing()`, `LongPrediction.routing()` and
   `Decisions.Decision.routing()`, set as Python's `Router` sets it.
 - `lang_temperatures` at open: `Agent.open(..., langTemperatures)` and
-  `AgentConfig.fromModelDirectory(dir, langTemperatures)`, replacing the config's table. Malformed
-  overrides are refused, and replaced values warned about, in Python's words.
+  `AgentConfig.fromModelDirectory(dir, langTemperatures)`. Malformed overrides are refused, and
+  replaced values warned about, in Python's words. Behaviour change: a `lang_temperatures` key in
+  `rl_agent_config.json` is now ignored, as Python ignores it, so a config carrying the key no
+  longer changes temperatures; pass the table to `Agent.open` instead.
 - `Metrics`: `eceScore`, `confidenceFromProbs` and `QTYPES`.
 - `Router.decide` / `Router.decideBatch`, taking the routing arguments, hooks and token budgets.
 
@@ -39,7 +41,7 @@ see [Installing](README.md#installing).
 - Loading a checkpoint (`Agent.open`, `AgentConfig.fromModelDirectory`) refuses an
   `option_layout` other than `"sequential"` or absent, with the Python ONNX runtime's messages, and
   warns about `temperature_by_options` keys no question can ask for, in the checkpoint's table and
-  in each `lang_temperatures` table. `AgentConfig.fromJson` and `fromReader` parse any layout.
+  in each `lang_temperatures` override passed at open. `AgentConfig.fromJson` and `fromReader` parse any layout.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
 - SHA-256 digest checks on `Agent.open` (Python's `verify_digests`): pass a map of path to hex
   digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is

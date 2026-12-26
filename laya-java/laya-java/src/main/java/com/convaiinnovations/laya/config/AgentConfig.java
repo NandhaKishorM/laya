@@ -25,6 +25,10 @@ import java.util.Set;
 /**
  * A checkpoint's {@code rl_agent_config.json}: sequence budgets and the fitted temperatures.
  *
+ * <p>A {@code lang_temperatures} key in the file is ignored, as in the reference: per-language
+ * overrides come only from the {@code langTemperatures} argument of
+ * {@link #fromModelDirectory(Path, Map)} and {@code Agent.open}.
+ *
  * <p>These must be read from the checkpoint and never defaulted. The three shipped checkpoints
  * disagree on every one of them: english is {@code max_len 512 / head_max_len 192} with fitted
  * per-bucket temperatures, multilingual is {@code 1024/256} with none at all, and typed-decisions
@@ -106,10 +110,10 @@ public final class AgentConfig {
 
     /**
      * {@link #fromModelDirectory(Path)} with the reference's {@code lang_temperatures} argument.
-     * A non-null map replaces the file's own {@code lang_temperatures}, which is then not read;
-     * see {@link #resolveLangTemperatures}.
+     * The argument is the only source of overrides: the file's own {@code lang_temperatures} is
+     * never read. See {@link #resolveLangTemperatures}.
      *
-     * @param langTemperatures the overrides, or null to keep the file's
+     * @param langTemperatures the overrides, or null for none
      * @throws IllegalArgumentException also for a malformed override
      */
     public static AgentConfig fromModelDirectory(Path modelDirectory,
@@ -118,17 +122,13 @@ public final class AgentConfig {
                 modelDirectory.resolve("rl_agent_config.json"), StandardCharsets.UTF_8))) {
             Map<String, Object> document = document(reader);
             refuseUnsupportedLayout(document);
-            if (langTemperatures != null) {
-                document = new LinkedHashMap<>(document);
-                document.put("lang_temperatures", langTemperatures);
-            }
-            return of(document);
+            return of(document, langTemperatures);
         }
     }
 
     /** Loads a config document from a reader. */
     public static AgentConfig fromReader(Reader reader) throws IOException {
-        return of(document(reader));
+        return of(document(reader), null);
     }
 
     private static Map<String, Object> document(Reader reader) throws IOException {
@@ -172,7 +172,7 @@ public final class AgentConfig {
         }
     }
 
-    private static AgentConfig of(Map<String, Object> document) {
+    private static AgentConfig of(Map<String, Object> document, Map<String, ?> langTemperatures) {
         double[] temperature = {1.0, 1.0, 1.0};
         Object raw = document.get("temperature");
         if (raw != null && !(raw instanceof List)) {
@@ -216,7 +216,7 @@ public final class AgentConfig {
         }
         warnUnreachableBuckets(byOptions.keySet(), "this checkpoint");
         Map<String, LangTemperatures> languages =
-                resolveLangTemperatures(document.get("lang_temperatures"), temperature);
+                resolveLangTemperatures(langTemperatures, temperature);
         Object rawLayout = document.get("option_layout");
         String optionLayout = rawLayout instanceof String ? (String) rawLayout : null;
         return new AgentConfig(

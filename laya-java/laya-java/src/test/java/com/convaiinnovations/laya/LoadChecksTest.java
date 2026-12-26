@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.convaiinnovations.laya.config.AgentConfig;
+import com.convaiinnovations.laya.json.Json;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,10 +44,15 @@ final class LoadChecksTest {
         return tests;
     }
 
+    @SuppressWarnings("unchecked")
     private void replay(String id, Map<String, Object> c) throws IOException {
         Path model = Files.createDirectories(tempDir.resolve(id));
         Files.writeString(model.resolve("rl_agent_config.json"), (String) c.get("config"),
                 StandardCharsets.UTF_8);
+        // The generator passes the config's table as the argument, the only way it applies.
+        Map<String, Object> overrides = (Map<String, Object>)
+                ((Map<String, Object>) Json.parse((String) c.get("config")))
+                        .get("lang_temperatures");
         String error = (String) c.get("error");
         List<String> logged = new ArrayList<>();
         Handler handler = new Handler() {
@@ -67,10 +73,10 @@ final class LoadChecksTest {
         logger.addHandler(handler);
         try {
             if (error == null) {
-                assertDoesNotThrow(() -> AgentConfig.fromModelDirectory(model));
+                assertDoesNotThrow(() -> AgentConfig.fromModelDirectory(model, overrides));
             } else {
                 IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
-                        () -> AgentConfig.fromModelDirectory(model));
+                        () -> AgentConfig.fromModelDirectory(model, overrides));
                 // The language-override errors have this port's own wording.
                 if (error.startsWith("option_layout")) {
                     assertEquals(error, refused.getMessage());

@@ -134,6 +134,7 @@ PYTEST_SUITES = [
     "tests/test_router_vega.py",
     "tests/test_policy.py",
     "tests/test_fitted.py",
+    "tests/test_shield.py",
 ]
 
 

@@ -403,13 +403,6 @@ function repoStr(spec: ModelSpec | null | undefined): string | null {
   return spec.subfolder ? `${spec.repo}/${spec.subfolder}` : spec.repo;
 }
 
-// What `Router.load` reads of a registration before it waits, so a later `register` of the same
-// name cannot change the source or pins of a build that is already queued.
-interface Build {
-  promise: Promise<unknown>;
-  retired: boolean;
-}
-
 // A tuple's repr, as Python prints a `(repo, subfolder)` pair in a refusal.
 function pyTupleRepr(parts: unknown[]): string {
   return `(${parts.map((part) => pyRepr(part)).join(", ")}${parts.length === 1 ? "," : ""})`;
@@ -444,7 +437,8 @@ export class Router extends HookRegistry {
   loader: AgentLoader | null;
   _agents: Map<string, unknown> = new Map();
   _order: string[] = []; // least-recently-used first
-  private readonly _loading = new Map<string, Build>();
+  // Only the promise still registered under a name can publish a new resident.
+  private readonly _loading = new Map<string, Promise<unknown>>();
   // The shape each source was registered in (a string, a pair, none), which `register` compares to
   // tell a changed registration from a repeated one: Python's `"x" != ("x", None)`.
   private readonly _sigs: Record<string, string> = {};
@@ -616,12 +610,8 @@ export class Router extends HookRegistry {
   // Detach the resident before the name can be reused. A pending build stays awaitable but can no
   // longer publish into the replacement's cache.
   private _retire(key: string): { pending: Promise<unknown> | null; freed: string[] } {
-    const old = this._loading.get(key);
-    let pending: Promise<unknown> | null = null;
-    if (old !== undefined && !old.retired) {
-      old.retired = true;
-      pending = old.promise;
-    }
+    const pending = this._loading.get(key) ?? null;
+    this._loading.delete(key);
     let freed: string[] = [];
     if (this._agents.has(key)) {
       this._agents.delete(key);
@@ -734,7 +724,7 @@ export class Router extends HookRegistry {
       return this._agents.get(key);
     }
     const loading = this._loading.get(key);
-    if (loading && !loading.retired) return loading.promise;
+    if (loading) return loading;
     // Capture the registration before waiting. Even a second replacement must not change the
     // source or pins of a request already queued for this one.
     const spec = this.models[key];
@@ -746,9 +736,13 @@ export class Router extends HookRegistry {
     }
     const pinned = hasOwn(this.revisions, key) ? this.revisions[key] : null;
     const digests = hasOwn(this.sha256Digests, key) ? { v: this.sha256Digests[key] } : null;
-    const build: Build = { promise: Promise.resolve(), retired: false };
     // Start in a microtask so even a synchronous loader sees its in-flight entry.
-    const pending = Promise.resolve().then(async () => {
+    const pending: Promise<unknown> = Promise.resolve().then(async () => {
+      // attach() can supply the Agent before the loader starts or while it awaits I/O.
+      if (this._loading.get(key) === pending && this._agents.has(key)) {
+        this._touch(key);
+        return this._agents.get(key);
+      }
       let agent: unknown;
       if (this.loader) {
         agent = await this.loader(key, spec);
@@ -770,9 +764,14 @@ export class Router extends HookRegistry {
           load(repo: string, opts?: Record<string, unknown>): Promise<unknown>;
         }).load(spec.repo, opts);
       }
-      // A registration replaced or removed while this was building: the caller that asked still gets
-      // this Agent, but it is not cached under the replacement's name.
-      if (build.retired) return agent;
+      // Retired builds belong only to their original callers. Finish tracking a live build
+      // before dispatch: a hook may await unregister() or register() on this very name.
+      if (this._loading.get(key) !== pending) return agent;
+      this._loading.delete(key);
+      if (this._agents.has(key)) {
+        this._touch(key);
+        return this._agents.get(key);
+      }
       this._agents.set(key, agent);
       this._order.push(key);
       const evicted = this._evict();
@@ -793,12 +792,11 @@ export class Router extends HookRegistry {
       );
       return agent;
     });
-    build.promise = pending;
-    this._loading.set(key, build);
+    this._loading.set(key, pending);
     try {
       return await pending;
     } finally {
-      if (this._loading.get(key) === build) this._loading.delete(key);
+      if (this._loading.get(key) === pending) this._loading.delete(key);
     }
   }
 
@@ -824,6 +822,8 @@ export class Router extends HookRegistry {
         }
       }
     }
+    // An attached Agent can be evicted while its original loader is still running.
+    for (const key of evicted) this._loading.delete(key);
     return evicted;
   }
 
@@ -860,21 +860,19 @@ export class Router extends HookRegistry {
 
   /** Free one model, or all of them; `onEvict` fires once per checkpoint actually freed, as in
    * Python. The models are gone before this returns its promise, so a caller that does not
-   * await it still sees `loaded` updated; await it to let the `onEvict` hooks finish. An
+   * await it still sees `loaded` updated; await it for pending builds and `onEvict` hooks. An
    * unknown name still throws synchronously, before anything is freed. */
   unload(name?: string | null): Promise<void> {
-    let freed: string[];
-    if (name === null || name === undefined) {
-      freed = [...new Set(this._order)].filter((key) => this._agents.has(key));
-      this._agents.clear();
-      this._order = [];
-    } else {
-      const key = this.resolve(name);
-      freed = this._agents.delete(key) ? [key] : [];
-      const i = this._order.indexOf(key);
-      if (i !== -1) this._order.splice(i, 1);
+    if (name !== null && name !== undefined) {
+      const { pending, freed } = this._retire(this.resolve(name));
+      return this._afterRetire(pending, freed);
     }
-    return this._fireEvict(freed);
+    const pending = [...this._loading.values()];
+    this._loading.clear();
+    const freed = [...new Set(this._order)].filter((key) => this._agents.has(key));
+    this._agents.clear();
+    this._order = [];
+    return this._afterRetire(pending.length ? Promise.allSettled(pending) : null, freed);
   }
 
   private async _fireEvict(freed: string[]): Promise<void> {

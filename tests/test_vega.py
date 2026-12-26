@@ -157,13 +157,30 @@ def test_fold_lowercases_the_engines_boolean_keys():
     assert a["type"] == "noul"
 
 
+def test_fold_score_is_the_expected_level_like_the_encoders():
+    # README.md and docs/questions-and-answers.md document score as the expected ordinal level
+    # on every lane; the vega lane returned the argmax int under score and kept the expectation
+    # in expected_score, so a rule like score >= 1.5 routed differently for the same
+    # distribution depending on which lane answered it.
+    s = lv._fold(_engine_answer(probs={"0": 0.2, "1": 0.5, "2": 0.3}, score=1,
+                                expected_score=1.1), Q["urgency"])
+    assert s["score"] == 1.1
+    assert s["level"] == 1
+    # Without expected_score, derive the expectation from the probabilities the way the encoder
+    # lanes do (float((np.arange(k) * p).sum())).
+    s2 = lv._fold(_engine_answer(probs={"0": 0.2, "1": 0.5, "2": 0.3}, score=1), Q["urgency"])
+    assert s2["score"] == 1.1
+    assert s2["level"] == 1
+
+
 def test_fold_choice_and_score_carry_laya_fields():
     c = lv._fold(_engine_answer(probs={"billing": 0.7, "technical": 0.2, "other": 0.1},
                                 choice="billing", prediction_set=["billing"]), Q["dept"])
     assert c["choice"] == "billing" and c["prediction_set"] == ["billing"]
     s = lv._fold(_engine_answer(probs={"0": 0.1, "1": 0.8, "2": 0.1}, score=1,
                                 expected_score=1.0), Q["urgency"])
-    assert s["score"] == 1 and s["legend"] == {"0": "not urgent", "1": "soon", "2": "blocking"}
+    assert s["score"] == 1.0 and s["level"] == 1
+    assert s["legend"] == {"0": "not urgent", "1": "soon", "2": "blocking"}
     assert s["expected_score"] == 1.0
 
 

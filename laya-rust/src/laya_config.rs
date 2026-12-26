@@ -6,10 +6,12 @@
 
 use crate::calibration::Calibration;
 use crate::error::{LayaError, Result};
-use crate::lang_temperatures::{self, LangTemperature, LangTemperatures};
+use crate::lang_temperatures::{
+    self, LangTemperature, LangTemperatures, unreachable_bucket_warning,
+};
 use crate::language_detection::py_strip;
 use crate::laya_router::python_repr_str;
-use crate::long_prediction::emit_warnings;
+use crate::long_prediction::{emit_once, emit_warnings};
 use crate::python_json::PythonJson;
 use crate::python_json_reader::PyJson;
 use std::collections::HashMap;
@@ -412,6 +414,14 @@ impl LayaConfig {
         // so each container's error comes in that order.
         let elements = temperature_elements(&root, model)?;
         let options = temperature_options(&root)?;
+
+        // Python names the keys no question can reach before it resolves `lang_temperatures`, so an
+        // invalid table still fails the load after this warning. It attributes the warning to a line
+        // of `ONNXAgent.__init__` itself, not the caller's, so one text is shown once per process.
+        let keys = options.iter().map(|(key, _)| key.as_str());
+        if let Some(warning) = unreachable_bucket_warning(keys, "this checkpoint") {
+            emit_once(&warning, "onnx_agent.py temperature_by_options", 0);
+        }
 
         // `ONNXAgent.__init__` resolves `lang_temperatures` right after clamping the checkpoint's
         // own, and only then warns about what it clamped: an invalid table fails the load before

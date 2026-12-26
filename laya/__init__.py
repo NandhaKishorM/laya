@@ -79,6 +79,7 @@ _LAZY_ATTRS = {
     "LayaTriage": (".integrations", "LayaTriage"),
     "LayaEvaluator": (".integrations", "LayaEvaluator"),
     "LayaDecision": (".integrations", "LayaDecision"),
+    "Shield": (".shield", "Shield"),           # the firewall for your own site and API
     # the heads that ship with laya and the routing that sends a question to one (a module)
     "fitted": (".fitted", None),
 }
@@ -161,6 +162,7 @@ __all__ = [
     "decide_batch",
     "DecisionResult",
     "PINNED_REVISIONS",
+    "Shield",
     "__version__",
     # Submodules for direct import paths
     "confidence",

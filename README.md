@@ -296,6 +296,27 @@ for text in ["मुझसे मार्च में दो बार शु�
 
 From the command line, `laya "My payment failed twice" --preset triage` answers a ready-made question set. More in the [full quickstart](#quickstart-route-mode-recommended) and the [docs](https://nandhakishorm.github.io/laya/).
 
+## Shield: a firewall against AI agent attacks
+
+For banks, financial startups and other companies whose customers log in and move money. An AI agent signs in with a stolen password, changes the phone number, waits three days and then sends the money. Each step looks ordinary. `laya.shield` remembers all of them.
+
+```python
+from laya.shield import Event, Shield
+
+shield = Shield(state_path="shield.json")
+answer = shield.check(Event("payment", account="4471", device="d-19", to="5501928831", amount=480, balance=4960))
+answer.verdict          # allow_now, require_approval (ask for a second step) or block
+```
+
+- **Any language:** `LAYA_SHIELD=1 laya-serve` adds `/v1/shield/check`, so Node, PHP, Java or anything else can ask over HTTP.
+- **Small:** rules and memory, no model and no GPU. About 12 KB per customer, a small fraction of a millisecond per check.
+- **Tested on 50 recorded attacks it had never seen:** it stopped 43 (2 blocked, 41 held for a second step). A code for every new device stops 32. It also asked about 10% of honest steps and blocked none.
+- **Not tested yet:** a live AI attacker that adapts, or a real bank's traffic. It is one layer, so start with a pilot.
+
+Shield is newer than laya 0.6.0. Until the next release, install it with `pip install "laya[serve] @ git+https://github.com/NandhaKishorM/laya"`.
+
+How to connect it, what to send and what it can not do: [Shield](https://nandhakishorm.github.io/laya/shield/).
+
 ## Fine-tune for better accuracy
 
 The shipped checkpoints work zero-shot, but fine-tuning on decisions from your own domain is where accuracy jumps. On the typed-decisions benchmark (2,000 decisions across four workflows), the fine-tuned `laya-typed-decisions` checkpoint scores **0.766** accuracy, against **0.362** for the base English checkpoint on the same decisions.

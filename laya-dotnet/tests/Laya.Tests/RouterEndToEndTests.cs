@@ -15,6 +15,8 @@ namespace Laya.Tests;
 [Collection(AllEnginesCollection.Name)]
 public sealed class RouterEndToEndTests
 {
+    public RouterEndToEndTests(AllEnginesFixture fixture) => fixture.Release();
+
     private static void RequireEnglishAndMultilingual()
     {
         if (!TestArtifacts.For(LayaCheckpoint.English).HasModel

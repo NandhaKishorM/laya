@@ -6,8 +6,10 @@ import com.convaiinnovations.laya.decode.Decoder;
 import com.convaiinnovations.laya.hooks.HookCall;
 import com.convaiinnovations.laya.hooks.HookRegistry;
 import com.convaiinnovations.laya.hooks.Hooks;
+import com.convaiinnovations.laya.hooks.OptionStabilityReport;
 import com.convaiinnovations.laya.hooks.PredictContext;
 import com.convaiinnovations.laya.infer.InferenceSession;
+import com.convaiinnovations.laya.json.PythonJson;
 import com.convaiinnovations.laya.onnx.LayaSession;
 import com.convaiinnovations.laya.sequence.Collator;
 import com.convaiinnovations.laya.sequence.SequenceBuilder;
@@ -17,9 +19,15 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * The runtime: ask several typed questions about one piece of evidence, in one forward pass.
@@ -53,6 +61,8 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     private final InferenceSession session;
     private final int padId;
     private final String modelName;
+    private static final System.Logger LOG = System.getLogger(Agent.class.getName());
+
     /**
      * This agent's hooks, which a caller may edit at any point in its life.
      *
@@ -86,6 +96,8 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
      *
      * @param modelDirectory holds {@code rl_agent_config.json} and {@code tokenizer/}
      * @param graphDirectory holds {@code laya.onnx}, or {@code encoder.onnx} and {@code head.onnx}
+     * @throws IllegalArgumentException if a digest in {@code LAYA_SHA256_DIGESTS} does not match
+     *     or the variable is refused; see {@link #open(Path, Path, int, Map)}
      */
     public static Agent open(Path modelDirectory, Path graphDirectory) throws IOException {
         // 0 means "let ONNX Runtime choose", which is what the Python runtime does. Pinning one
@@ -96,6 +108,37 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     /** Opens a checkpoint with an explicit intra-op thread count. */
     public static Agent open(Path modelDirectory, Path graphDirectory, int threads)
             throws IOException {
+        return open(modelDirectory, graphDirectory, threads, (Map<String, String>) null);
+    }
+
+    /**
+     * Opens a checkpoint after checking its files against SHA-256 digests, before any of them is
+     * parsed or loaded (Python's {@code expected_sha256}).
+     *
+     * <p>Keys are paths relative to {@code modelDirectory}. The key {@code onnx} (or
+     * {@code onnx_path}) names {@code laya.onnx} in {@code graphDirectory}; it is refused for a
+     * split export. Digests are hex, compared without regard to case or surrounding whitespace.
+     * Files are checked in the map's iteration order, and the first failure is reported.
+     *
+     * @param modelDirectory holds {@code rl_agent_config.json} and {@code tokenizer/}
+     * @param graphDirectory holds {@code laya.onnx}, or {@code encoder.onnx} and {@code head.onnx}
+     * @param threads intra-op threads, or 0 to let ONNX Runtime decide
+     * @param expectedSha256 path to hex digest; null reads the {@code LAYA_SHA256_DIGESTS}
+     *     environment variable (a JSON object) and an empty map checks nothing
+     * @throws java.io.FileNotFoundException if a listed file is absent
+     * @throws IllegalArgumentException if a digest does not match, a path is absolute or leaves
+     *     the model directory, or the environment variable is not a JSON object
+     */
+    public static Agent open(Path modelDirectory, Path graphDirectory, int threads,
+                             Map<String, String> expectedSha256) throws IOException {
+        return open(modelDirectory, graphDirectory, threads, expectedSha256, System::getenv);
+    }
+
+    /** As the public form, reading the environment through {@code environment}, for tests. */
+    static Agent open(Path modelDirectory, Path graphDirectory, int threads,
+                      Map<String, String> expectedSha256, Function<String, String> environment)
+            throws IOException {
+        Digests.verify(modelDirectory, expectedSha256, graphDirectory, environment);
         Path name = modelDirectory.getFileName();
         return using(Tokenizer.fromModelDirectory(modelDirectory),
                 AgentConfig.fromModelDirectory(modelDirectory),
@@ -220,6 +263,20 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /**
+     * {@link #predict(Object, Map, String)} with an abstention threshold; the verdicts are on
+     * {@link Prediction#gate()}.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     hook or forward pass
+     */
+    public Prediction predict(Object state, Map<String, Question> questions, String language,
+                              MinConfidence minConfidence) {
+        return predictBatch(Collections.singletonList(state), questions, language, 0, false,
+                HookCall.none(), minConfidence).get(0);
+    }
+
+    /**
      * Asks every question about every state, one row per (state, question).
      *
      * <p>Length sorting is off, which is the Python runtime's default too. It never changes an
@@ -264,8 +321,26 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
                                          String language, int batchSize, boolean sortByLength,
                                          HookCall call) {
-        return predictBatch(states, questions, language, batchSize, sortByLength, call, null,
-                null);
+        return predictBatch(states, questions, language, batchSize, sortByLength, call,
+                (MinConfidence) null);
+    }
+
+    /**
+     * {@link #predictBatch(List, Map, String, int, boolean, HookCall)} with an abstention
+     * threshold. End hooks see the gated results, including ones a start hook supplied.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     hook or forward pass
+     */
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+                                         String language, int batchSize, boolean sortByLength,
+                                         HookCall call, MinConfidence minConfidence) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
+        requireOpen();
+        return around(states, questions, language, batchSize, sortByLength, call, null, null,
+                gate);
     }
 
     /**
@@ -276,27 +351,41 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
                                   String language, int batchSize, boolean sortByLength,
                                   HookCall call, Integer maxLen, Integer headMaxLen) {
-        // Before any hook: a closed agent cannot answer, and dispatching a start hook that then
-        // watched the call fail would report a prediction that was never going to happen.
+        requireOpen();
+        return around(states, questions, language, batchSize, sortByLength, call, maxLen,
+                headMaxLen, UnaryOperator.identity());
+    }
+
+    /**
+     * Before any hook: a closed agent cannot answer, and dispatching a start hook that then
+     * watched the call fail would report a prediction that was never going to happen.
+     */
+    private void requireOpen() {
         if (closed) {
             throw new IllegalStateException(
                     "this agent is closed; open a new one rather than reusing it");
         }
+    }
+
+    private List<Prediction> around(List<?> states, Map<String, Question> questions,
+                                    String language, int batchSize, boolean sortByLength,
+                                    HookCall call, Integer maxLen, Integer headMaxLen,
+                                    UnaryOperator<List<Prediction>> gate) {
         PredictContext ctx = new PredictContext(states, questions, modelName, this, maxLen,
                 headMaxLen);
         return Hooks.around(hooks.composeFor(call), ctx, hooks.policyFor(call),
                 (hooked, asked, tokens, headTokens) ->
                         infer(hooked, asked, language, batchSize, sortByLength, tokens,
-                                headTokens));
+                                headTokens), gate);
     }
 
     /**
      * The forward passes, over whatever the start hooks left to ask.
      *
      * <p>The reference's {@code _infer_batch}: everything a hook cannot change once it has run.
-     * Separate from {@link #predictBatch} so that {@link #predictLong} can reach it without
-     * dispatching a hook chain — see that method for why it must not — and so the hook wrapper
-     * itself is one shared, tested piece rather than a sequence repeated per entry point.
+     * Separate from {@link #predictBatch} so that {@link #predictLong} can record what it returned
+     * before any end hook runs, and so the hook wrapper itself is one shared, tested piece rather
+     * than a sequence repeated per entry point.
      *
      * @param maxLen     the per-call token budget a hook set, or null for the checkpoint's
      * @param headMaxLen the per-call head budget a hook set, or null for the checkpoint's
@@ -419,28 +508,13 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
      * does. The returned probability and confidence are the deciding window's, not a calibrated
      * number for the document; {@link LongPrediction.Window} says which window that was.
      *
-     * <p>A state that already fits one window is answered in one call, with no window
-     * attribution and {@code windows == 1}.
+     * <p>A state that fits the room the questions leave -- or, with an explicit {@code window},
+     * that window -- is answered in one call, with no window attribution and
+     * {@code windows == 1}.
      *
-     * <p><b>No hook runs here.</b> Not the per-call ones — there is no {@link HookCall}
-     * parameter — and not the installed or process-wide ones either: the scan reaches the
-     * forward passes through the same private path {@link #predictBatch} wraps, rather than
-     * through {@code predictBatch} itself. That is a decision, not an omission.
-     *
-     * <p>A hook's whole power is to rewrite what is asked, and a scan is SIZED before any hook
-     * could run. The reference lets hooks into {@code predict_long} and then spends four pieces
-     * of machinery keeping them honest: a probe appended after the caller's own start hooks to
-     * record what inference was actually handed, a budget check run after the chain to catch a
-     * hook that added options the windows were not sized for, and two separate reporting paths
-     * for a hook that answered the document outright and one that rewrote the states it was
-     * scanned over. Without those, a hook that adds one option silently re-truncates every
-     * window — the tail of each reaches no model while the reported span says it did — and a
-     * hook that answers the call leaves {@code windows} claiming a scan that never happened.
-     *
-     * <p>Running hooks here without that machinery would be worse than not running them, so
-     * this does not. Nothing is silently dropped: {@link #predictBatch} takes a {@link HookCall},
-     * and a caller who needs hooks over a long state can window it themselves and hand the
-     * windows to that.
+     * <p>This agent's hooks and the process-wide ones run, as on {@link #predictBatch}: one call
+     * whose states are the windows, or the state itself when it is not split. See
+     * {@link #predictLong(Object, Map, Integer, Integer, String, int, HookCall)}.
      *
      * @param window     state tokens per window, or null for the per-question budget. Capped at
      *                   the room the questions leave -- see {@link WindowPlan}
@@ -453,6 +527,35 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     public LongPrediction predictLong(Object state, Map<String, Question> questions,
                                       Integer window, Integer stride, String language,
                                       int batchSize) {
+        return predictLong(state, questions, window, stride, language, batchSize,
+                HookCall.none());
+    }
+
+    /**
+     * {@link #predictLong(Object, Map, Integer, Integer, String, int)} with hooks and policy for
+     * this call only.
+     *
+     * <p>A start hook sees the windows as {@link PredictContext#states()}. The scan is sized
+     * before it runs, from the checkpoint's budget and the questions as passed, so:
+     *
+     * <ul>
+     *   <li>{@link PredictContext#skip} takes one result for the document, which comes back with
+     *       no window attribution and {@code windows == 0}.</li>
+     *   <li>Rewritten states are scored and aggregated, but no answer names a window.</li>
+     *   <li>A rewritten question set or token budget that leaves less room than a window is
+     *       refused after the call, since every window would have been truncated. The hooks have
+     *       already seen it succeed.</li>
+     *   <li>An end hook's answers are aggregated; one it replaced, or shared between windows,
+     *       names no window.</li>
+     * </ul>
+     *
+     * @param call per-call hooks and policy overrides; null is {@link HookCall#none()}
+     * @throws IllegalArgumentException also when the hooks leave a result set that cannot be
+     *     aggregated, or less room than the scan was sized for
+     */
+    public LongPrediction predictLong(Object state, Map<String, Question> questions,
+                                      Integer window, Integer stride, String language,
+                                      int batchSize, HookCall call) {
         if (closed) {
             throw new IllegalStateException(
                     "this agent is closed; open a new one rather than reusing it");
@@ -486,26 +589,21 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
         String text = SequenceBuilder.serializeState(state).replace(maskToken(), " ");
         int[] stateIds = tokenizer.encode(text);
 
-        if (stateIds.length <= plan.window()) {
+        // What the start hooks left, read after all of them: a probe appended behind the caller's.
+        ScanEvidence seen = new ScanEvidence();
+        // What stands if the probe never finishes, say under a very short hook timeout.
+        seen.seed(Collections.singletonList(state), questions);
+        HookCall probed = (call == null ? HookCall.none() : call).onStart(seen::probe);
+
+        // "Fits" is the room the questions leave unless a window was asked for, as in the
+        // reference, not the default window.
+        if (stateIds.length <= (window != null && window > 0 ? plan.window() : plan.room())) {
             // Identical to a plain call, with no windowing overhead and no window attribution --
             // nothing decided between windows because there was only one.
-            Prediction single = infer(Collections.singletonList(state), questions, language, 0,
-                    false, null, null).get(0);
-            Map<String, LongPrediction.Windowed> answers = new LinkedHashMap<>();
-            for (Map.Entry<String, Answer> entry : single.answers().entrySet()) {
-                answers.put(entry.getKey(),
-                        new LongPrediction.Windowed(entry.getValue(), null));
-            }
-            Usage one = single.usage();
-            // `one.outputTokens()` carried through, not forced to zero. The MULTI-window path
-            // zeroes it because the reference does; the single-window path returns the plain
-            // call's usage as it was, and this head emits no tokens anyway -- so the two agree
-            // today, and hardcoding it would make them disagree the moment that changed.
-            return new LongPrediction(single.model(), answers,
-                    new LongPrediction.LongUsage(one.inputTokens(), one.outputTokens(),
-                            one.stateTokens(), one.stateTokensDropped(),
-                            one.truncated() ? 1 : 0, one.truncatedQuestions(),
-                            one.collapsedOptions(), 1));
+            Prediction single = around(Collections.singletonList(state), questions, language, 0,
+                    false, probed, null, null, UnaryOperator.identity()).get(0);
+            seen.checkBudget(Math.max(plan.window(), stateIds.length), maxLen, headMaxLen);
+            return unattributed(single, seen.answered ? 0 : 1);
         }
 
         List<String> scanned = new ArrayList<>();
@@ -523,16 +621,150 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
 
         Integer cap = WindowPlan.batchCap(scanned.size(), plan.window(),
                 Math.max(64, maxLen - headMaxLen - 8), batchSize > 0 ? batchSize : null);
-        List<Prediction> results = infer(scanned, questions, language,
-                cap == null ? 0 : cap, false, null, null);
-        if (results.size() != scanned.size()) {
-            throw new IllegalStateException(String.format(
-                    "the state was split into %d windows and the batch returned %d results",
-                    scanned.size(), results.size()));
+        Set<String> askedIds = new LinkedHashSet<>(questions.keySet());
+        seen.seed(scanned, questions);
+        PredictContext ctx = new PredictContext(scanned, questions, modelName, this);
+        List<Prediction> results = Hooks.around(hooks.composeFor(probed), ctx,
+                hooks.policyFor(probed), (hooked, asked, tokens, headTokens) -> {
+                    List<Prediction> inferred = infer(hooked, asked, language,
+                            cap == null ? 0 : cap, false, tokens, headTokens);
+                    seen.record(inferred);
+                    return inferred;
+                });
+        seen.checkBudget(plan.window(), maxLen, headMaxLen);
+
+        if (seen.answered) {
+            if (results.size() != 1) {
+                throw new IllegalArgumentException(String.format(
+                        "predict_long: a start hook answered this state with %d results;"
+                        + " ctx.skip() takes one result for the document, not one per window",
+                        results.size()));
+            }
+            LOG.log(System.Logger.Level.WARNING, "laya: predict_long: a hook answered the state"
+                    + " before it was scanned, so no window decided the result and none is"
+                    + " reported");
+            return unattributed(results.get(0), 0);
         }
 
-        return aggregate(List.copyOf(questions.keySet()), results, starts, plan.window(),
-                stateIds.length);
+        boolean rewritten = !seen.states.equals(scanned);
+        if (results.size() != scanned.size() && !rewritten) {
+            throw new IllegalArgumentException(String.format(
+                    "predict_long: the state was split into %d windows and the call returned %d"
+                    + " results", scanned.size(), results.size()));
+        }
+        if (results.isEmpty()) {
+            LOG.log(System.Logger.Level.WARNING, "laya: predict_long: a start hook left no states"
+                    + " to score, so the call aggregated nothing and returns no answers");
+            return new LongPrediction(Prediction.MODEL, Map.of(),
+                    new LongPrediction.LongUsage(0, 0, 0, 0, 0, List.of(), Map.of(), 0));
+        }
+        return aggregate(List.copyOf(seen.types.keySet()), seen.types, askedIds, results, starts,
+                plan.window(), stateIds.length,
+                (id, answer, best) -> rewritten ? -1 : seen.origin(id, answer));
+    }
+
+    /** One result for the whole document, as it stands, with no window attribution. */
+    private static LongPrediction unattributed(Prediction single, int windows) {
+        Map<String, LongPrediction.Windowed> answers = new LinkedHashMap<>();
+        for (Map.Entry<String, Answer> entry : single.answers().entrySet()) {
+            answers.put(entry.getKey(), new LongPrediction.Windowed(entry.getValue(), null));
+        }
+        Usage one = single.usage();
+        // `one.outputTokens()` carried through, not forced to zero. The MULTI-window path
+        // zeroes it because the reference does; this one returns the call's usage as it was.
+        return new LongPrediction(single.model(), answers,
+                new LongPrediction.LongUsage(one.inputTokens(), one.outputTokens(),
+                        one.stateTokens(), one.stateTokensDropped(), one.truncated() ? 1 : 0,
+                        one.truncatedQuestions(), one.collapsedOptions(), windows),
+                single.reliability());
+    }
+
+    /**
+     * What one scan's hooks left for inference, and which window produced each answer -- the
+     * reference's {@code _start_evidence}.
+     */
+    private final class ScanEvidence {
+
+        private boolean answered;
+        private List<Object> states;
+        private Map<String, Question> questions;
+        private Map<String, Question.Type> types;
+        private Integer maxLen;
+        private Integer headMaxLen;
+        /** Per question, the window that produced each answer instance; -1 for more than one. */
+        private final Map<String, Map<Answer, Integer>> origins = new HashMap<>();
+
+        void probe(PredictContext ctx) {
+            answered = ctx.results() != null;
+            seed(ctx.states(), ctx.questions());
+            maxLen = ctx.maxLen();
+            headMaxLen = ctx.headMaxLen();
+        }
+
+        void seed(List<?> windows, Map<String, Question> asked) {
+            states = new ArrayList<>(windows);
+            questions = new LinkedHashMap<>(asked);
+            types = new LinkedHashMap<>();
+            for (Map.Entry<String, Question> entry : questions.entrySet()) {
+                types.put(entry.getKey(),
+                        entry.getValue() == null ? null : entry.getValue().type());
+            }
+        }
+
+        /** Called with what inference returned, before any end hook can touch it. */
+        void record(List<Prediction> results) {
+            for (int i = 0; i < results.size(); i++) {
+                for (Map.Entry<String, Answer> entry : results.get(i).answers().entrySet()) {
+                    Map<Answer, Integer> byAnswer = origins.computeIfAbsent(entry.getKey(),
+                            id -> new IdentityHashMap<>());
+                    Integer before = byAnswer.put(entry.getValue(), i);
+                    if (before != null) {
+                        byAnswer.put(entry.getValue(), -1);
+                    }
+                }
+            }
+        }
+
+        /** The window that produced this answer, or -1 when it was replaced or shared. */
+        int origin(String id, Answer answer) {
+            return origins.getOrDefault(id, Map.of()).getOrDefault(answer, -1);
+        }
+
+        /**
+         * Refuses when the budget or questions in force left less room than the scan was sized
+         * for. After the call, not inside the chain, where {@code raiseErrors(false)} would
+         * switch it off.
+         */
+        void checkBudget(int sized, int configMaxLen, int configHeadMaxLen) {
+            if (answered || questions.isEmpty() || questions.containsValue(null)) {
+                return;
+            }
+            int effective = maxLen == null ? configMaxLen : maxLen;
+            int head = headMaxLen == null ? configHeadMaxLen : headMaxLen;
+            int room = Integer.MAX_VALUE;
+            for (Question question : questions.values()) {
+                room = Math.min(room,
+                        WindowPlan.stateRoom(tokenizer, question, effective, head));
+            }
+            if (room >= sized) {
+                return;
+            }
+            throw new IllegalArgumentException(String.format(
+                    "predict_long: after the start hooks ran, the questions and token budget"
+                    + " (max_len=%d head_max_len=%d) leave %d state tokens per window, but the"
+                    + " scan was sized for %d from the agent's config (max_len=%d"
+                    + " head_max_len=%d). Every window would be re-truncated and parts of the"
+                    + " document would reach no model. Pass window=/stride= explicitly, or call"
+                    + " predict_batch directly, if you need a start hook to change either.",
+                    effective, head, room, sized, configMaxLen, configHeadMaxLen));
+        }
+    }
+
+    /** Which window an answer is attributed to, or -1 for none. */
+    @FunctionalInterface
+    private interface Attribution {
+
+        int index(String id, Answer answer, int best);
     }
 
     /**
@@ -557,33 +789,72 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             throw new IllegalArgumentException(String.format(
                     "%d window starts for %d results", starts.size(), results.size()));
         }
+        return aggregate(questionIds, Map.of(), Set.copyOf(questionIds), results, starts, window,
+                stateTokens, (id, answer, best) -> best);
+    }
+
+    /**
+     * {@link #aggregate(List, List, List, int, int)} over what hooks left.
+     *
+     * @param types the type each question was asked as; one missing here goes by its answer
+     * @param askedIds the caller's own questions, which every window has to answer
+     */
+    private static LongPrediction aggregate(List<String> questionIds,
+            Map<String, Question.Type> types, Set<String> askedIds, List<Prediction> results,
+            List<Integer> starts, int window, int stateTokens, Attribution attribution) {
         Map<String, LongPrediction.Windowed> answers = new LinkedHashMap<>();
+        Map<String, OptionStabilityReport> reliability = new LinkedHashMap<>();
         for (String id : questionIds) {
+            int missing = 0;
+            for (Prediction result : results) {
+                if (result.answer(id) == null) {
+                    missing++;
+                }
+            }
+            if (missing > 0) {
+                // A question a start hook added and an end hook took out again is not the
+                // caller's; a caller's answer, or a gap in some windows only, is a failure.
+                if (missing == results.size() && !askedIds.contains(id)) {
+                    continue;
+                }
+                throw new IllegalArgumentException(String.format(
+                        "predict_long: answer %s is missing from %d of %d windows after"
+                        + " prediction hooks", PythonJson.repr(id), missing, results.size()));
+            }
             int best = 0;
             double bestKey = Double.NEGATIVE_INFINITY;
             for (int at = 0; at < results.size(); at++) {
                 Answer candidate = results.get(at).answer(id);
-                if (candidate == null) {
-                    throw new IllegalArgumentException(
-                            "window " + at + " has no answer for question " + id);
-                }
                 // noul is chosen on P(true) and everything else on the calibrated confidence --
                 // a DIFFERENT field, not the same number under two names.
-                double key = candidate instanceof Answer.Noul noul
-                        ? noul.noul()
+                Question.Type type = types.get(id);
+                double key = type == Question.Type.NOUL
+                        || type == null && candidate instanceof Answer.Noul
+                        ? ((Answer.Noul) candidate).noul()
                         : candidate.answerConfidence();
                 // Strictly greater, so a tie keeps the EARLIEST window, as the reference does.
-                if (key > bestKey) {
+                // The first window is the starting point whatever its key, as Python's max() is:
+                // nothing compares greater than a NaN that came first.
+                if (at == 0 || key > bestKey) {
                     bestKey = key;
                     best = at;
                 }
             }
-            int start = starts.get(best);
-            answers.put(id, new LongPrediction.Windowed(results.get(best).answer(id),
-                    new LongPrediction.Window(best, start,
-                            Math.min(start + window, stateTokens), results.size())));
+            Answer deciding = results.get(best).answer(id);
+            OptionStabilityReport report = results.get(best).reliability(id);
+            if (report != null) {
+                reliability.put(id, report);
+            }
+            int index = attribution.index(id, deciding, best);
+            LongPrediction.Window decided = null;
+            if (index >= 0) {
+                int start = starts.get(index);
+                decided = new LongPrediction.Window(index, start,
+                        Math.min(start + window, stateTokens), results.size());
+            }
+            answers.put(id, new LongPrediction.Windowed(deciding, decided));
         }
-        return new LongPrediction(Prediction.MODEL, answers, aggregateUsage(results));
+        return new LongPrediction(Prediction.MODEL, answers, aggregateUsage(results), reliability);
     }
 
     /**

@@ -10,6 +10,7 @@ import com.convaiinnovations.laya.lang.LanguageDetection;
 import com.convaiinnovations.laya.lang.UnicodeTables;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,12 +22,16 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 /**
  * Decides which laya checkpoint a request should go to. A port of {@code laya.router}.
@@ -41,6 +46,10 @@ import java.util.function.Supplier;
  * <p>{@code typed-decisions} is never chosen automatically unless you ask for it, with
  * {@link Builder#autoTaskDetection} or an explicit task: it is fine-tuned on four specific
  * workflows and should not be a silent default.
+ *
+ * <p>A router also serves checkpoints of the caller's own, added with {@link #register}. Those have
+ * no {@link Checkpoint} constant, so they are identified by name: {@link RouteDecision#modelName},
+ * {@link Lease#modelName} and {@link #loadedNames}.
  *
  * <p><b>Precedence</b>, highest first: an explicit model, an explicit task, a detected
  * typed-decisions workflow (opt-in), an explicit language, a caller's language hint, the built-in
@@ -85,21 +94,48 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
 
         /** The readable id: {@code repo}, or {@code repo/subfolder} when there is one. */
         public String repoString() {
-            return subfolder == null || subfolder.isEmpty() ? repo : repo + "/" + subfolder;
+            return subfolder == null || subfolder.isEmpty()
+                    ? repo : (repo == null ? "None" : repo) + "/" + subfolder;
         }
     }
 
     /**
      * The routing outcome: which checkpoint, why, and what was detected.
      *
-     * @param model      the checkpoint to use
-     * @param repo       its readable repository id
+     * @param model      the built-in checkpoint to use, or null when a registered one was named
+     * @param repo       its readable repository id, or null when the checkpoint has no source
      * @param reason     why, in the reference's words; this reaches API responses
      * @param detection  what the detector saw, or null when an explicit argument decided
      * @param workflow   the typed-decisions workflow the question ids match, or null
+     * @param modelName  the name of the checkpoint to use, built-in or registered; this is what the
+     *                   router loads, and null means {@code model}'s wire name
      */
     public record RouteDecision(Checkpoint model, String repo, String reason,
-                                LanguageDetection.Analysis detection, String workflow) {
+                                LanguageDetection.Analysis detection, String workflow,
+                                String modelName) {
+
+        /** Fills {@code modelName} in from {@code model} when it is null. */
+        public RouteDecision {
+            if (modelName == null && model != null) {
+                modelName = model.wireName();
+            }
+        }
+
+        /** A decision for a built-in checkpoint. */
+        public RouteDecision(Checkpoint model, String repo, String reason,
+                             LanguageDetection.Analysis detection, String workflow) {
+            this(model, repo, reason, detection, workflow, null);
+        }
+    }
+
+    /**
+     * One entry of {@link #registered()}.
+     *
+     * @param source      {@code repo}, {@code repo/subfolder} or a path; null for a name that has
+     *                    no source, such as one {@link #attach} added
+     * @param description the free text given to {@link #register}, or null
+     */
+    public record RegisteredCheckpoint(String source, String description) {
     }
 
     /**
@@ -194,6 +230,37 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /**
+     * What {@link #predictBatch(List, int, boolean, MinConfidence, HookCall, BatchDiagnostics)}
+     * reports about its run, the reference's {@code diagnostics} dict. A call writes only what it
+     * has to say, so a reused instance keeps what an earlier one wrote.
+     */
+    public static final class BatchDiagnostics {
+
+        private SortByLengthReport sortByLength;
+
+        /**
+         * What the last call did with {@code sortByLength}, or null: no call asked for it, or
+         * none finished.
+         */
+        public SortByLengthReport sortByLength() {
+            return sortByLength;
+        }
+    }
+
+    /**
+     * How one batch's forward-pass groups took {@code sortByLength}, which reorders a group only
+     * when {@code 1 < batchSize < } its size.
+     *
+     * @param groups    the groups that reached an agent; 0 when start hooks answered everything
+     * @param reordered how many of those were large enough to reorder
+     * @param smallest  the size of the smallest group, or null with no groups
+     * @param largest   the size of the largest group, or null with no groups
+     */
+    public record SortByLengthReport(int groups, int reordered, Integer smallest,
+                                     Integer largest) {
+    }
+
+    /**
      * Builds the agent for a checkpoint.
      *
      * <p>The reference downloads from the hub. This port takes local paths, so the mapping from a
@@ -205,6 +272,87 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
 
         /** Build the agent for {@code checkpoint}. */
         Agent create(Checkpoint checkpoint) throws IOException;
+
+        /**
+         * Build the agent for {@code checkpoint}, checking its files against
+         * {@code expectedSha256} before anything is loaded. The router calls this form.
+         *
+         * <p>{@code expectedSha256} is what {@link Agent#open(Path, Path, int, Map)} takes: null
+         * when the router has no entry for the checkpoint, and empty to check nothing, not even
+         * {@code LAYA_SHA256_DIGESTS}. A factory that uses digests overrides this and passes the
+         * map on. The default calls {@link #create(Checkpoint)} and refuses a non-empty map,
+         * which it has no way to check.
+         *
+         * @throws IllegalStateException from the default, for a non-empty map
+         */
+        default Agent create(Checkpoint checkpoint, Map<String, String> expectedSha256)
+                throws IOException {
+            refuseUnchecked(checkpoint.wireName(), expectedSha256);
+            return create(checkpoint);
+        }
+    }
+
+    /**
+     * Builds the agent for a checkpoint that {@link #register} gave a source: a registered name, or
+     * a built-in re-pointed somewhere else.
+     *
+     * <p>The default opens a local directory holding the checkpoint and its graphs. It downloads
+     * nothing, so a hub repository id needs a factory of the caller's own.
+     */
+    @FunctionalInterface
+    public interface RegisteredAgentFactory {
+
+        /** Build the agent registered as {@code name}, from {@code source}. */
+        Agent create(String name, ModelSpec source) throws IOException;
+
+        /**
+         * {@link #create(String, ModelSpec)} with the digests to check, on the terms of
+         * {@link AgentFactory#create(Checkpoint, Map)}.
+         *
+         * @throws IllegalStateException from the default, for a non-empty map
+         */
+        default Agent create(String name, ModelSpec source, Map<String, String> expectedSha256)
+                throws IOException {
+            refuseUnchecked(name, expectedSha256);
+            return create(name, source);
+        }
+    }
+
+    private static void refuseUnchecked(String name, Map<String, String> expectedSha256) {
+        if (expectedSha256 != null && !expectedSha256.isEmpty()) {
+            throw new IllegalStateException("the agent factory for " + name + " does not check"
+                    + " SHA-256 digests; override create(..., expectedSha256) to pass them to"
+                    + " Agent.open, or remove this checkpoint's digests");
+        }
+    }
+
+    /** The default {@link RegisteredAgentFactory}: a local directory, its digests checked. */
+    private static final class LocalDirectory implements RegisteredAgentFactory {
+
+        @Override
+        public Agent create(String name, ModelSpec source) throws IOException {
+            return create(name, source, null);
+        }
+
+        @Override
+        public Agent create(String name, ModelSpec source, Map<String, String> expectedSha256)
+                throws IOException {
+            return openLocal(source, expectedSha256);
+        }
+    }
+
+    private static Agent openLocal(ModelSpec source, Map<String, String> expectedSha256)
+            throws IOException {
+        Path directory = source.repo() == null ? null : Path.of(source.repo());
+        if (directory != null && source.subfolder() != null) {
+            directory = directory.resolve(source.subfolder());
+        }
+        if (directory == null || !Files.isDirectory(directory)) {
+            throw new IOException(source.repoString() + " is not a local directory. This port does"
+                    + " not download from the hub; give Router.builder().registeredAgents(factory)"
+                    + " a factory that does.");
+        }
+        return Agent.open(directory, directory, 0, expectedSha256);
     }
 
     /**
@@ -229,13 +377,13 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public final class Lease implements AutoCloseable {
 
-        private final Checkpoint checkpoint;
+        private final String name;
         private final Slot slot;
         /** Guarded by {@link Router#lock}: see {@link #close()} for why a plain flag is not enough. */
         private boolean released;
 
-        private Lease(Checkpoint checkpoint, Slot slot) {
-            this.checkpoint = checkpoint;
+        private Lease(String name, Slot slot) {
+            this.name = name;
             this.slot = slot;
         }
 
@@ -244,7 +392,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             lock.lock();
             try {
                 if (released) {
-                    throw new IllegalStateException("this lease on " + checkpoint.wireName()
+                    throw new IllegalStateException("this lease on " + name
                             + " has been released");
                 }
                 return slot.agent;
@@ -253,9 +401,14 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             }
         }
 
-        /** Which checkpoint this is. */
+        /** Which built-in checkpoint this is, or null for a registered one. */
         public Checkpoint checkpoint() {
-            return checkpoint;
+            return builtIn(name);
+        }
+
+        /** The name of the checkpoint, built-in or registered. */
+        public String modelName() {
+            return name;
         }
 
         /**
@@ -301,6 +454,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         private final boolean ownsClosing;
         private int leases;
         private boolean retired;
+        /** Built for a registration that was replaced or removed meanwhile, so never resident. */
+        private boolean unpublished;
 
         private Slot(Agent agent, boolean ownsClosing) {
             this.agent = agent;
@@ -322,12 +477,42 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * a load that fails by timing out a download, that is six slow failures instead of one.
      * With it, the builder's error is handed to everyone waiting. Measured both ways: a mutant
      * that removes the latch leaves one build on success and six attempts on failure.
+     *
+     * <p>A build is {@code retired} when its name is replaced or unregistered while it runs. It
+     * still answers the callers already waiting on it, through {@code slot}, but is never cached.
+     * Fields other than {@code error} and {@code retired} are guarded by {@link Router#lock}.
      */
     private static final class InFlight {
 
         private final CountDownLatch done = new CountDownLatch(1);
         private volatile RuntimeException error;
+        private volatile boolean retired;
+        /** The registration as it was when this build was queued. */
+        private final Source source;
+        /** The digest entry at that time, or null. */
+        private final Map<String, String> expectedSha256;
+        /** The retired build of the same name this one runs after, or null. */
+        private InFlight previous;
+        private Slot slot;
+        private int joiners;
+        /** Joiners that came through {@link Router#load}, which never gives a lease back. */
+        private int handOuts;
+
+        private InFlight(Source source, Map<String, String> expectedSha256) {
+            this.source = source;
+            this.expectedSha256 = expectedSha256;
+        }
     }
+
+    /**
+     * A registered source. {@code pair} keeps the reference's inequality of a {@code "repo"} string
+     * and a {@code (repo, None)} tuple, which decides whether registering again unloads.
+     */
+    private record Source(ModelSpec spec, boolean pair) {
+    }
+
+    /** What {@link #register} accepts as a name, after trimming, lowercasing and aliasing. */
+    private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9._-]*");
 
     // Names people are likely to type. Insertion order is not significant here, but the sorted
     // order is: an unknown name's error message lists these, and that message is recorded.
@@ -409,8 +594,17 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     /** How many checkpoints stay resident unless asked otherwise, as in the reference. */
     public static final int DEFAULT_MAX_LOADED = 2;
 
-    private final Map<Checkpoint, ModelSpec> models;
-    private final Checkpoint defaultCheckpoint;
+    /** Name to source, built-ins first; a null value is a name with no source. Guarded by lock. */
+    private final Map<String, Source> models = new LinkedHashMap<>();
+    /** Guarded by lock. */
+    private final Map<String, String> descriptions = new LinkedHashMap<>();
+    /** Each checkpoint's own digest map; no entry leaves the environment's. Guarded by lock. */
+    private final Map<String, Map<String, String>> digests = new LinkedHashMap<>();
+    private final Function<String, String> environment;
+    /** The built-ins as constructed: these go to {@link #agents}, anything else is registered. */
+    private final Map<Checkpoint, ModelSpec> builtInSpecs;
+    private final RegisteredAgentFactory registeredAgents;
+    private final String defaultName;
     private final boolean autoTaskDetection;
     private final LanguageHint langGuess;
     private final AgentFactory agents;
@@ -424,15 +618,17 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     private final ReentrantLock lock = new ReentrantLock();
     /** Serialises builds, so two cold loads do not hold two checkpoints in flight at once. */
     private final ReentrantLock buildLock = new ReentrantLock();
-    private final Map<Checkpoint, Slot> slots = new LinkedHashMap<>();
+    private final Map<String, Slot> slots = new LinkedHashMap<>();
+    /** Retired builds {@link #load} returned, one lease each, closed by {@link #unloadAll}. */
+    private final List<Slot> handedOut = new ArrayList<>();
     /** This router's hooks: install, remove, and set the error, timeout and concurrency policy. */
     public HookRegistry hooks() {
         return hooks;
     }
 
     /** Least recently used first, which is the end eviction takes from. */
-    private final List<Checkpoint> order = new ArrayList<>();
-    private final Map<Checkpoint, InFlight> loading = new LinkedHashMap<>();
+    private final List<String> order = new ArrayList<>();
+    private final Map<String, InFlight> loading = new LinkedHashMap<>();
     private int maxLoaded;
     private boolean closed;
 
@@ -440,8 +636,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         Map<Checkpoint, ModelSpec> resolved =
                 new LinkedHashMap<>(builder.standaloneRepos ? STANDALONE : BUNDLED);
         resolved.putAll(builder.overrides);
-        this.models = Collections.unmodifiableMap(resolved);
-        this.defaultCheckpoint = builder.defaultCheckpoint;
+        this.builtInSpecs = Collections.unmodifiableMap(resolved);
+        resolved.forEach((checkpoint, spec) -> models.put(checkpoint.wireName(),
+                new Source(spec, !builder.standaloneRepos
+                        || builder.overrides.containsKey(checkpoint))));
+        builder.registrations.forEach(this::add);
+        this.environment = builder.environment;
+        digests.putAll(Digests.perModel(environment, models.keySet(), this::resolve));
+        Map<String, Map<String, String>> given = new LinkedHashMap<>();
+        builder.sha256Digests.forEach((name, files) -> given.put(resolve(name), files));
+        digests.putAll(given);
+        this.registeredAgents = builder.registeredAgents;
+        this.defaultName = resolve(builder.defaultName);
         this.autoTaskDetection = builder.autoTaskDetection;
         this.langGuess = builder.langGuess;
         this.agents = builder.agents;
@@ -462,14 +668,19 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public static final class Builder {
 
         private final Map<Checkpoint, ModelSpec> overrides = new LinkedHashMap<>();
+        /** In the order given; validated by {@link #build}. */
+        private final Map<String, Source> registrations = new LinkedHashMap<>();
+        private RegisteredAgentFactory registeredAgents = new LocalDirectory();
         // Follows the reference, which moved this to multilingual: undecided Latin text is no
         // evidence of English, and multilingual leads on 50 of the 51 languages swept.
-        private Checkpoint defaultCheckpoint = Checkpoint.MULTILINGUAL;
+        private String defaultName = Checkpoint.MULTILINGUAL.wireName();
         private boolean autoTaskDetection;
         private boolean standaloneRepos;
         private LanguageHint langGuess;
         private AgentFactory agents;
         private int maxLoaded = DEFAULT_MAX_LOADED;
+        private final Map<String, Map<String, String>> sha256Digests = new LinkedHashMap<>();
+        private Function<String, String> environment = System::getenv;
 
         private Builder() {
         }
@@ -482,7 +693,34 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
          * English can set {@link Checkpoint#ENGLISH} here.
          */
         public Builder defaultCheckpoint(Checkpoint value) {
-            this.defaultCheckpoint = requireNonNull(value, "defaultCheckpoint");
+            this.defaultName = requireNonNull(value, "defaultCheckpoint").wireName();
+            return this;
+        }
+
+        /**
+         * {@link #defaultCheckpoint(Checkpoint)} by name, which may be an alias or a name given to
+         * {@link #register(String, String)}.
+         */
+        public Builder defaultModel(String name) {
+            this.defaultName = requireNonNull(name, "name");
+            return this;
+        }
+
+        /** Register a checkpoint at construction; see {@link Router#register(String, String)}. */
+        public Builder register(String name, String source) {
+            this.registrations.put(name, stringSource(source));
+            return this;
+        }
+
+        /** {@link #register(String, String)} with a repository and a subfolder. */
+        public Builder register(String name, ModelSpec source) {
+            this.registrations.put(name, new Source(source, true));
+            return this;
+        }
+
+        /** How to build a registered checkpoint; by default, from a local directory. */
+        public Builder registeredAgents(RegisteredAgentFactory factory) {
+            this.registeredAgents = requireNonNull(factory, "factory");
             return this;
         }
 
@@ -539,6 +777,38 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
 
         /**
+         * SHA-256 digests per checkpoint (Python's {@code sha256_digests}): checkpoint name or
+         * alias to the map {@link Agent#open(Path, Path, int, Map)} takes, checked each time the
+         * router loads that checkpoint. A null or empty map checks nothing for it, not even
+         * {@code LAYA_SHA256_DIGESTS}. The maps are copied, and a second call replaces the first.
+         *
+         * <p>A checkpoint not named here takes its entry from a per-checkpoint
+         * {@code LAYA_SHA256_DIGESTS} ({@code {model: {path: digest}}}), read when the router is
+         * built and when a name is registered; an entry given here replaces that one whole. The
+         * flat {@code {path: digest}} form applies to every checkpoint with no entry at all.
+         * {@link Router#unregister} removes a name's entry, one given here included.
+         *
+         * <p>{@link #checkpointsRoot(Path)} and the default registered factory check these. A
+         * factory of your own has to override the {@code create} that takes the map.
+         *
+         * <p>{@link #build} throws {@link IllegalArgumentException} for an unknown name, or an
+         * environment value that mixes the two forms.
+         */
+        public Builder sha256Digests(Map<String, ? extends Map<String, String>> value) {
+            requireNonNull(value, "sha256Digests");
+            this.sha256Digests.clear();
+            value.forEach((name, files) -> this.sha256Digests.put(name, files == null ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(files))));
+            return this;
+        }
+
+        /** Where {@code LAYA_SHA256_DIGESTS} is read, for tests. */
+        Builder environment(Function<String, String> value) {
+            this.environment = value;
+            return this;
+        }
+
+        /**
          * Load each checkpoint from {@code <root>/<name>}, graph included.
          *
          * <p>The layout {@code Agent.open} expects, with the subdirectory named as the reference
@@ -552,8 +822,19 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         public Builder checkpointsRoot(Path models, Path graphs) {
             requireNonNull(models, "models");
             requireNonNull(graphs, "graphs");
-            return agents(checkpoint -> Agent.open(models.resolve(checkpoint.wireName()),
-                    graphs.resolve(checkpoint.wireName())));
+            return agents(new AgentFactory() {
+                @Override
+                public Agent create(Checkpoint checkpoint) throws IOException {
+                    return create(checkpoint, null);
+                }
+
+                @Override
+                public Agent create(Checkpoint checkpoint, Map<String, String> expectedSha256)
+                        throws IOException {
+                    return Agent.open(models.resolve(checkpoint.wireName()),
+                            graphs.resolve(checkpoint.wireName()), 0, expectedSha256);
+                }
+            });
         }
 
         /** Point one checkpoint somewhere else -- a mirror, or a local export. */
@@ -569,14 +850,31 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
     }
 
-    /** Where this router expects each checkpoint to live. */
+    /**
+     * Where this router expects each built-in checkpoint to live, as it is now. The value is null
+     * for one re-pointed at no source; {@link #registered} lists the others.
+     */
     public Map<Checkpoint, ModelSpec> models() {
-        return models;
+        lock.lock();
+        try {
+            Map<Checkpoint, ModelSpec> current = new LinkedHashMap<>();
+            for (Checkpoint checkpoint : builtInSpecs.keySet()) {
+                current.put(checkpoint, specOf(checkpoint.wireName()));
+            }
+            return Collections.unmodifiableMap(current);
+        } finally {
+            lock.unlock();
+        }
     }
 
-    /** Where a state nothing identifies goes. */
+    /** Where a state nothing identifies goes, or null when that is a registered checkpoint. */
     public Checkpoint defaultCheckpoint() {
-        return defaultCheckpoint;
+        return builtIn(defaultName);
+    }
+
+    /** The name of the checkpoint a state nothing identifies goes to. */
+    public String defaultModel() {
+        return defaultName;
     }
 
     /** Whether question ids alone may select {@code typed-decisions}. */
@@ -585,6 +883,324 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     // ------------------------------------------------------------------ the registry
+
+    /**
+     * The canonical name of a checkpoint this router knows: a built-in, an alias, or a registered
+     * name. Everything on the router that takes a name goes through here; {@link #normaliseName}
+     * knows the built-ins alone.
+     *
+     * @throws IllegalArgumentException for a name the router does not know, listing those it does
+     */
+    public String resolve(String name) {
+        String key = name == null ? null : canonicalName(name);
+        lock.lock();
+        try {
+            if (key != null && models.containsKey(key)) {
+                return key;
+            }
+            throw unknownModel(name, new TreeSet<>(models.keySet()));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Add a checkpoint under {@code name}, to be served beside the built-in ones. Nothing is
+     * downloaded or built here: it loads on first use, is evicted and unloaded like the built-ins,
+     * and counts toward {@code maxLoaded}.
+     *
+     * <p>A built-in name or alias re-points that checkpoint. A name one edit from a built-in is
+     * registered, with a warning, and leaves the built-in unchanged. Registering a name again
+     * replaces its source, and a different source unloads the resident agent; a build of the old
+     * source still in flight is waited for, answers only the callers already waiting for it, and is
+     * never cached.
+     *
+     * <p>A name keeps the digest entry it has; one with none takes its entry from a
+     * per-checkpoint {@code LAYA_SHA256_DIGESTS}, on the terms of {@link Builder#sha256Digests}.
+     *
+     * @param name   letters, digits, {@code .}, {@code _} and {@code -}, starting with a letter or
+     *               digit; trimmed and lowercased. {@code auto} and {@code vega} are reserved
+     * @param source a local directory or a hub repository id, built by
+     *               {@link Builder#registeredAgents}; a leading {@code ~} is the home directory;
+     *               null for a name that can only be attached
+     * @return the canonical name
+     * @throws IllegalArgumentException for a refused name, leaving the router as it was
+     */
+    public String register(String name, String source) {
+        return register(name, stringSource(source), null);
+    }
+
+    /** {@link #register(String, String)} with free text that {@link #registered} reports. */
+    public String register(String name, String source, String description) {
+        return register(name, stringSource(source), description);
+    }
+
+    /** {@link #register(String, String)} with a repository and a subfolder. */
+    public String register(String name, ModelSpec source) {
+        return register(name, new Source(source, true), null);
+    }
+
+    /** {@link #register(String, ModelSpec)} with free text that {@link #registered} reports. */
+    public String register(String name, ModelSpec source, String description) {
+        return register(name, new Source(source, true), description);
+    }
+
+    private String register(String name, Source source, String description) {
+        String key;
+        Retirement retired;
+        lock.lock();
+        try {
+            requireOpen();
+            key = name == null ? "none" : canonicalName(name);
+            boolean existed = models.containsKey(key);
+            Source before = models.get(key);
+            key = add(name, source);
+            if (!digests.containsKey(key)) {
+                Map<String, String> fromEnvironment;
+                try {
+                    fromEnvironment = Digests.perModel(environment, List.of(key),
+                            Router::canonicalName).get(key);
+                } catch (RuntimeException refused) {    // leave the router as it was
+                    if (existed) {
+                        models.put(key, before);
+                    } else {
+                        models.remove(key);
+                    }
+                    throw refused;
+                }
+                if (fromEnvironment != null) {
+                    digests.put(key, fromEnvironment);
+                }
+            }
+            if (description != null) {
+                descriptions.put(key, description);
+            }
+            if (!existed || Objects.equals(before, models.get(key))) {
+                return key;
+            }
+            retired = retireName(key);
+        } finally {
+            lock.unlock();
+        }
+        finishRetirement(retired);
+        return key;
+    }
+
+    /**
+     * Remove a registered checkpoint: its source, description, digests and resident agent. A build
+     * of it in flight is waited for; its callers get the agent they asked for, which is never cached.
+     *
+     * @throws IllegalArgumentException for an unknown name, a built-in, or this router's default
+     */
+    public void unregister(String name) {
+        Retirement retired;
+        lock.lock();
+        try {
+            String key = resolve(name);
+            if (builtIn(key) != null) {
+                throw new IllegalArgumentException(PythonJson.repr(key)
+                        + " is a built-in checkpoint and cannot be unregistered");
+            }
+            if (key.equals(defaultName)) {
+                throw new IllegalArgumentException(PythonJson.repr(key) + " is this Router's default"
+                        + " checkpoint; set another default before unregistering it");
+            }
+            requireOpen();
+            models.remove(key);
+            descriptions.remove(key);
+            digests.remove(key);
+            retired = retireName(key);
+        } finally {
+            lock.unlock();
+        }
+        finishRetirement(retired);
+    }
+
+    /** The checkpoints registered beside the built-ins, in the order added: name to source. */
+    public Map<String, RegisteredCheckpoint> registered() {
+        lock.lock();
+        try {
+            Map<String, RegisteredCheckpoint> out = new LinkedHashMap<>();
+            for (Map.Entry<String, Source> entry : models.entrySet()) {
+                String name = entry.getKey();
+                if (builtIn(name) == null) {
+                    out.put(name, new RegisteredCheckpoint(repoOf(name), descriptions.get(name)));
+                }
+            }
+            return Collections.unmodifiableMap(out);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The reference's {@code _add}: every check, then the write. Caller holds the lock. */
+    private String add(String name, Source source) {
+        String key = name == null ? "none" : canonicalName(name);
+        if (builtIn(key) == null) {
+            if (name == null || !NAME.matcher(key).matches()) {
+                throw invalidName(name, "use lowercase letters, digits, '.', '_' or '-', starting"
+                        + " with a letter or digit");
+            }
+            if ("auto".equals(key)) {
+                throw invalidName(name, "'auto' means automatic routing in every model= argument");
+            }
+            if ("vega".equals(key)) {
+                throw invalidName(name,
+                        "it names the vega lane; pass Router(vega=...) to configure it");
+            }
+        }
+        ModelSpec spec = source == null ? null : source.spec();
+        if (spec != null && spec.repo() == null && spec.subfolder() == null) {
+            throw new IllegalArgumentException("checkpoint source for " + PythonJson.repr(name)
+                    + " must be a repo id, a local path or a (repo, subfolder) pair of strings,"
+                    + " got (None, None)");
+        }
+        if (builtIn(key) == null) {
+            for (Checkpoint near : Checkpoint.values()) {
+                if (editDistance(key, near.wireName()) == 1) {
+                    System.getLogger(Router.class.getName()).log(System.Logger.Level.WARNING,
+                            "laya: checkpoint name " + PythonJson.repr(key) + " is one edit from the"
+                            + " built-in " + PythonJson.repr(near.wireName()) + "; it is registered"
+                            + " as a separate checkpoint and " + PythonJson.repr(near.wireName())
+                            + " is unchanged.");
+                    break;
+                }
+            }
+        }
+        models.put(key, spec == null ? null : source);
+        return key;
+    }
+
+    private static IllegalArgumentException invalidName(String name, String why) {
+        return new IllegalArgumentException(
+                "invalid checkpoint name " + PythonJson.repr(name) + ": " + why);
+    }
+
+    /** Edits from {@code left} to {@code right}: insert, delete, substitute, adjacent swap. */
+    private static int editDistance(String left, String right) {
+        int[][] rows = new int[left.length() + 1][right.length() + 1];
+        for (int i = 0; i <= left.length(); i++) {
+            for (int j = 0; j <= right.length(); j++) {
+                if (i == 0 || j == 0) {
+                    rows[i][j] = i + j;
+                    continue;
+                }
+                int cost = left.charAt(i - 1) == right.charAt(j - 1) ? 0 : 1;
+                int best = Math.min(Math.min(rows[i][j - 1], rows[i - 1][j]) + 1,
+                        rows[i - 1][j - 1] + cost);
+                if (i > 1 && j > 1 && left.charAt(i - 1) == right.charAt(j - 2)
+                        && left.charAt(i - 2) == right.charAt(j - 1)) {
+                    best = Math.min(best, rows[i - 2][j - 2] + 1);
+                }
+                rows[i][j] = best;
+            }
+        }
+        return rows[left.length()][right.length()];
+    }
+
+    /** A string source, with the reference's {@code expanduser} on a leading {@code ~}. */
+    private static Source stringSource(String source) {
+        if (source == null) {
+            return null;
+        }
+        String path = source;
+        if (path.equals("~") || path.startsWith("~/")
+                || path.startsWith("~" + java.io.File.separator)) {
+            boolean windows = java.io.File.separatorChar == '\\';
+            String home = System.getenv(windows ? "USERPROFILE" : "HOME");
+            path = (home == null ? System.getProperty("user.home") : home) + path.substring(1);
+        }
+        return new Source(new ModelSpec(path, null), false);
+    }
+
+    /** Caller holds the lock. */
+    private ModelSpec specOf(String key) {
+        Source source = models.get(key);
+        return source == null ? null : source.spec();
+    }
+
+    /** The readable source of a name, or null when it has none. */
+    private String repoOf(String key) {
+        lock.lock();
+        try {
+            ModelSpec spec = specOf(key);
+            return spec == null ? null : spec.repoString();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The built-in with this canonical name, or null. */
+    private static Checkpoint builtIn(String key) {
+        for (Checkpoint candidate : Checkpoint.values()) {
+            if (candidate.wireName().equals(key)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static IllegalArgumentException unknownModel(String name, Collection<String> known) {
+        return new IllegalArgumentException(String.format(
+                "unknown model %s; choose one of %s (or an alias: %s)",
+                PythonJson.repr(name), pythonList(known),
+                pythonList(new TreeSet<>(ALIASES.keySet()))));
+    }
+
+    /** What taking a name out of the cache leaves to do once the lock is released. */
+    private static final class Retirement {
+
+        private final List<Agent> toClose = new ArrayList<>();
+        private final List<String> freed = new ArrayList<>();
+        private InFlight pending;
+    }
+
+    /**
+     * The reference's {@code _retire_locked}: detach the resident agent before the name can be
+     * reused, and stop a pending build from publishing into the replacement's cache. The build
+     * stays in {@link #loading} for {@link #unloadAll} to see. Caller holds the lock.
+     */
+    private Retirement retireName(String key) {
+        Retirement out = new Retirement();
+        InFlight build = loading.get(key);
+        if (build != null && !build.retired) {
+            build.retired = true;
+            out.pending = build;
+        }
+        Slot slot = slots.remove(key);
+        order.remove(key);
+        if (slot != null) {
+            out.freed.add(key);
+            retire(slot, out.toClose);
+        }
+        return out;
+    }
+
+    private void finishRetirement(Retirement retired) {
+        RuntimeException failure = null;
+        try {
+            closeAll(retired.toClose);
+        } catch (RuntimeException closeFailure) {
+            failure = closeFailure;
+        }
+        if (retired.pending != null) {
+            // Its failure belongs to the callers of the old source.
+            awaitUninterruptibly(retired.pending);
+        }
+        for (String freed : retired.freed) {
+            try {
+                dispatchLifecycle(Hooks.Event.EVICT, freed);
+            } catch (RuntimeException | Error hookFailure) {
+                if (failure == null) {
+                    throw hookFailure;
+                }
+                attachHookFailure(failure, hookFailure);
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
 
     /**
      * The checkpoint a name or alias means.
@@ -598,10 +1214,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public static Checkpoint normaliseName(String name) {
         Checkpoint resolved = lookupName(name);
         if (resolved == null) {
-            throw new IllegalArgumentException(String.format(
-                    "unknown model %s; choose one of %s (or an alias: %s)",
-                    PythonJson.repr(name), pythonList(checkpointNames()),
-                    pythonList(new TreeSet<>(ALIASES.keySet()))));
+            throw unknownModel(name, checkpointNames());
         }
         return resolved;
     }
@@ -619,24 +1232,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     private static Checkpoint lookupName(String name) {
-        if (name == null) {
-            return null;
-        }
+        return name == null ? null : builtIn(canonicalName(name));
+    }
+
+    /** Trim, lowercase and resolve an alias, without asking whether the result is a checkpoint. */
+    private static String canonicalName(String name) {
         // UnicodeTables.strip, not String.trim: trim only removes code points at or below
         // U+0020, so a name padded with a no-break space or an ideographic space -- which a
         // config file pasted from a browser or produced by a CJK input method carries routinely
         // -- would fail to resolve where the reference resolves it.
         String key = UnicodeTables.pythonLower(UnicodeTables.strip(name));
         Checkpoint alias = ALIASES.get(key);
-        if (alias != null) {
-            return alias;
-        }
-        for (Checkpoint candidate : Checkpoint.values()) {
-            if (candidate.wireName().equals(key)) {
-                return candidate;
-            }
-        }
-        return null;
+        return alias == null ? key : alias.wireName();
     }
 
     private static List<String> checkpointNames() {
@@ -784,20 +1391,110 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public RouteDecision route(Object state, Map<String, Question> questions,
             RouteOptions options) {
-        RouteDecision decision = decide(state, questions, options);
+        return route(state, questions, options, HookCall.none());
+    }
+
+    /**
+     * {@link #route(Object, Map, RouteOptions)} with hooks and policy for this call only: its
+     * hooks run {@code onRoute} after the installed ones, under its {@code raiseErrors} and
+     * {@code timeout} when set.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public RouteDecision route(Object state, Map<String, Question> questions,
+            RouteOptions options, HookCall call) {
+        return route(state, questions, options, call, false);
+    }
+
+    /**
+     * {@link #route(Object, Map, RouteOptions, HookCall)} with the reference's {@code explain}:
+     * when built-in detection decides, the decision's {@link RouteDecision#detection} carries a
+     * {@link LanguageDetection.Diagnostic}. A model, task, language or hint that decides first
+     * leaves no detection to explain.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public RouteDecision route(Object state, Map<String, Question> questions,
+            RouteOptions options, HookCall call, boolean explain) {
+        RouteDecision decision = decide(state, questions, options, explain);
+        // After routing, as in the reference: a routing error is the one reported.
+        Hooks.validateTimeout(call == null ? null : call.timeout());
+        List<Hook> composed = hooks.composeFor(call);
+        if (composed.isEmpty()) {
+            return decision;
+        }
         // One dispatch point: `decide` returns from six branches, and a hook that fired from five
         // of them would be worse than none.
-        dispatchLifecycle(Hooks.Event.ROUTE, decision.model());
-        return decision;
+        return onRoute(composed, hooks.policyFor(call), decision, state, questions);
+    }
+
+    /** Lets {@code onRoute} hooks see and replace the decision, and returns what they left. */
+    private RouteDecision onRoute(List<Hook> composed, Hooks.Policy policy,
+            RouteDecision decision, Object state, Map<String, Question> questions) {
+        // No model, as in the reference: the checkpoint is on the decision, which a hook may swap.
+        PredictContext ctx = new PredictContext(Collections.singletonList(state),
+                questions == null ? Map.of() : questions, null, this);
+        ctx.decision(decision);
+        Hooks.dispatch(composed, Hooks.Event.ROUTE, ctx, policy);
+        return ctx.decision();
+    }
+
+    /** {@link #routeBatch(List, HookCall, boolean)} with no per-call hooks or diagnostics. */
+    public List<RouteDecision> routeBatch(List<Request> requests) {
+        return routeBatch(requests, HookCall.none(), false);
+    }
+
+    /** {@link #routeBatch(List, HookCall, boolean)} without diagnostics. */
+    public List<RouteDecision> routeBatch(List<Request> requests, HookCall call) {
+        return routeBatch(requests, call, false);
+    }
+
+    /**
+     * Route every request without loading any checkpoint, as the reference's
+     * {@code route_batch}. Each request is routed on its own options; its token budgets play no
+     * part. {@code onRoute} runs once per request, in order, before the next one is routed. The
+     * hooks and policy are the ones in force when the call starts, for every request.
+     *
+     * @param call    per-call hooks and overrides for the whole batch; null is
+     *                {@link HookCall#none()}
+     * @param explain as on {@link #route(Object, Map, RouteOptions, HookCall, boolean)}, for every
+     *                request
+     * @return one decision per request, in the order the requests were given
+     * @throws IllegalArgumentException for a null request, after the ones before it were routed
+     */
+    public List<RouteDecision> routeBatch(List<Request> requests, HookCall call,
+            boolean explain) {
+        requireNonNull(requests, "requests");
+        if (requests.isEmpty()) {
+            return List.of();
+        }
+        Hooks.validateTimeout(call == null ? null : call.timeout());
+        List<Hook> composed = hooks.composeFor(call);
+        Hooks.Policy policy = composed.isEmpty() ? null : hooks.policyFor(call);
+        List<RouteDecision> decisions = new ArrayList<>(requests.size());
+        for (int i = 0; i < requests.size(); i++) {
+            Request request = requests.get(i);
+            if (request == null) {
+                throw new IllegalArgumentException("request " + i + " is null");
+            }
+            RouteDecision decision = decide(request.state(), request.questions(),
+                    request.options(), explain);
+            if (!composed.isEmpty()) {
+                decision = onRoute(composed, policy, decision, request.state(),
+                        request.questions());
+            }
+            decisions.add(decision);
+        }
+        return Collections.unmodifiableList(decisions);
     }
 
     /** The routing itself, with no hooks, so {@link #route} has a single place to dispatch from. */
     private RouteDecision decide(Object state, Map<String, Question> questions,
-            RouteOptions options) {
+            RouteOptions options, boolean explain) {
         RouteOptions settings = options == null ? RouteOptions.none() : options;
 
         if (settings.model() != null) {
-            Checkpoint key = normaliseName(settings.model());
+            String key = resolve(settings.model());
             return decision(key, "explicit model=" + PythonJson.repr(settings.model()), null,
                     null);
         }
@@ -806,10 +1503,10 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             String task = settings.task();
             // The reference accepts the task under either spelling, and reports back whichever
             // the caller wrote.
-            Checkpoint key = "typed_decisions".equals(
+            String key = "typed_decisions".equals(
                     task.toLowerCase(Locale.ROOT).replace('-', '_'))
-                    ? Checkpoint.TYPED_DECISIONS
-                    : normaliseName(task);
+                    ? Checkpoint.TYPED_DECISIONS.wireName()
+                    : resolve(task);
             return decision(key, "explicit task=" + PythonJson.repr(task), null, null);
         }
 
@@ -817,7 +1514,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         // that pinned a language still wants to know its schema was a known workflow.
         String workflow = matchTypedDecisionsWorkflow(questions);
         if (workflow != null && autoTaskDetection) {
-            return decision(Checkpoint.TYPED_DECISIONS,
+            return decision(Checkpoint.TYPED_DECISIONS.wireName(),
                     "question ids match the " + PythonJson.repr(workflow)
                     + " typed-decisions workflow", null, workflow);
         }
@@ -827,7 +1524,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             // hint, so it falls through exactly as an abstaining hint does; a real code routes.
             Boolean resolved = englishFromCode(settings.lang());
             if (resolved != null) {
-                Checkpoint key = resolved ? Checkpoint.ENGLISH : Checkpoint.MULTILINGUAL;
+                String key = (resolved ? Checkpoint.ENGLISH : Checkpoint.MULTILINGUAL).wireName();
                 return decision(key, "explicit lang=" + PythonJson.repr(settings.lang()), null,
                         workflow);
             }
@@ -844,19 +1541,21 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             return hinted;
         }
 
-        LanguageDetection.Analysis detection = LanguageDetection.analyse(state);
-        Checkpoint key;
+        LanguageDetection.Analysis detection = explain
+                ? LanguageDetection.analyseExplained(state)
+                : LanguageDetection.analyse(state);
+        String key;
         String reason;
         if ("unknown".equals(detection.script())) {
-            key = defaultCheckpoint;
-            reason = "no letters detected in state; using default (" + key.wireName() + ")";
+            key = defaultName;
+            reason = "no letters detected in state; using default (" + key + ")";
         } else if (!"latin".equals(detection.script())) {
-            key = Checkpoint.MULTILINGUAL;
+            key = Checkpoint.MULTILINGUAL.wireName();
             reason = "non-Latin script (" + detection.script() + ", "
                     + PythonJson.percent0(detection.nonLatinFraction())
                     + "% of letters); the English checkpoint cannot read it";
         } else if (!detection.english()) {
-            key = Checkpoint.MULTILINGUAL;
+            key = Checkpoint.MULTILINGUAL.wireName();
             if (detection.mixedSegment() != null && !detection.mixedSegment().isEmpty()) {
                 reason = "Latin script, mostly English, but a line or field reads as "
                         + PythonJson.repr(detection.language()) + " ("
@@ -875,11 +1574,11 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         } else if (detection.languageUndecided()) {
             // Nothing identifies the language: too short, or only content words. That is no
             // evidence of English either, so it takes the same default as a state with no letters.
-            key = defaultCheckpoint;
+            key = defaultName;
             reason = "Latin script, language not identified and no non-English letters; "
-                    + "using default (" + key.wireName() + ")";
+                    + "using default (" + key + ")";
         } else {
-            key = Checkpoint.ENGLISH;
+            key = Checkpoint.ENGLISH.wireName();
             reason = "English Latin text";
         }
         return decision(key, reason, detection, workflow);
@@ -894,14 +1593,14 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         if (resolved == null) {
             return null;
         }
-        Checkpoint key = resolved ? Checkpoint.ENGLISH : Checkpoint.MULTILINGUAL;
+        String key = (resolved ? Checkpoint.ENGLISH : Checkpoint.MULTILINGUAL).wireName();
         return decision(key, source + ": the caller identified this as "
                 + (resolved ? "English" : "non-English") + " text", null, workflow);
     }
 
-    private RouteDecision decision(Checkpoint key, String reason,
+    private RouteDecision decision(String key, String reason,
             LanguageDetection.Analysis detection, String workflow) {
-        return new RouteDecision(key, models.get(key).repoString(), reason, detection, workflow);
+        return new RouteDecision(builtIn(key), repoOf(key), reason, detection, workflow, key);
     }
 
     // ------------------------------------------------------------------ the lifecycle
@@ -914,32 +1613,32 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * here and not in the reference.
      */
     public Lease lease(String name) {
-        return lease(normaliseName(name));
-    }
-
-    /** Borrow the agent for a checkpoint. */
-    public Lease lease(Checkpoint checkpoint) {
-        requireNonNull(checkpoint, "checkpoint");
         Outcome outcome = new Outcome();
         Slot slot;
         try {
-            slot = acquire(checkpoint, outcome);
+            slot = acquire(name, outcome, false);
         } catch (RuntimeException | Error failure) {
             // A build that published and then failed to close the evicted agent still loaded and
             // evicted, so both events are owed even though no lease is handed back.
-            dispatchOwed(checkpoint, outcome, failure);
+            dispatchOwed(outcome, failure);
             throw failure;
         }
         // Before the Lease is handed over, so on_load precedes any use of the agent -- but the
         // lease is this method's until the Lease exists, so a throwing hook must not strand it.
         // `build` guards the same shape at the `release(built); throw` below.
         try {
-            dispatchOutcome(checkpoint, outcome);
+            dispatchOutcome(outcome);
         } catch (RuntimeException | Error failure) {
             release(slot);
             throw failure;
         }
-        return new Lease(checkpoint, slot);
+        return new Lease(outcome.name, slot);
+    }
+
+    /** Borrow the agent for a checkpoint. */
+    public Lease lease(Checkpoint checkpoint) {
+        requireNonNull(checkpoint, "checkpoint");
+        return lease(checkpoint.wireName());
     }
 
     /**
@@ -951,22 +1650,28 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * Prefer {@link #lease} or {@link #predict}, which hold the agent open for exactly as long as
      * they use it; this exists for a caller doing its own lifetime management, and for
      * {@link #preload}.
+     *
+     * <p>If the name is replaced or unregistered while its agent is being built, the agent returned
+     * is the old registration's. It was never resident, and stays open until {@link #unloadAll} or
+     * {@link #close}.
      */
     public Agent load(String name) {
-        Checkpoint checkpoint = normaliseName(name);
         Outcome outcome = new Outcome();
         Slot slot;
         try {
-            slot = acquire(checkpoint, outcome);
-            release(slot);
+            slot = acquire(name, outcome, true);
+            // An unpublished slot keeps the lease: it now belongs to `handedOut`.
+            if (!slot.unpublished) {
+                release(slot);
+            }
         } catch (RuntimeException | Error failure) {
             // A build that published and then threw while closing the evicted agent still loaded
             // and still evicted, so both events are owed.
-            dispatchOwed(checkpoint, outcome, failure);
+            dispatchOwed(outcome, failure);
             throw failure;
         }
         // After `release`, so a hook calling back in does not find this call holding a lease.
-        dispatchOutcome(checkpoint, outcome);
+        dispatchOutcome(outcome);
         return slot.agent;
     }
 
@@ -976,31 +1681,34 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     private static final class Outcome {
 
+        /** The resolved name of the checkpoint acquired. */
+        private String name;
         private boolean built;
-        private final List<Checkpoint> evicted = new ArrayList<>();
+        private final List<String> evicted = new ArrayList<>();
     }
 
     /**
      * Dispatch one router lifecycle event. MUST be called with no router lock held -- see
      * {@link Outcome}.
      */
-    private void dispatchLifecycle(Hooks.Event event, Checkpoint checkpoint) {
-        List<Hook> composed = hooks.composeFor(HookCall.none());
+    private void dispatchLifecycle(Hooks.Event event, String name) {
+        // Load and evict take the router's hooks and policy only, as in the reference.
+        HookCall call = HookCall.none();
+        List<Hook> composed = hooks.composeFor(call);
         if (composed.isEmpty()) {
             return;                        // no hooks: build no context, resolve no policy
         }
-        PredictContext ctx = new PredictContext(List.of(), Map.of(),
-                checkpoint == null ? null : checkpoint.wireName(), this);
-        Hooks.dispatch(composed, event, ctx, hooks.policyFor(HookCall.none()));
+        PredictContext ctx = new PredictContext(List.of(), Map.of(), name, this);
+        Hooks.dispatch(composed, event, ctx, hooks.policyFor(call));
     }
 
     /** The evict and load events one acquire owes, evictions first, as the reference fires them. */
-    private void dispatchOutcome(Checkpoint checkpoint, Outcome outcome) {
-        for (Checkpoint evicted : outcome.evicted) {
+    private void dispatchOutcome(Outcome outcome) {
+        for (String evicted : outcome.evicted) {
             dispatchLifecycle(Hooks.Event.EVICT, evicted);
         }
         if (outcome.built) {
-            dispatchLifecycle(Hooks.Event.LOAD, checkpoint);
+            dispatchLifecycle(Hooks.Event.LOAD, outcome.name);
         }
     }
 
@@ -1015,70 +1723,110 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /** {@link #dispatchOutcome} on a failing path: a hook failure is attached, not substituted. */
-    private void dispatchOwed(Checkpoint checkpoint, Outcome outcome, Throwable failure) {
+    private void dispatchOwed(Outcome outcome, Throwable failure) {
         try {
-            dispatchOutcome(checkpoint, outcome);
+            dispatchOutcome(outcome);
         } catch (RuntimeException | Error hookFailure) {
             attachHookFailure(failure, hookFailure);
         }
     }
 
-    /** The slot for a checkpoint, with one lease taken. */
-    private Slot acquire(Checkpoint checkpoint) {
-        return acquire(checkpoint, null);
+    /**
+     * The slot for a checkpoint, with one lease taken, recording into {@code outcome} what it had to
+     * do to get it. {@code handOut} is {@link #load}'s, which keeps the lease of an unpublished slot.
+     */
+    private Slot acquire(String name, Outcome outcome, boolean handOut) {
+        InFlight previous;
+        InFlight mine = null;
+        String key;
+        // Resolved, joined and queued under one lock, so a registry change cannot fall between.
+        lock.lock();
+        try {
+            requireOpen();
+            key = resolve(name);
+            outcome.name = key;
+            // The fast path, and not merely an optimisation: it returns a resident checkpoint
+            // without touching `buildLock`, so a request for a loaded model is not stalled
+            // behind a cold load of a different one. Remove it and every cached call queues
+            // on the build lock, which in a server means one checkpoint loading blocks all
+            // the traffic the other checkpoints could have served.
+            Slot resident = slots.get(key);
+            if (resident != null) {
+                touch(key);
+                resident.leases++;
+                return resident;
+            }
+            previous = loading.get(key);
+            if (previous == null || previous.retired) {
+                // The registration is captured now, so a later replacement cannot change the
+                // source or digests of a request already queued for this one.
+                mine = new InFlight(models.get(key), digests.get(key));
+                mine.previous = previous;
+                loading.put(key, mine);
+            } else {
+                previous.joiners++;
+                if (handOut) {
+                    previous.handOuts++;
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+        if (mine != null) {
+            // This caller owns the build, and `mine` is the handle the others are waiting on.
+            // It has to be the one registered above: creating a second one here would leave
+            // every waiter blocked on a latch nobody ever counts down.
+            return build(key, mine, outcome, handOut);
+        }
+        // Someone else is building this one. Wait for them rather than build a second copy.
+        try {
+            await(previous);
+        } catch (IllegalStateException interrupted) {
+            leave(previous, handOut);
+            throw interrupted;
+        }
+        RuntimeException failure = previous.error;
+        if (failure != null) {
+            // Wrapped per waiter, with the builder's error as the cause. Rethrowing the one
+            // instance gave every waiter a stack trace of frames it never executed -- the
+            // builder's -- and let concurrent handlers mutate one Throwable's suppressed
+            // list, which Throwable does not support.
+            throw new IllegalStateException("loading the " + key
+                    + " checkpoint failed on the thread that was building it", failure);
+        }
+        return previous.slot;                    // `finish` counted this caller's lease
     }
 
-    /** The slot for a checkpoint, recording into {@code outcome} what it had to do to get it. */
-    private Slot acquire(Checkpoint checkpoint, Outcome outcome) {
-        while (true) {
-            InFlight waitFor = null;
-            InFlight mine = null;
-            lock.lock();
-            try {
-                requireOpen();
-                // The fast path, and not merely an optimisation: it returns a resident checkpoint
-                // without touching `buildLock`, so a request for a loaded model is not stalled
-                // behind a cold load of a different one. Remove it and every cached call queues
-                // on the build lock, which in a server means one checkpoint loading blocks all
-                // the traffic the other checkpoints could have served.
-                Slot resident = slots.get(checkpoint);
-                if (resident != null) {
-                    touch(checkpoint);
-                    resident.leases++;
-                    return resident;
+    /** An interrupted waiter takes itself off a build, or gives back the lease already counted. */
+    private void leave(InFlight inflight, boolean handOut) {
+        Slot finished;
+        lock.lock();
+        try {
+            finished = inflight.slot;
+            if (finished == null) {
+                inflight.joiners--;
+                if (handOut) {
+                    inflight.handOuts--;
                 }
-                waitFor = loading.get(checkpoint);
-                if (waitFor == null) {
-                    mine = new InFlight();
-                    loading.put(checkpoint, mine);
-                }
-            } finally {
-                lock.unlock();
             }
-            if (mine != null) {
-                // This caller owns the build, and `mine` is the handle the others are waiting on.
-                // It has to be the one registered above: creating a second one here would leave
-                // every waiter blocked on a latch nobody ever counts down.
-                return build(checkpoint, mine, outcome);
-            }
-            // Someone else is building this one. Wait for them rather than build a second copy.
-            await(waitFor);
-            RuntimeException failure = waitFor.error;
-            if (failure != null) {
-                // Wrapped per waiter, with the builder's error as the cause. Rethrowing the one
-                // instance gave every waiter a stack trace of frames it never executed -- the
-                // builder's -- and let concurrent handlers mutate one Throwable's suppressed
-                // list, which Throwable does not support.
-                throw new IllegalStateException("loading the " + checkpoint.wireName()
-                        + " checkpoint failed on the thread that was building it", failure);
-            }
+        } finally {
+            lock.unlock();
+        }
+        if (finished != null && !(handOut && finished.unpublished)) {
+            release(finished);
         }
     }
 
-    private Slot build(Checkpoint checkpoint, InFlight inflight, Outcome outcome) {
+    private Slot build(String key, InFlight inflight, Outcome outcome, boolean handOut) {
         List<Agent> toClose = new ArrayList<>();
         Slot built;
         try {
+            if (inflight.previous != null) {
+                // Keeps a waiter on this build waiting for the whole chain, without sharing the
+                // retired result.
+                awaitUninterruptibly(inflight.previous);
+                inflight.previous = null;
+            }
             // The build itself runs outside `lock`, so routing and eviction are not stalled for
             // the seconds a cold checkpoint takes, and serialised by `buildLock` so two cold
             // loads do not hold two checkpoints in flight at once.
@@ -1092,62 +1840,50 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             try {
                 lock.lock();
                 try {
-                    Slot resident = slots.get(checkpoint);
+                    Slot resident = inflight.retired ? null : slots.get(key);
                     if (resident != null) {
                         // Built or attached while this caller waited for the build lock.
-                        touch(checkpoint);
-                        resident.leases++;
-                        finish(checkpoint, inflight);
+                        touch(key);
+                        finish(key, inflight, resident, handOut);
                         return resident;
                     }
                 } finally {
                     lock.unlock();
                 }
-                Agent agent = create(checkpoint);
+                Agent agent = create(key, inflight.source, inflight.expectedSha256);
                 boolean duplicate = false;
                 lock.lock();
                 try {
-                    Slot attached = slots.get(checkpoint);
-                    if (attached != null) {
+                    Slot attached = slots.get(key);
+                    if (inflight.retired) {
+                        // Its callers get it. Not cached, so it evicts nothing and fires no
+                        // on_load, and it closes when the last of them is done.
+                        built = new Slot(agent, true);
+                        built.retired = true;
+                        built.unpublished = true;
+                        finish(key, inflight, built, handOut);
+                    } else if (attached != null) {
                         // Attached while it was building: keep that one and close the duplicate,
-                        // which the reference leaves to refcounting.
-                        touch(checkpoint);
-                        attached.leases++;
+                        // which the reference leaves to refcounting. The reference returns here,
+                        // so no on_load fires.
+                        touch(key);
                         built = attached;
                         duplicate = true;
-                        if (outcome != null) {
-                            outcome.built = true;   // the reference fires on_load here too
-                        }
+                        finish(key, inflight, built, handOut);
                     } else {
                         built = new Slot(agent, true);
-                        built.leases++;
-                        slots.put(checkpoint, built);
-                        order.add(checkpoint);
-                        List<Checkpoint> evicted = evictLocked(toClose);
-                        if (outcome != null) {
-                            outcome.built = true;
-                            outcome.evicted.addAll(evicted);
-                        }
+                        slots.put(key, built);
+                        order.add(key);
+                        // Leases are counted before evicting, and `finish` comes first so a
+                        // throw from eviction cannot strand the waiters.
+                        finish(key, inflight, built, handOut);
+                        outcome.built = true;
+                        outcome.evicted.addAll(evictLocked(toClose));
                     }
                 } finally {
-                    // `finish` ALWAYS, even if eviction threw. Skipping it left the new slot
-                    // published with a lease that nothing could release -- so the agent could
-                    // never be retired or closed -- and left every waiter parked on a latch for
-                    // a checkpoint that had in fact loaded.
-                    //
-                    // And `lock.unlock()` in a finally OF ITS OWN, because the two statements in
-                    // sequence did not deliver what that paragraph claims: `finish` dereferences
-                    // `inflight` and counts down its latch, so a throw from it skipped the unlock
-                    // and left `lock` held with no owner able to release it. Every later
-                    // `lock.lock()` would then block forever -- including the handler below that
-                    // exists to record the failure, so the router would wedge rather than report.
-                    // Found by CodeQL's unreleased-lock query, which sees the control flow a
-                    // pattern scanner cannot.
-                    try {
-                        finish(checkpoint, inflight);
-                    } finally {
-                        lock.unlock();
-                    }
+                    // In a finally of its own: a throw above must not leave `lock` held with no
+                    // owner able to release it.
+                    lock.unlock();
                 }
                 if (duplicate) {
                     toClose.add(agent);
@@ -1158,12 +1894,13 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         } catch (RuntimeException | Error failure) {
             lock.lock();
             try {
-                inflight.error = failure instanceof RuntimeException
-                        ? (RuntimeException) failure
-                        : new IllegalStateException("building " + checkpoint.wireName()
-                                + " failed", failure);
-                loading.remove(checkpoint, inflight);
-                inflight.done.countDown();
+                if (inflight.slot == null) {     // a published build stays as its waiters see it
+                    inflight.error = failure instanceof RuntimeException
+                            ? (RuntimeException) failure
+                            : new IllegalStateException("building " + key + " failed", failure);
+                    loading.remove(key, inflight);
+                    inflight.done.countDown();
+                }
             } finally {
                 lock.unlock();
             }
@@ -1187,28 +1924,47 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         return built;
     }
 
-    private Agent create(Checkpoint checkpoint) {
-        if (agents == null) {
+    private Agent create(String key, Source source, Map<String, String> expectedSha256) {
+        ModelSpec spec = source == null ? null : source.spec();
+        if (spec == null) {
+            throw new IllegalArgumentException("checkpoint " + PythonJson.repr(key) + " has no"
+                    + " source to load from: it was attached as a built Agent and is no longer"
+                    + " resident; attach it again, or register a path or repo");
+        }
+        Checkpoint checkpoint = builtIn(key);
+        boolean stock = checkpoint != null && spec.equals(builtInSpecs.get(checkpoint));
+        if (stock && agents == null) {
             throw new IllegalStateException(
                     "this Router can route but not load: no agent factory was configured. Use"
                     + " Router.builder().checkpointsRoot(path) or .agents(factory) to give it one,"
                     + " or call route(...) and load the checkpoint yourself.");
         }
         try {
-            Agent agent = agents.create(checkpoint);
+            Agent agent = stock ? agents.create(checkpoint, expectedSha256)
+                    : registeredAgents.create(key, spec, expectedSha256);
             if (agent == null) {
-                throw new IllegalStateException("the agent factory returned null for "
-                        + checkpoint.wireName());
+                throw new IllegalStateException("the agent factory returned null for " + key);
             }
             return agent;
         } catch (IOException failure) {
-            throw new UncheckedIOException("cannot load the " + checkpoint.wireName()
-                    + " checkpoint from " + models.get(checkpoint).repoString(), failure);
+            throw new UncheckedIOException("cannot load the " + key + " checkpoint from "
+                    + spec.repoString(), failure);
         }
     }
 
-    private void finish(Checkpoint checkpoint, InFlight inflight) {
-        loading.remove(checkpoint, inflight);
+    /**
+     * Hand a built slot to the builder and everyone waiting, one lease each, all counted before any
+     * of them can give one back. Caller holds the lock.
+     */
+    private void finish(String key, InFlight inflight, Slot slot, boolean handOut) {
+        slot.leases += 1 + inflight.joiners;
+        if (slot.unpublished) {
+            for (int i = inflight.handOuts + (handOut ? 1 : 0); i > 0; i--) {
+                handedOut.add(slot);
+            }
+        }
+        inflight.slot = slot;
+        loading.remove(key, inflight);
         inflight.done.countDown();
     }
 
@@ -1219,6 +1975,21 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted while waiting for a checkpoint to load",
                     interrupted);
+        }
+    }
+
+    private static void awaitUninterruptibly(InFlight inflight) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                inflight.done.await();
+                break;
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -1240,9 +2011,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /** Move a checkpoint to the most-recently-used end. Caller holds {@link #lock}. */
-    private void touch(Checkpoint checkpoint) {
-        order.remove(checkpoint);
-        order.add(checkpoint);
+    private void touch(String name) {
+        order.remove(name);
+        order.add(name);
     }
 
     /**
@@ -1250,10 +2021,10 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      *
      * @return the checkpoints that left
      */
-    private List<Checkpoint> evictLocked(List<Agent> toClose) {
-        List<Checkpoint> evicted = new ArrayList<>();
+    private List<String> evictLocked(List<Agent> toClose) {
+        List<String> evicted = new ArrayList<>();
         while (order.size() > maxLoaded) {
-            Checkpoint victim = order.remove(0);
+            String victim = order.remove(0);
             Slot slot = slots.remove(victim);
             if (slot != null) {
                 evicted.add(victim);
@@ -1263,7 +2034,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         // Keep the two views consistent, as the reference does: a slot with no place in the order
         // is not reachable and would otherwise be held for the life of the router.
         if (order.size() < slots.size()) {
-            for (Checkpoint stray : new ArrayList<>(slots.keySet())) {
+            for (String stray : new ArrayList<>(slots.keySet())) {
                 if (!order.contains(stray)) {
                     Slot slot = slots.remove(stray);
                     if (slot != null) {
@@ -1291,18 +2062,24 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * built the English one can hand it over rather than pay for -- and keep resident -- a
      * duplicate 421M parameters.
      *
+     * <p>A name the router does not know yet is registered on the spot with no source: the agent
+     * serves under it while resident, and loading it after an unload needs {@link #register} first.
+     *
      * <p>The router never closes an attached agent: the caller keeps ownership. It also raises
      * {@link #maxLoaded} to fit whatever is now resident, so attaching never immediately evicts
      * what it just attached.
      */
     public Agent attach(String name, Agent agent) {
         requireNonNull(agent, "agent");
-        Checkpoint checkpoint = normaliseName(name);
         List<Agent> toClose = new ArrayList<>();
         lock.lock();
         try {
             requireOpen();
-            Slot previous = slots.put(checkpoint, new Slot(agent, false));
+            String key = name == null ? "none" : canonicalName(name);
+            if (!models.containsKey(key)) {
+                key = add(name, null);
+            }
+            Slot previous = slots.put(key, new Slot(agent, false));
             // Not when it is the SAME agent. `attach`ing the instance `load` just returned is
             // exactly what the javadoc invites, and retiring the previous slot would close the
             // very agent the caller is being told the router will never close -- leaving a live
@@ -1310,7 +2087,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             if (previous != null && previous.agent != agent) {
                 retire(previous, toClose);
             }
-            touch(checkpoint);
+            touch(key);
             maxLoaded = Math.max(maxLoaded, slots.size());
         } finally {
             lock.unlock();
@@ -1332,45 +2109,54 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * fit both what is asked for and whatever is already resident, so preloading in stages does
      * not evict either.
      *
-     * @param names checkpoint names or aliases, or null for all of them
+     * @param names checkpoint names or aliases, or null for every one that has a source
      */
     public Router preload(Collection<String> names) {
-        List<Checkpoint> wanted = new ArrayList<>();
+        List<String> wanted = new ArrayList<>();
         if (names == null) {
-            wanted.addAll(models.keySet());
+            lock.lock();
+            try {
+                models.forEach((name, source) -> {
+                    if (source != null) {
+                        wanted.add(name);
+                    }
+                });
+            } finally {
+                lock.unlock();
+            }
         } else {
             for (String name : names) {
-                wanted.add(normaliseName(name));
+                wanted.add(resolve(name));
             }
         }
         lock.lock();
         try {
             requireOpen();
-            Set<Checkpoint> union = new LinkedHashSet<>(wanted);
+            Set<String> union = new LinkedHashSet<>(wanted);
             union.addAll(slots.keySet());
             maxLoaded = Math.max(maxLoaded, union.size());
         } finally {
             lock.unlock();
         }
-        for (Checkpoint checkpoint : wanted) {
+        for (String name : wanted) {
             boolean already;
             lock.lock();
             try {
-                already = slots.containsKey(checkpoint);
+                already = slots.containsKey(name);
             } finally {
                 lock.unlock();
             }
             if (!already) {
                 Outcome preloaded = new Outcome();
                 try {
-                    release(acquire(checkpoint, preloaded));
+                    release(acquire(name, preloaded, false));
                 } catch (RuntimeException | Error failure) {
                     // maxLoaded was raised above, so only another load in flight -- another
                     // thread's, or one an on_load hook starts -- can make this evict.
-                    dispatchOwed(checkpoint, preloaded, failure);
+                    dispatchOwed(preloaded, failure);
                     throw failure;
                 }
-                dispatchOutcome(checkpoint, preloaded);
+                dispatchOutcome(preloaded);
             }
         }
         return this;
@@ -1380,26 +2166,29 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * Free one checkpoint.
      *
      * <p>Waits for an in-flight build of that checkpoint only, so an unrelated cold load does not
-     * stall this call.
+     * stall this call. A build that {@link #register} or {@link #unregister} has already replaced is
+     * not waited for.
      *
-     * @return the checkpoints this router let go of, which is empty when it was not resident.
-     *     "Let go of" and "closed" are not the same thing when a lease is outstanding: the slot
-     *     is dropped immediately and its agent closes when the last lease is released.
+     * @return the built-in checkpoints this router let go of, which is empty when it was not
+     *     resident, and empty for a registered name. "Let go of" and "closed" are not the same thing
+     *     when a lease is outstanding: the slot is dropped immediately and its agent closes when the
+     *     last lease is released.
      */
     public List<Checkpoint> unload(String name) {
-        Checkpoint checkpoint = normaliseName(name);
+        String key = resolve(name);
         while (true) {
             InFlight inflight;
             List<Agent> toClose = new ArrayList<>();
-            List<Checkpoint> freed = new ArrayList<>();
+            List<String> freed = new ArrayList<>();
             lock.lock();
             try {
-                inflight = loading.get(checkpoint);
-                if (inflight == null) {
-                    Slot slot = slots.remove(checkpoint);
-                    order.remove(checkpoint);
+                inflight = loading.get(key);
+                if (inflight == null || inflight.retired) {
+                    inflight = null;
+                    Slot slot = slots.remove(key);
+                    order.remove(key);
                     if (slot != null) {
-                        freed.add(checkpoint);
+                        freed.add(key);
                         retire(slot, toClose);
                     }
                 }
@@ -1407,35 +2196,25 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 lock.unlock();
             }
             if (inflight == null) {
-                try {
-                    closeAll(toClose);
-                } catch (RuntimeException | Error failure) {
-                    // The evictions happened whether or not a close threw, so every event is
-                    // owed, and a hook failure is attached to the close failure, not swapped.
-                    for (Checkpoint evicted : freed) {
-                        try {
-                            dispatchLifecycle(Hooks.Event.EVICT, evicted);
-                        } catch (RuntimeException | Error hookFailure) {
-                            attachHookFailure(failure, hookFailure);
-                        }
-                    }
-                    throw failure;
-                }
-                for (Checkpoint evicted : freed) {
-                    dispatchLifecycle(Hooks.Event.EVICT, evicted);
-                }
-                return freed;
+                return closeAndAnnounce(toClose, freed);
             }
             await(inflight);
+            if (inflight.retired) {
+                return List.of();
+            }
         }
     }
 
-    /** Free every checkpoint, waiting for any in-flight build first. */
+    /**
+     * Free every checkpoint, waiting for any in-flight build first.
+     *
+     * @return the built-in checkpoints freed
+     */
     public List<Checkpoint> unloadAll() {
         while (true) {
             List<InFlight> inflights;
             List<Agent> toClose = new ArrayList<>();
-            List<Checkpoint> freed = new ArrayList<>();
+            List<String> freed = new ArrayList<>();
             lock.lock();
             try {
                 inflights = new ArrayList<>(loading.values());
@@ -1446,29 +2225,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                     }
                     slots.clear();
                     order.clear();
+                    for (Slot slot : handedOut) {
+                        if (--slot.leases <= 0) {
+                            toClose.add(slot.agent);
+                        }
+                    }
+                    handedOut.clear();
                 }
             } finally {
                 lock.unlock();
             }
             if (inflights.isEmpty()) {
-                try {
-                    closeAll(toClose);
-                } catch (RuntimeException | Error failure) {
-                    // The evictions happened whether or not a close threw, so every event is
-                    // owed, and a hook failure is attached to the close failure, not swapped.
-                    for (Checkpoint evicted : freed) {
-                        try {
-                            dispatchLifecycle(Hooks.Event.EVICT, evicted);
-                        } catch (RuntimeException | Error hookFailure) {
-                            attachHookFailure(failure, hookFailure);
-                        }
-                    }
-                    throw failure;
-                }
-                for (Checkpoint evicted : freed) {
-                    dispatchLifecycle(Hooks.Event.EVICT, evicted);
-                }
-                return freed;
+                return closeAndAnnounce(toClose, freed);
             }
             for (InFlight inflight : inflights) {
                 await(inflight);
@@ -1476,8 +2244,45 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         }
     }
 
-    /** Which checkpoints are resident, least recently used first. */
+    private List<Checkpoint> closeAndAnnounce(List<Agent> toClose, List<String> freed) {
+        try {
+            closeAll(toClose);
+        } catch (RuntimeException | Error failure) {
+            // The evictions happened whether or not a close threw, so every event is
+            // owed, and a hook failure is attached to the close failure, not swapped.
+            for (String evicted : freed) {
+                try {
+                    dispatchLifecycle(Hooks.Event.EVICT, evicted);
+                } catch (RuntimeException | Error hookFailure) {
+                    attachHookFailure(failure, hookFailure);
+                }
+            }
+            throw failure;
+        }
+        for (String evicted : freed) {
+            dispatchLifecycle(Hooks.Event.EVICT, evicted);
+        }
+        return builtIns(freed);
+    }
+
+    private static List<Checkpoint> builtIns(List<String> names) {
+        List<Checkpoint> out = new ArrayList<>(names.size());
+        for (String name : names) {
+            Checkpoint checkpoint = builtIn(name);
+            if (checkpoint != null) {
+                out.add(checkpoint);
+            }
+        }
+        return out;
+    }
+
+    /** Which built-in checkpoints are resident, least recently used first. */
     public List<Checkpoint> loaded() {
+        return List.copyOf(builtIns(loadedNames()));
+    }
+
+    /** Every resident checkpoint by name, registered ones included, least recently used first. */
+    public List<String> loadedNames() {
         lock.lock();
         try {
             return List.copyOf(order);
@@ -1513,7 +2318,54 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options) {
         return predictRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), Router::onePass);
+                options == null ? null : options.lang(), Router::onePass, null, HookCall.none());
+    }
+
+    /**
+     * {@link #predict(Object, Map, RouteOptions)} with an abstention threshold; the verdicts are
+     * on {@link Prediction#gate()}. End hooks see the gated result.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     routing, hook or forward pass
+     */
+    public Prediction predict(Object state, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence) {
+        return predict(state, questions, options, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predict(Object, Map, RouteOptions, MinConfidence)} with hooks and policy for this
+     * call only. They cover the whole call, {@code onRoute} included, and are appended after the
+     * installed hooks. {@code onLoad} and {@code onEvict} stay with the installed ones.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public Prediction predict(Object state, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence, HookCall call) {
+        return predictRouted(() -> route(state, questions, options, call), state, questions,
+                options == null ? null : options.lang(), Router::onePass, minConfidence, call);
+    }
+
+    /** {@link #predict(RouteDecision, Object, Map)} with an abstention threshold. */
+    public Prediction predict(RouteDecision decision, Object state,
+            Map<String, Question> questions, MinConfidence minConfidence) {
+        return predict(decision, state, questions, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predict(RouteDecision, Object, Map, MinConfidence)} with hooks and policy for this
+     * call only. The decision is already made, so no {@code onRoute} runs.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public Prediction predict(RouteDecision decision, Object state,
+            Map<String, Question> questions, MinConfidence minConfidence, HookCall call) {
+        requireNonNull(decision, "decision");
+        return predictRouted(() -> decision, state, questions, null, Router::onePass,
+                minConfidence, call);
     }
 
     /**
@@ -1525,7 +2377,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions) {
         requireNonNull(decision, "decision");
-        return predictRouted(() -> decision, state, questions, null, Router::onePass);
+        return predictRouted(() -> decision, state, questions, null, Router::onePass, null,
+                HookCall.none());
     }
 
     /**
@@ -1550,8 +2403,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * <p>Router hooks wrap the whole route and scan, once. A start hook that answers with
      * {@code ctx.skip(...)} or rewrites the state or questions wins; {@code ctx.maxLen} and
      * {@code ctx.headMaxLen} do not reach the scan, which is sized by {@code window}. An error
-     * from the scan always propagates, whatever {@code raiseErrors} says. As in
-     * {@link Agent#predictLong}, the agent's own hooks do not run.
+     * from the scan always propagates, whatever {@code raiseErrors} says. The routed agent's own
+     * hooks run inside the scan, as in {@link Agent#predictLong}; the process-wide ones run once,
+     * around the route and the scan.
      *
      * <p><b>What a hook sees.</b> Hooks are typed for {@link Prediction}, so an end hook is
      * handed the scan's answers and usage without the windows: {@link Usage#truncated} is true
@@ -1559,7 +2413,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * the hooks left as the same instance keeps its window, and reliability reports a hook
      * attached are on {@link LongPrediction#reliability()}. Token counts are the hooks'.
      * {@code windows} is the scan's, and {@code truncatedWindows} too unless a hook changed
-     * {@code truncated}. A call a start hook answered has no windows and {@code windows} 0.
+     * {@code truncated}. A call a start hook answered, the router's or the agent's, has no
+     * windows and {@code windows} 0.
      *
      * @param window    state tokens per window, or null for the routed checkpoint's budget
      * @param stride    token step between windows, or null for half the effective window
@@ -1571,8 +2426,23 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public LongPrediction predictLong(Object state, Map<String, Question> questions,
             RouteOptions options, Integer window, Integer stride, String aggregate,
             int batchSize) {
-        return scanRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), window, stride, aggregate, batchSize);
+        return predictLong(state, questions, options, window, stride, aggregate, batchSize,
+                HookCall.none());
+    }
+
+    /**
+     * The window-sizing {@code predictLong} with hooks and policy for this call only, covering
+     * the route and the scan as they do on
+     * {@link #predict(Object, Map, RouteOptions, MinConfidence, HookCall)}.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public LongPrediction predictLong(Object state, Map<String, Question> questions,
+            RouteOptions options, Integer window, Integer stride, String aggregate,
+            int batchSize, HookCall call) {
+        return scanRouted(() -> route(state, questions, options, call), state, questions,
+                options == null ? null : options.lang(), window, stride, aggregate, batchSize,
+                call);
     }
 
     /** {@link #predictLong(Object, Map)} on an already-made decision. */
@@ -1585,15 +2455,28 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public LongPrediction predictLong(RouteDecision decision, Object state,
             Map<String, Question> questions, Integer window, Integer stride, String aggregate,
             int batchSize) {
+        return predictLong(decision, state, questions, window, stride, aggregate, batchSize,
+                HookCall.none());
+    }
+
+    /**
+     * The window-sizing {@code predictLong} on an already-made decision, with hooks and policy
+     * for this call only.
+     *
+     * @param call per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public LongPrediction predictLong(RouteDecision decision, Object state,
+            Map<String, Question> questions, Integer window, Integer stride, String aggregate,
+            int batchSize, HookCall call) {
         requireNonNull(decision, "decision");
         return scanRouted(() -> decision, state, questions, null, window, stride, aggregate,
-                batchSize);
+                batchSize, call);
     }
 
     /** {@link #predictRouted} with a scan as its pass, and the windows put back afterwards. */
     private LongPrediction scanRouted(Supplier<RouteDecision> decide, Object state,
             Map<String, Question> questions, String lang, Integer window, Integer stride,
-            String aggregate, int batchSize) {
+            String aggregate, int batchSize, HookCall call) {
         // What the scan returned; stays null when a start hook answered the call.
         AtomicReference<LongPrediction> scanned = new AtomicReference<>();
         Prediction left = predictRouted(decide, state, questions, lang,
@@ -1608,7 +2491,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                             language, batchSize);
                     scanned.set(scan);
                     return hookView(scan, asked.keySet());
-                });
+                }, null, call);
         return fromHooks(left, scanned.get());
     }
 
@@ -1616,13 +2499,18 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     private static Prediction hookView(LongPrediction scan, Set<String> asked) {
         Map<String, Answer> answers = new LinkedHashMap<>();
         for (String id : asked) {
-            answers.put(id, scan.answer(id));
+            if (scan.answer(id) != null) {
+                answers.put(id, scan.answer(id));
+            }
         }
+        // The agent's hooks may have left other questions than were asked.
+        scan.answers().forEach((id, one) -> answers.putIfAbsent(id, one.answer()));
         LongPrediction.LongUsage usage = scan.usage();
         return new Prediction(scan.model(), answers,
                 new Usage(usage.inputTokens(), usage.outputTokens(), usage.stateTokens(),
                         usage.stateTokensDropped(), usage.truncatedWindows() > 0,
-                        usage.truncatedQuestions(), usage.collapsedOptions()));
+                        usage.truncatedQuestions(), usage.collapsedOptions()),
+                scan.reliability());
     }
 
     /**
@@ -1674,7 +2562,8 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * {@code on_predict_end}, as it does inside the reference's {@code try}.
      */
     private Prediction predictRouted(Supplier<RouteDecision> decide, Object state,
-            Map<String, Question> questions, String lang, Pass pass) {
+            Map<String, Question> questions, String lang, Pass pass, MinConfidence minConfidence,
+            HookCall call) {
         // Before routing, as the reference does: a malformed call must not cold-load a
         // checkpoint, fire on_load or evict a resident one before it is refused.
         if (state == null) {
@@ -1684,24 +2573,28 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
         if (questions == null) {
             throw new IllegalArgumentException("questions must not be null");
         }
-        List<Hook> composed = hooks.composeFor(HookCall.none());
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
+        Hooks.validateTimeout(call == null ? null : call.timeout());
+        List<Hook> composed = hooks.composeFor(call);
         if (composed.isEmpty()) {
             RouteDecision decision = decide.get();
-            try (Lease lease = lease(decision.model())) {          // unchanged fast path
-                return pass.run(lease.agent(), state, questions, languageFor(decision, lang), null,
-                        null);
+            try (Lease lease = lease(decision.modelName())) {      // unchanged fast path
+                return gate.apply(Collections.singletonList(pass.run(lease.agent(), state,
+                        questions, languageFor(decision, lang), null, null))).get(0);
             }
         }
-        Hooks.Policy policy = hooks.policyFor(HookCall.none());
+        Hooks.Policy policy = hooks.policyFor(call);
         long startedAt = System.nanoTime();           // a failure's elapsedMs covers route + load
         RouteDecision decision = null;
         Lease lease;
         try {
             decision = decide.get();
-            lease = lease(decision.model());
+            lease = lease(decision.modelName());
         } catch (RuntimeException | Error failure) {
             PredictContext failed = new PredictContext(Collections.singletonList(state), questions,
-                    decision == null ? null : decision.model().wireName(), this);
+                    decision == null ? null : decision.modelName(), this);
+            // A failed load keeps the decision, as the reference sets it before loading.
+            failed.decision(decision);
             Hooks.failedBeforeStart(composed, failed, policy, failure, startedAt);
             throw failure;
         }
@@ -1714,13 +2607,15 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             // an unreleased lock to CodeQL once.
             String resolved = languageFor(decision, lang);
             PredictContext ctx = new PredictContext(Collections.singletonList(state), questions,
-                    decision.model().wireName(), this);
+                    decision.modelName(), this);
+            ctx.decision(decision);
             // The token budgets a Router-level start hook sets reach the single pass, as they do
             // for predictBatch. A scan is sized by its window and leaves them out.
             answered = Hooks.around(composed, ctx, policy,
                     (states, asked, maxLen, headMaxLen) -> withoutDefaultHooks(() ->
                             List.of(pass.run(held.agent(), states.get(0), asked, resolved, maxLen,
-                                    headMaxLen))));
+                                    headMaxLen))),
+                    gate);
         }
         if (answered == null || answered.isEmpty()) {
             // Only a hook can cause this, by skipping with no result. Inventing one would report
@@ -1768,12 +2663,36 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     /** {@link #predictBatch(List, Map)} with the same routing options on every state. */
     public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
             RouteOptions options) {
+        return predictBatch(states, questions, options, null);
+    }
+
+    /**
+     * {@link #predictBatch(List, Map, RouteOptions)} with an abstention threshold.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     */
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence) {
+        return predictBatch(states, questions, options, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predictBatch(List, Map, RouteOptions, MinConfidence)} with hooks and policy for
+     * this call only, as on {@link #predictBatch(List, int, boolean, MinConfidence, HookCall)}.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+            RouteOptions options, MinConfidence minConfidence, HookCall call) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        MinConfidence.gating(minConfidence);
         requireNonNull(states, "states");
         List<Request> requests = new ArrayList<>(states.size());
         for (Object state : states) {
             requests.add(new Request(state, questions, options, null, null));
         }
-        return predictBatch(requests);
+        return predictBatch(requests, 0, false, minConfidence, call);
     }
 
     /** {@link #predictBatch(List, int, boolean)} with every state at once and no sorting. */
@@ -1795,9 +2714,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      * then that checkpoint's start events in request order, so a start hook can rewrite or skip a
      * request before it joins a forward pass, then its end events in reverse. If its inference
      * fails, every started request of that checkpoint gets the error and its end before the
-     * failure propagates; checkpoints already answered have ended normally. A routing failure
-     * reaches its own request, and a loading failure every request of that checkpoint, as
-     * {@code on_error} and {@code on_predict_end} with no start, as in {@link #predict}.
+     * failure propagates; checkpoints already answered have ended normally. A routing or loading
+     * failure reaches no {@code on_error} or {@code on_predict_end}, unlike {@link #predict}, as
+     * in the reference.
      *
      * @param batchSize    states per graph call, or 0 for each group at once
      * @param sortByLength forwarded to {@link Agent#predictBatch}; changes no answer
@@ -1805,64 +2724,100 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
      */
     public List<Prediction> predictBatch(List<Request> requests, int batchSize,
             boolean sortByLength) {
+        return predictBatch(requests, batchSize, sortByLength, null);
+    }
+
+    /**
+     * {@link #predictBatch(List, int, boolean)} with one abstention threshold for every request;
+     * the verdicts are on each {@link Prediction#gate()}. End hooks see gated results, and so
+     * does {@code on_error} for the requests of a failed checkpoint that already had one.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @throws IllegalArgumentException for a threshold {@link ConfidenceGate} refuses, before any
+     *     routing, hook or forward pass
+     */
+    public List<Prediction> predictBatch(List<Request> requests, int batchSize,
+            boolean sortByLength, MinConfidence minConfidence) {
+        return predictBatch(requests, batchSize, sortByLength, minConfidence, HookCall.none());
+    }
+
+    /**
+     * {@link #predictBatch(List, int, boolean, MinConfidence)} with hooks and policy for this
+     * call only, appended after the installed hooks. They see each request as the installed ones
+     * do, {@code onRoute} included; {@code onLoad} and {@code onEvict} stay with the installed
+     * ones.
+     *
+     * @param minConfidence the threshold, or null for no gate
+     * @param call          per-call hooks and overrides; null is {@link HookCall#none()}
+     */
+    public List<Prediction> predictBatch(List<Request> requests, int batchSize,
+            boolean sortByLength, MinConfidence minConfidence, HookCall call) {
+        return predictBatch(requests, batchSize, sortByLength, minConfidence, call, null);
+    }
+
+    /**
+     * {@link #predictBatch(List, int, boolean, MinConfidence, HookCall)} that also says what
+     * {@code sortByLength} did. {@code diagnostics} is written once every checkpoint has answered,
+     * and left untouched for an empty batch, a false {@code sortByLength} or a failed call.
+     *
+     * @param diagnostics receives the report, or null to ask for none
+     */
+    public List<Prediction> predictBatch(List<Request> requests, int batchSize,
+            boolean sortByLength, MinConfidence minConfidence, HookCall call,
+            BatchDiagnostics diagnostics) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
         requireNonNull(requests, "requests");
         if (batchSize < 0) {
             throw new IllegalArgumentException("batchSize must be 0 or positive, got " + batchSize);
         }
-        // Before any routing, as predict does: a malformed batch must not route, load or evict.
-        for (int i = 0; i < requests.size(); i++) {
-            if (requests.get(i) == null) {
-                throw new IllegalArgumentException("request " + i + " is null");
-            }
+        // As the reference: every request is routed first, outside the predict hooks' reach, so
+        // a routing failure reaches no onError or onPredictEnd.
+        List<RouteDecision> decisions = routeBatch(requests, call);
+        if (decisions.isEmpty()) {
+            return List.of();
         }
-        List<Hook> composed = hooks.composeFor(HookCall.none());
-        Hooks.Policy policy = hooks.policyFor(HookCall.none());
-        List<RouteDecision> decisions = new ArrayList<>(requests.size());
-        for (Request request : requests) {
-            long startedAt = System.nanoTime();
-            try {
-                decisions.add(route(request.state(), request.questions(), request.options()));
-            } catch (RuntimeException | Error failure) {
-                failedBeforeStart(composed, policy, request, null, failure, startedAt);
-                throw failure;
-            }
-        }
-        Map<Checkpoint, List<Integer>> groups = new LinkedHashMap<>();
+        // Composed after routing, as the reference composes it.
+        List<Hook> composed = hooks.composeFor(call);
+        Hooks.Policy policy = hooks.policyFor(call);
+        Map<String, List<Integer>> groups = new LinkedHashMap<>();
         for (int i = 0; i < decisions.size(); i++) {
-            groups.computeIfAbsent(decisions.get(i).model(), key -> new ArrayList<>()).add(i);
+            RouteDecision decision = decisions.get(i);
+            if (decision == null) {
+                throw new IllegalStateException(
+                        "an onRoute hook left no decision for request " + i);
+            }
+            // Resolved, so a hook's alias shares its checkpoint's forward pass.
+            groups.computeIfAbsent(resolve(decision.modelName()), key -> new ArrayList<>()).add(i);
         }
 
         Prediction[] out = new Prediction[requests.size()];
-        for (Map.Entry<Checkpoint, List<Integer>> group : groups.entrySet()) {
-            Checkpoint checkpoint = group.getKey();
+        // The size of every forward-pass group that reached an agent, kept only when asked for.
+        List<Integer> groupSizes = sortByLength && diagnostics != null && !requests.isEmpty()
+                ? new ArrayList<>() : null;
+        for (Map.Entry<String, List<Integer>> group : groups.entrySet()) {
+            String checkpoint = group.getKey();
             // Declared before the acquisition, so that nothing allocates between the lease being
             // taken and the block that releases it: an OutOfMemoryError from one of these two
             // would otherwise leave the lease held with no owner able to release it.
             List<PredictContext> contexts = new ArrayList<>(group.getValue().size());
             Map<PredictContext, Integer> indexOf = new IdentityHashMap<>();
-            // Loaded before the starts, as the reference loads, so elapsedMs excludes a cold load.
-            long startedAt = System.nanoTime();
-            Lease lease;
-            try {
-                lease = lease(checkpoint);
-            } catch (RuntimeException | Error failure) {
-                for (int i : group.getValue()) {
-                    failedBeforeStart(composed, policy, requests.get(i), checkpoint, failure,
-                            startedAt);
-                }
-                throw failure;
-            }
+            // Loaded before the starts, as the reference loads, so elapsedMs excludes a cold load
+            // and a load failure reaches no predict hook.
+            Lease lease = lease(checkpoint);
             try (Lease held = lease) {
                 for (int i : group.getValue()) {
                     Request request = requests.get(i);
                     PredictContext ctx = new PredictContext(
                             Collections.singletonList(request.state()), request.questions(),
-                            checkpoint.wireName(), this, request.maxLen(), request.headMaxLen());
+                            checkpoint, this, request.maxLen(), request.headMaxLen());
+                    ctx.decision(decisions.get(i));
                     contexts.add(ctx);
                     indexOf.put(ctx, i);
                 }
                 Hooks.aroundGroup(composed, contexts, policy, pending -> answer(held.agent(),
-                        pending, indexOf, requests, decisions, batchSize, sortByLength));
+                        pending, indexOf, requests, decisions, batchSize, sortByLength,
+                        groupSizes), gate);
             }
             for (PredictContext ctx : contexts) {
                 int i = indexOf.get(ctx);
@@ -1875,26 +2830,26 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 out[i] = ctx.results().get(0);
             }
         }
+        if (groupSizes != null) {
+            int reordered = 0;
+            for (int size : groupSizes) {
+                if (batchSize > 1 && batchSize < size) {
+                    reordered++;
+                }
+            }
+            diagnostics.sortByLength = new SortByLengthReport(groupSizes.size(), reordered,
+                    groupSizes.stream().min(Integer::compare).orElse(null),
+                    groupSizes.stream().max(Integer::compare).orElse(null));
+        }
         // Not List.of: an end hook may leave a null result, which predict returns as it is.
         return Collections.unmodifiableList(Arrays.asList(out));
-    }
-
-    /** One request's {@link Hooks#failedBeforeStart}, skipped when no hook would see it. */
-    private void failedBeforeStart(List<Hook> composed, Hooks.Policy policy, Request request,
-            Checkpoint checkpoint, Throwable failure, long startedAt) {
-        if (composed.isEmpty()) {
-            return;
-        }
-        PredictContext failed = new PredictContext(Collections.singletonList(request.state()),
-                request.questions(), checkpoint == null ? null : checkpoint.wireName(), this,
-                request.maxLen(), request.headMaxLen());
-        Hooks.failedBeforeStart(composed, failed, policy, failure, startedAt);
     }
 
     /** Answers one checkpoint's pending requests, one agent call per compatible group. */
     private static void answer(Agent agent, List<PredictContext> pending,
             Map<PredictContext, Integer> indexOf, List<Request> requests,
-            List<RouteDecision> decisions, int batchSize, boolean sortByLength) {
+            List<RouteDecision> decisions, int batchSize, boolean sortByLength,
+            List<Integer> groupSizes) {
         // The language only selects a temperature, so it splits a group only when the
         // checkpoint has per-language temperatures; otherwise it would cost forward passes.
         boolean tempered = !agent.config().langTemperatures().isEmpty();
@@ -1929,6 +2884,9 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             if (answered.size() != members.size()) {
                 throw new IllegalStateException("internal error: Agent.predictBatch returned "
                         + answered.size() + " results for " + members.size() + " states");
+            }
+            if (groupSizes != null) {
+                groupSizes.add(members.size());
             }
             for (int m = 0; m < members.size(); m++) {
                 members.get(m).results(List.of(answered.get(m)));

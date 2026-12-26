@@ -30,10 +30,23 @@ see [Installing](README.md#installing).
   warns about `temperature_by_options` keys no question can ask for, in the checkpoint's table and
   in each `lang_temperatures` table. `AgentConfig.fromJson` and `fromReader` parse any layout.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
+- SHA-256 digest checks on `Agent.open` (Python's `verify_digests`): pass a map of path to hex
+  digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is
+  read; a mismatch or unsafe path throws `IllegalArgumentException` and a missing file
+  `FileNotFoundException`, with Python's texts. Recorded from Python in `fixtures/digests.json`.
+- Per-checkpoint digests on `Router`: `Router.Builder.sha256Digests`, and the nested
+  `{model: {path: digest}}` form of `LAYA_SHA256_DIGESTS`, as Python's `sha256_digests`. Both
+  factory interfaces gain a `create` overload that receives the map; its default refuses a
+  non-empty one. Recorded from Python in `fixtures/router_digests.json`.
 - `Usage` and truncation reporting, including which question is blamed for a truncation, and
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
   building, collation, answer decoding and calibration.
+- `MinConfidence`, Python's `min_confidence`: one threshold or one per option-count bucket, taken
+  by `predict` and `predictBatch` on `Agent` and `Router`. The verdicts are on the new
+  `Prediction.gate()`, end hooks see them, and a refused value fails before any hook or forward
+  pass. `Decisions.decide` hands its threshold to an `Agent` or `Router`, so their end hooks see
+  it too. A refused NaN or infinity is now spelled `nan` / `inf`, as Python spells it.
 - Question-level `option_order`: `Question.withOptionOrder` shows slot `s` the option
   `order[s]` on `predict`, `predictBatch` and `predictLong`, with probabilities returned in the
   order the question was defined. A non-permutation is refused with Python's message. The order
@@ -63,13 +76,28 @@ see [Installing](README.md#installing).
   neutral text a long document is mostly made of. Ties take the earliest window. Each answer
   carries the `Window` that decided it, because the probability reported is that window's and not
   a calibrated number for the document.
+- Hooks on `Agent.predictLong`, as the reference runs them: installed, process-wide and, through a
+  new overload taking a `HookCall`, per-call. One pair covers the scan, and a start hook sees the
+  windows as `ctx.states`. A hook that answers gives a result with no window and `windows` 0;
+  rewritten states are aggregated without windows; a rewritten question set or token budget that
+  leaves less room than a window is refused after the call; an end hook's edited answers lose
+  their window. Under `Router.predictLong` the routed agent's hooks now run inside the scan.
+  **Behaviour change:** hooks already installed now fire on `predictLong`, and a state that fits
+  the room the questions leave is answered in one call (`windows` 1) even when it is longer than
+  the default window, which used to scan it.
 - `Router.predictLong`: routes as `predict` does, then scans every window on the chosen
   checkpoint with `Agent.predictLong`, with one pair of router hooks around the whole scan. A
   start hook that answers or rewrites the call wins, and scan errors propagate whatever
   `raiseErrors` says. Hooks are typed for `Prediction`, so unlike the reference they do not see
   the windows or the window count, and `truncated` is a flag rather than a count of windows.
   Answers the hooks leave untouched keep their window, and reliability reports they attach are
-  on the new `LongPrediction.reliability()`. `windows` is 0 only when a start hook answered.
+  on the new `LongPrediction.reliability()`. `windows` is 0 only when no window was scored.
+- Per-call hooks on `Router`: `route`, `predict`, `predictLong` and `predictBatch` take a
+  `HookCall`, as Python's `hooks`, `on_predict_start`, `on_predict_end`, `hooks_raise` and
+  `hooks_timeout`. Its hooks run after the installed ones, `onRoute` included.
+- `PredictContext.decision()` and `PredictContext.router()`, Python's `ctx.decision` and
+  `ctx.router`. An `onRoute` hook can replace the decision, which `route`, `routeBatch`,
+  `predict`, `predictBatch` and `predictLong` then return and use.
 - `sequence.WindowPlan`: how a scan over a state longer than one sequence is sized —
   `stateRoom`, `budget` and `batchCap`, ported from `laya.common`. The window is capped at the
   room the questions leave, and at the *smallest* room when several are asked, because a window
@@ -89,7 +117,7 @@ see [Installing](README.md#installing).
   **process-wide defaults, then installed, then per-call**, which is a contract and not an
   implementation detail — dispatches it, bounds each hook with an optional deadline, serialises
   it behind a lock when asked, and totals usage. `Agent.predict` and `Agent.predictBatch` run
-  it; `Agent.predictLong` deliberately does not, for the reason under *Known limitations*.
+  it, and so does `Agent.predictLong`.
   Everything above is recorded from the reference in `fixtures/hooks.json`, including what a
   start hook sees, what `skip` does to inference, what a throwing hook does under each policy,
   and how a deadline is spelled in the line an overrun reports.
@@ -151,6 +179,17 @@ see [Installing](README.md#installing).
 - `Presets`: the five preset question sets, compared against the reference word for word.
 - `Router`: checkpoint selection with its reason strings, plus a load-and-evict lifecycle with
   leases, so a checkpoint in use is never closed under a caller.
+- `Router.register`, `unregister` and `registered`: checkpoints of the caller's own, served by name
+  beside the built-ins, with the reference's refusals. A name replaced or removed while it is
+  loading still answers the callers already waiting, is never cached, and its session is closed
+  after its last user. `RouteDecision.modelName`, `Lease.modelName`, `loadedNames`, `resolve`,
+  `Builder.register`, `defaultModel` and `registeredAgents` go with them.
+- `Router.routeBatch`: Python's `route_batch`, one decision per request with `onRoute` for each and
+  no checkpoint loaded. `route` and `routeBatch` take `explain`, which adds
+  `Analysis.diagnostic()` (also from `LanguageDetection.analyseExplained`): the rule that decided
+  and, for a line or field, where it was. `predictBatch` can report what `sortByLength` did through
+  `Router.BatchDiagnostics`, Python's `diagnostics`. Recorded from Python in
+  `fixtures/route_batch.json`.
 - `Shortlist`: cosine ranking over a caller's embedder, with an LRU cache and numpy's tie order.
 - `Shortlist.predictTournament`: elimination rounds over a large choice, a port of
   `predict_tournament`, with no embedder.
@@ -230,6 +269,12 @@ see [Installing](README.md#installing).
   returning (`(double) (float) x`), replacing any value that is non-finite after narrowing
   (including finite doubles outside float32 range such as `1e300`) with `0.0`, matching Python's
   `cached_embed_fn` bit for bit (#1748).
+- `Router` hooks match Python. `onRoute` sees the state, the questions and the decision, with no
+  `model()`. `predictBatch`
+  routes every request before composing the predict hooks, so a routing or load failure reaches
+  no `onError` or `onPredictEnd`, and a null request fails after the ones before it were routed.
+- A zero or negative `hooks_timeout` is refused with Python's text. On a `HookCall` it is now
+  refused by the call it is passed to, as in Python, not when the `HookCall` is built.
 - `LayaEmail`: the `DISCLAIMER_HINT` prefilter matched `exclusiv` instead of `exclusi`, so French
   `usage exclusif` disclaimers were skipped before `DISCLAIMER` could run (#1709).
 - `AgentConfig.resolveLangTemperatures`: treat any Python-falsy `temperature_by_options` value
@@ -327,14 +372,6 @@ see [Installing](README.md#installing).
   from synchronous code; a JVM method call is already synchronous, so a hook that wants
   asynchronous work composes it and blocks on it in one line. Porting the wrapper would mean
   choosing a future type for every caller and owning a thread pool to await on.
-- Agent hooks run on `predict` and `predictBatch` only. `PredictContext` has no
-  `router`/`decision` pair, and `Agent.predictLong` deliberately dispatches no hook. The reference's
-  `predict_long` survives
-  hooks only by way of a start probe, a post-chain budget check and two separate "a hook
-  answered the document" paths, none of which this port has; without them a hook that adds one
-  option silently re-truncates every window, and a hook that answers the call leaves `windows`
-  claiming a scan that never ran. Running hooks there without that machinery would be worse
-  than not running them.
 - `Hooks.withoutDefaultHooks` is a `ThreadLocal` where the reference's `_SKIP_DEFAULTS` is a
   `contextvars.ContextVar`. A `ContextVar` is copied into an asyncio task; a `ThreadLocal` is
   not inherited by a thread started inside the scope. Nothing here dispatches hooks off the

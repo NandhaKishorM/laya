@@ -1,0 +1,1826 @@
+{
+  "explain": [
+    {
+      "name": "no-letters",
+      "state": {
+        "kind": "string",
+        "value": "12345 !!! ---"
+      },
+      "model": "multilingual",
+      "reason": "no letters detected in state; using default (multilingual)",
+      "detection": {
+        "script": "unknown",
+        "script_profile": {},
+        "language": null,
+        "is_english": true,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "no_letters",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "non-latin",
+      "state": {
+        "kind": "string",
+        "value": "कृपया मेरी मदद करें"
+      },
+      "model": "multilingual",
+      "reason": "non-Latin script (devanagari, 100% of letters); the English checkpoint cannot read it",
+      "detection": {
+        "script": "devanagari",
+        "script_profile": {
+          "devanagari": 1.0
+        },
+        "language": null,
+        "is_english": false,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 1.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "non_latin_script",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "insufficient-words",
+      "state": {
+        "kind": "string",
+        "value": "Quero cancelar"
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified and no non-English letters; using default (multilingual)",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": true,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "insufficient_words",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "short-swedish",
+      "state": {
+        "kind": "string",
+        "value": "glomt losenord"
+      },
+      "model": "multilingual",
+      "reason": "Latin script but language looks like 'sv', not English",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "sv",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "short_swedish",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "language-evidence",
+      "state": {
+        "kind": "string",
+        "value": "I cannot log in to my account and the password reset email never arrives."
+      },
+      "model": "english",
+      "reason": "English Latin text",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "en",
+        "is_english": true,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "language_evidence",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "no-language-evidence",
+      "state": {
+        "kind": "string",
+        "value": "zorp blatt quux frobnicate wibble"
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified and no non-English letters; using default (multilingual)",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": true,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "no_language_evidence",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "caps-veto",
+      "state": {
+        "kind": "string",
+        "value": "MON DES EST LA"
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified and no non-English letters; using default (multilingual)",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": true,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "caps_veto",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "caps-filtered",
+      "state": {
+        "kind": "string",
+        "value": "please check MON DES EST LA today"
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified and no non-English letters; using default (multilingual)",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": true,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "caps_filtered",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "non-english-markers",
+      "state": {
+        "kind": "string",
+        "value": "Nie mogę się zalogować na swoje konto, hasło nie działa"
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified but 9% non-English letters; not safe for the English checkpoint",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": false,
+        "language_undecided": true,
+        "diacritic_rate": 0.0909,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "non_english_markers",
+          "source": null
+        }
+      }
+    },
+    {
+      "name": "segment",
+      "state": {
+        "kind": "string",
+        "value": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.\nNao consigo entrar na minha conta e a senha nao funciona"
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 0,
+            "path": [],
+            "line": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "segment-nested",
+      "state": {
+        "kind": "json",
+        "value": {
+          "subject": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "items": [
+            1,
+            {
+              "body": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.\r\n\n  Nao consigo entrar na minha conta e a senha nao funciona"
+            }
+          ]
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "items",
+              1,
+              "body"
+            ],
+            "line": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "segment-list",
+      "state": {
+        "kind": "json",
+        "value": [
+          "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "Nao consigo entrar na minha conta e a senha nao funciona"
+        ]
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              1
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "segment-bytes",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "raw": {
+            "bytes": [
+              78,
+              97,
+              111,
+              32,
+              99,
+              111,
+              110,
+              115,
+              105,
+              103,
+              111,
+              32,
+              101,
+              110,
+              116,
+              114,
+              97,
+              114,
+              32,
+              110,
+              97,
+              32,
+              109,
+              105,
+              110,
+              104,
+              97,
+              32,
+              99,
+              111,
+              110,
+              116,
+              97,
+              32,
+              101,
+              32,
+              97,
+              32,
+              115,
+              101,
+              110,
+              104,
+              97,
+              32,
+              110,
+              97,
+              111,
+              32,
+              102,
+              117,
+              110,
+              99,
+              105,
+              111,
+              110,
+              97
+            ]
+          }
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "raw"
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "value-named",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. ",
+          "b": "Nao consigo entrar na minha conta e a senha nao funciona"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script but language looks like 'pt', not English",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "value",
+          "reason": "named_value",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "b"
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "value-non-latin",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. ",
+          "b": "помогите мне срочно"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified but 0% non-English letters; not safe for the English checkpoint",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": false,
+        "language_undecided": true,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "value",
+          "reason": "non_latin_value",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "b"
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "value-diacritic",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "b": "ok\nWIE SPÄT IST ES IN KÖLN"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, language not identified but 1% non-English letters; not safe for the English checkpoint",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": null,
+        "is_english": false,
+        "language_undecided": true,
+        "diacritic_rate": 0.0089,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "value",
+          "reason": "diacritic_value",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "b"
+            ],
+            "line": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "value-larger-wins",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders. ",
+          "b": "Nao consigo entrar na minha conta e a senha nao funciona",
+          "c": "Nao consigo entrar na minha conta e a senha nao funciona de jeito nenhum hoje"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script but language looks like 'pt', not English",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "value",
+          "reason": "named_value",
+          "source": {
+            "leaf_index": 2,
+            "path": [
+              "c"
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-at-limit",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "Nao consigo entrar na minha conta e a senha nao funciona"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-too-long",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "Nao consigo entrar na minha conta e a senha nao funciona"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": null,
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-astral-at-limit",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀": "Nao consigo entrar na minha conta e a senha nao funciona"
+        }
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              "𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀𝐀"
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-int",
+      "state": {
+        "kind": "pairs",
+        "value": [
+          [
+            "int",
+            "1",
+            "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders."
+          ],
+          [
+            "int",
+            "9223372036854775807",
+            "Nao consigo entrar na minha conta e a senha nao funciona"
+          ]
+        ]
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              9223372036854775807
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-int-negative",
+      "state": {
+        "kind": "pairs",
+        "value": [
+          [
+            "int",
+            "1",
+            "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders."
+          ],
+          [
+            "int",
+            "-9223372036854775807",
+            "Nao consigo entrar na minha conta e a senha nao funciona"
+          ]
+        ]
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": [
+              -9223372036854775807
+            ],
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-int-too-wide",
+      "state": {
+        "kind": "pairs",
+        "value": [
+          [
+            "int",
+            "1",
+            "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders."
+          ],
+          [
+            "int",
+            "9223372036854775808",
+            "Nao consigo entrar na minha conta e a senha nao funciona"
+          ]
+        ]
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": null,
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-int-min",
+      "state": {
+        "kind": "pairs",
+        "value": [
+          [
+            "int",
+            "1",
+            "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders."
+          ],
+          [
+            "int",
+            "-9223372036854775808",
+            "Nao consigo entrar na minha conta e a senha nao funciona"
+          ]
+        ]
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": null,
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "path-key-bool",
+      "state": {
+        "kind": "pairs",
+        "value": [
+          [
+            "int",
+            "1",
+            "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders."
+          ],
+          [
+            "bool",
+            "False",
+            "Nao consigo entrar na minha conta e a senha nao funciona"
+          ]
+        ]
+      },
+      "model": "multilingual",
+      "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "pt",
+        "is_english": false,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+        "diagnostic": {
+          "stage": "segment",
+          "reason": "named_segment",
+          "source": {
+            "leaf_index": 1,
+            "path": null,
+            "line": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "english-structured",
+      "state": {
+        "kind": "json",
+        "value": {
+          "a": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.",
+          "b": "thanks"
+        }
+      },
+      "model": "english",
+      "reason": "English Latin text",
+      "detection": {
+        "script": "latin",
+        "script_profile": {
+          "latin": 1.0
+        },
+        "language": "en",
+        "is_english": true,
+        "language_undecided": false,
+        "diacritic_rate": 0.0,
+        "non_latin_fraction": 0.0,
+        "mixed_segment": null,
+        "diagnostic": {
+          "stage": "whole_state",
+          "reason": "language_evidence",
+          "source": null
+        }
+      }
+    }
+  ],
+  "batches": [
+    {
+      "name": "mixed",
+      "explain": false,
+      "options": {},
+      "requests": [
+        {
+          "state": "I cannot log in to my account and the reset email never arrives.",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          }
+        },
+        {
+          "state": "I cannot log in to my account and the reset email never arrives.",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "model": "ml"
+        },
+        {
+          "state": "plain english",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "task": "typed_decisions"
+        },
+        {
+          "state": "plain english words here now",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "lang": "fr"
+        },
+        {
+          "state": "plain english words here now",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "lang_guess": "pt"
+        },
+        {
+          "state": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.\nNao consigo entrar na minha conta e a senha nao funciona",
+          "questions": {
+            "action": {
+              "type": "noul",
+              "instructions": "Is `message` about action?"
+            },
+            "category": {
+              "type": "noul",
+              "instructions": "Is `message` about category?"
+            },
+            "churn_risk": {
+              "type": "noul",
+              "instructions": "Is `message` about churn_risk?"
+            },
+            "needs_human": {
+              "type": "noul",
+              "instructions": "Is `message` about needs_human?"
+            },
+            "urgency": {
+              "type": "noul",
+              "instructions": "Is `message` about urgency?"
+            }
+          }
+        },
+        {
+          "state": "12345",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          }
+        },
+        {
+          "state": "Quero cancelar",
+          "questions": {
+            "action": {
+              "type": "noul",
+              "instructions": "Is `message` about action?"
+            },
+            "category": {
+              "type": "noul",
+              "instructions": "Is `message` about category?"
+            },
+            "churn_risk": {
+              "type": "noul",
+              "instructions": "Is `message` about churn_risk?"
+            },
+            "needs_human": {
+              "type": "noul",
+              "instructions": "Is `message` about needs_human?"
+            },
+            "urgency": {
+              "type": "noul",
+              "instructions": "Is `message` about urgency?"
+            }
+          },
+          "lang": " "
+        }
+      ],
+      "on_route": [
+        "english",
+        "multilingual",
+        "typed-decisions",
+        "multilingual",
+        "multilingual",
+        "multilingual",
+        "multilingual",
+        "multilingual"
+      ],
+      "decisions": [
+        {
+          "model": "english",
+          "repo": "convaiinnovations/laya",
+          "reason": "English Latin text",
+          "workflow": null,
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": "en",
+            "is_english": true,
+            "language_undecided": false,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "explicit model='ml'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "typed-decisions",
+          "repo": "convaiinnovations/laya/typed-decisions",
+          "reason": "explicit task='typed_decisions'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "explicit lang='fr'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "lang_guess: the caller identified this as non-English text",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+          "workflow": "customer_service",
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": "pt",
+            "is_english": false,
+            "language_undecided": false,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona"
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "no letters detected in state; using default (multilingual)",
+          "workflow": null,
+          "detection": {
+            "script": "unknown",
+            "script_profile": {},
+            "language": null,
+            "is_english": true,
+            "language_undecided": true,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "Latin script, language not identified and no non-English letters; using default (multilingual)",
+          "workflow": "customer_service",
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": null,
+            "is_english": true,
+            "language_undecided": true,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "mixed-explained",
+      "explain": true,
+      "options": {},
+      "requests": [
+        {
+          "state": "I cannot log in to my account and the reset email never arrives.",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          }
+        },
+        {
+          "state": "I cannot log in to my account and the reset email never arrives.",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "model": "ml"
+        },
+        {
+          "state": "plain english",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "task": "typed_decisions"
+        },
+        {
+          "state": "plain english words here now",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "lang": "fr"
+        },
+        {
+          "state": "plain english words here now",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "lang_guess": "pt"
+        },
+        {
+          "state": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.\nNao consigo entrar na minha conta e a senha nao funciona",
+          "questions": {
+            "action": {
+              "type": "noul",
+              "instructions": "Is `message` about action?"
+            },
+            "category": {
+              "type": "noul",
+              "instructions": "Is `message` about category?"
+            },
+            "churn_risk": {
+              "type": "noul",
+              "instructions": "Is `message` about churn_risk?"
+            },
+            "needs_human": {
+              "type": "noul",
+              "instructions": "Is `message` about needs_human?"
+            },
+            "urgency": {
+              "type": "noul",
+              "instructions": "Is `message` about urgency?"
+            }
+          }
+        },
+        {
+          "state": "12345",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          }
+        },
+        {
+          "state": "Quero cancelar",
+          "questions": {
+            "action": {
+              "type": "noul",
+              "instructions": "Is `message` about action?"
+            },
+            "category": {
+              "type": "noul",
+              "instructions": "Is `message` about category?"
+            },
+            "churn_risk": {
+              "type": "noul",
+              "instructions": "Is `message` about churn_risk?"
+            },
+            "needs_human": {
+              "type": "noul",
+              "instructions": "Is `message` about needs_human?"
+            },
+            "urgency": {
+              "type": "noul",
+              "instructions": "Is `message` about urgency?"
+            }
+          },
+          "lang": " "
+        }
+      ],
+      "on_route": [
+        "english",
+        "multilingual",
+        "typed-decisions",
+        "multilingual",
+        "multilingual",
+        "multilingual",
+        "multilingual",
+        "multilingual"
+      ],
+      "decisions": [
+        {
+          "model": "english",
+          "repo": "convaiinnovations/laya",
+          "reason": "English Latin text",
+          "workflow": null,
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": "en",
+            "is_english": true,
+            "language_undecided": false,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null,
+            "diagnostic": {
+              "stage": "whole_state",
+              "reason": "language_evidence",
+              "source": null
+            }
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "explicit model='ml'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "typed-decisions",
+          "repo": "convaiinnovations/laya/typed-decisions",
+          "reason": "explicit task='typed_decisions'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "explicit lang='fr'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "lang_guess: the caller identified this as non-English text",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "Latin script, mostly English, but a line or field reads as 'pt' ('Nao consigo entrar na minha conta e a senha nao funciona'); the English checkpoint cannot read it",
+          "workflow": "customer_service",
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": "pt",
+            "is_english": false,
+            "language_undecided": false,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": "Nao consigo entrar na minha conta e a senha nao funciona",
+            "diagnostic": {
+              "stage": "segment",
+              "reason": "named_segment",
+              "source": {
+                "leaf_index": 0,
+                "path": [],
+                "line": 2
+              }
+            }
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "no letters detected in state; using default (multilingual)",
+          "workflow": null,
+          "detection": {
+            "script": "unknown",
+            "script_profile": {},
+            "language": null,
+            "is_english": true,
+            "language_undecided": true,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null,
+            "diagnostic": {
+              "stage": "whole_state",
+              "reason": "no_letters",
+              "source": null
+            }
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "Latin script, language not identified and no non-English letters; using default (multilingual)",
+          "workflow": "customer_service",
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": null,
+            "is_english": true,
+            "language_undecided": true,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null,
+            "diagnostic": {
+              "stage": "whole_state",
+              "reason": "insufficient_words",
+              "source": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "workflow-and-default",
+      "explain": true,
+      "options": {
+        "auto_task_detection": true,
+        "default": "english",
+        "lang_guess": "C"
+      },
+      "requests": [
+        {
+          "state": "I cannot log in to my account and the reset email never arrives.",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          }
+        },
+        {
+          "state": "I cannot log in to my account and the reset email never arrives.",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "model": "ml"
+        },
+        {
+          "state": "plain english",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "task": "typed_decisions"
+        },
+        {
+          "state": "plain english words here now",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "lang": "fr"
+        },
+        {
+          "state": "plain english words here now",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          },
+          "lang_guess": "pt"
+        },
+        {
+          "state": "Our production API has been returning 503 errors since this morning and every request from our integration is failing, so please restore the service as soon as you can because we are losing orders.\nNao consigo entrar na minha conta e a senha nao funciona",
+          "questions": {
+            "action": {
+              "type": "noul",
+              "instructions": "Is `message` about action?"
+            },
+            "category": {
+              "type": "noul",
+              "instructions": "Is `message` about category?"
+            },
+            "churn_risk": {
+              "type": "noul",
+              "instructions": "Is `message` about churn_risk?"
+            },
+            "needs_human": {
+              "type": "noul",
+              "instructions": "Is `message` about needs_human?"
+            },
+            "urgency": {
+              "type": "noul",
+              "instructions": "Is `message` about urgency?"
+            }
+          }
+        },
+        {
+          "state": "12345",
+          "questions": {
+            "urgent": {
+              "type": "noul",
+              "instructions": "Is `message` about urgent?"
+            }
+          }
+        },
+        {
+          "state": "Quero cancelar",
+          "questions": {
+            "action": {
+              "type": "noul",
+              "instructions": "Is `message` about action?"
+            },
+            "category": {
+              "type": "noul",
+              "instructions": "Is `message` about category?"
+            },
+            "churn_risk": {
+              "type": "noul",
+              "instructions": "Is `message` about churn_risk?"
+            },
+            "needs_human": {
+              "type": "noul",
+              "instructions": "Is `message` about needs_human?"
+            },
+            "urgency": {
+              "type": "noul",
+              "instructions": "Is `message` about urgency?"
+            }
+          },
+          "lang": " "
+        }
+      ],
+      "on_route": [
+        "english",
+        "multilingual",
+        "typed-decisions",
+        "multilingual",
+        "multilingual",
+        "typed-decisions",
+        "english",
+        "typed-decisions"
+      ],
+      "decisions": [
+        {
+          "model": "english",
+          "repo": "convaiinnovations/laya",
+          "reason": "English Latin text",
+          "workflow": null,
+          "detection": {
+            "script": "latin",
+            "script_profile": {
+              "latin": 1.0
+            },
+            "language": "en",
+            "is_english": true,
+            "language_undecided": false,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null,
+            "diagnostic": {
+              "stage": "whole_state",
+              "reason": "language_evidence",
+              "source": null
+            }
+          }
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "explicit model='ml'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "typed-decisions",
+          "repo": "convaiinnovations/laya/typed-decisions",
+          "reason": "explicit task='typed_decisions'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "explicit lang='fr'",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "multilingual",
+          "repo": "convaiinnovations/laya/multilingual",
+          "reason": "lang_guess: the caller identified this as non-English text",
+          "workflow": null,
+          "detection": null
+        },
+        {
+          "model": "typed-decisions",
+          "repo": "convaiinnovations/laya/typed-decisions",
+          "reason": "question ids match the 'customer_service' typed-decisions workflow",
+          "workflow": "customer_service",
+          "detection": null
+        },
+        {
+          "model": "english",
+          "repo": "convaiinnovations/laya",
+          "reason": "no letters detected in state; using default (english)",
+          "workflow": null,
+          "detection": {
+            "script": "unknown",
+            "script_profile": {},
+            "language": null,
+            "is_english": true,
+            "language_undecided": true,
+            "diacritic_rate": 0.0,
+            "non_latin_fraction": 0.0,
+            "mixed_segment": null,
+            "diagnostic": {
+              "stage": "whole_state",
+              "reason": "no_letters",
+              "source": null
+            }
+          }
+        },
+        {
+          "model": "typed-decisions",
+          "repo": "convaiinnovations/laya/typed-decisions",
+          "reason": "question ids match the 'customer_service' typed-decisions workflow",
+          "workflow": "customer_service",
+          "detection": null
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "explain": true,
+      "options": {},
+      "requests": [],
+      "on_route": [],
+      "decisions": []
+    }
+  ],
+  "diagnostics": [
+    {
+      "name": "two-per-pass",
+      "groups": [
+        [
+          "english",
+          "a",
+          3,
+          0
+        ],
+        [
+          "english",
+          "b",
+          2,
+          0
+        ],
+        [
+          "multilingual",
+          "a",
+          5,
+          0
+        ]
+      ],
+      "batch_size": 2,
+      "sort_by_length": true,
+      "report": {
+        "groups": 3,
+        "reordered": 2,
+        "smallest": 2,
+        "largest": 5
+      }
+    },
+    {
+      "name": "size-equals-group",
+      "groups": [
+        [
+          "english",
+          "a",
+          3,
+          0
+        ],
+        [
+          "english",
+          "b",
+          2,
+          0
+        ],
+        [
+          "multilingual",
+          "a",
+          5,
+          0
+        ]
+      ],
+      "batch_size": 3,
+      "sort_by_length": true,
+      "report": {
+        "groups": 3,
+        "reordered": 1,
+        "smallest": 2,
+        "largest": 5
+      }
+    },
+    {
+      "name": "no-batch-size",
+      "groups": [
+        [
+          "english",
+          "a",
+          3,
+          0
+        ],
+        [
+          "english",
+          "b",
+          2,
+          0
+        ],
+        [
+          "multilingual",
+          "a",
+          5,
+          0
+        ]
+      ],
+      "batch_size": null,
+      "sort_by_length": true,
+      "report": {
+        "groups": 3,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 5
+      }
+    },
+    {
+      "name": "batch-size-one",
+      "groups": [
+        [
+          "english",
+          "a",
+          3,
+          0
+        ],
+        [
+          "english",
+          "b",
+          2,
+          0
+        ],
+        [
+          "multilingual",
+          "a",
+          5,
+          0
+        ]
+      ],
+      "batch_size": 1,
+      "sort_by_length": true,
+      "report": {
+        "groups": 3,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 5
+      }
+    },
+    {
+      "name": "not-sorting",
+      "groups": [
+        [
+          "english",
+          "a",
+          3,
+          0
+        ],
+        [
+          "english",
+          "b",
+          2,
+          0
+        ],
+        [
+          "multilingual",
+          "a",
+          5,
+          0
+        ]
+      ],
+      "batch_size": 2,
+      "sort_by_length": false,
+      "report": null
+    },
+    {
+      "name": "some-skipped",
+      "groups": [
+        [
+          "english",
+          "a",
+          4,
+          2
+        ],
+        [
+          "multilingual",
+          "a",
+          3,
+          3
+        ]
+      ],
+      "batch_size": 2,
+      "sort_by_length": true,
+      "report": {
+        "groups": 1,
+        "reordered": 0,
+        "smallest": 2,
+        "largest": 2
+      }
+    },
+    {
+      "name": "all-skipped",
+      "groups": [
+        [
+          "english",
+          "a",
+          3,
+          3
+        ]
+      ],
+      "batch_size": 2,
+      "sort_by_length": true,
+      "report": {
+        "groups": 0,
+        "reordered": 0,
+        "smallest": null,
+        "largest": null
+      }
+    },
+    {
+      "name": "empty",
+      "groups": [],
+      "batch_size": 2,
+      "sort_by_length": true,
+      "report": null
+    }
+  ]
+}

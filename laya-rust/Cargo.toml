@@ -56,6 +56,9 @@ log = "0.4"
 # Digest verification (`revisions.rs`): `laya.revisions.verify_digests` hashes artifacts with
 # SHA-256 before any of them is parsed. Pure Rust; already in the tree through `ort`.
 sha2 = "0.10"
+# Shield (`shield/`): Python `secrets`, the operating system's random bytes for the fingerprint key and
+# the check ids. Already in the dependency tree. HMAC itself is written over `sha2`.
+getrandom = "0.3"
 
 [dev-dependencies]
 proptest = "1"

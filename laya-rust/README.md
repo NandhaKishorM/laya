@@ -40,6 +40,7 @@ Mirrors the [Laya Python SDK](https://github.com/NandhaKishorM/laya/blob/main/RE
 - [Calibration files and histogram binning](#calibration-files-and-histogram-binning)
 - [Abstention (`min_confidence`)](#abstention-min_confidence)
 - [Structured decisions (`decide`)](#structured-decisions-decide)
+- [Shield](#shield)
 - [Thread safety](#thread-safety)
 - [Execution providers and cargo features](#execution-providers-and-cargo-features)
 - [Async usage](#async-usage)
@@ -940,6 +941,48 @@ println!("{:?}", detailed.answer_confidence);                         // per fie
 
 ---
 
+## Shield
+
+`Shield` (Python `laya.shield`, 0.7.0) is a firewall against attacks by AI agents on your own logins,
+look-ups, changes and payments. It is fixed rules and memory: no model, no checkpoint, nothing to
+download.
+
+```rust,no_run
+use laya::{Shield, ShieldEvent, ShieldOptions};
+
+let shield = Shield::new(ShieldOptions {
+    state_path: Some("shield.json".into()),
+    traps: vec!["/old-admin".into()],
+    ..ShieldOptions::default()
+})?;
+let payment = ShieldEvent {
+    account: "4471".into(),
+    session: "s-81".into(),
+    device: "d-19".into(),
+    ip: "203.0.113.7".into(),
+    to: "5501928831".into(),
+    amount: 480.0,
+    balance: Some(4960.0),
+    ..ShieldEvent::new("payment")
+};
+let answer = shield.check(&payment, None)?;
+// answer.verdict: allow_now, require_approval (ask for a second step, then
+// shield.confirm(&answer.check_id, None)) or block
+shield.report(&answer.check_id, "attack", None)?; // or "safe"
+shield.save(None)?;
+# Ok::<(), laya::LayaError>(())
+```
+
+`ShieldEvent::from_json` and `from_json_text` check an event that came from outside, with Python's
+refusals. Do not show `reasons` to the caller, and call `confirm` only from your own code. A state
+file written by Python loads here and the other way round (`state_path` plus its `.key`); it is
+written and read a piece at a time, and numbers Python held as integers are written back as `480.0`,
+which reads the same. One instance is safe to share between threads; run one per process. The
+`laya-serve` HTTP endpoints are not ported. What it watches for and what it cannot do:
+[docs/shield.md](https://github.com/NandhaKishorM/laya/blob/main/docs/shield.md).
+
+---
+
 ## Routing, language detection, email and shortlist
 
 Runnable end-to-end example: [`samples/laya-routing`](https://github.com/NandhaKishorM/laya/tree/main/laya-rust/samples/laya-routing).
@@ -1237,6 +1280,7 @@ environment variable, else nothing.
 | `src/confidence.rs` | The abstention gate and Jev's `confidence` | `MinConfidence`, `GATE_STATES`, `bucket_keys` |
 | `src/predict_options.rs` | Per-call options for `predict_with_options` | `PredictOptions` |
 | `src/structured.rs` | JSON-schema planning, projection and details for `decide` | `DecisionResult`, `questions_from_json_schema`, `answers_to_json`, `MAX_PROPERTIES`, `MAX_OPTIONS`, `MAX_SCORE_LEVELS` |
+| `src/shield/` | The firewall of `laya/shield.py`, its memory and state file | `Shield`, `ShieldOptions`, `ShieldEvent`, `ShieldAnswer`, `SHIELD_ACTIONS` |
 | `src/error.rs` | Error type | `LayaError`, `Result<T>` — every fallible call in this crate returns `Result<T, LayaError>` |
 
 Where the equivalent Python code is a module of related functions (`common.py`, `agent.py`), the
@@ -1296,6 +1340,10 @@ Rust port groups the corresponding functions into a unit struct with associated 
   labelled as one. Python keeps it as an `int`; pass the schema as text to
   `questions_from_json_schema_text` and `answers_to_json_text`, which read it as `json.loads`
   does and keep it exact. A decided integer beyond 64 bits is still the nearest double.
+- **The shield's event is typed.** `ShieldEvent::amount` and `balance` are `f64`, so a state file holds
+  `480.0` where a Python caller that passed an integer has `480`; a lone surrogate, which Python
+  refuses when it fingerprints a name, cannot be held at all; an integer too large for a float is
+  refused by `from_json` as not a number (Python raises `OverflowError`).
 - **Revision reporting.** Python's `snapshot_revision` (the commit a Hub snapshot directory points at) has no equivalent; the reported revision is the `X-Repo-Commit` the Hub sent, else the pin, else `None`. A pinned download is cached per revision, and the `onnx` digest key means the fused `model.onnx` and is refused on a split checkpoint.
 - **Lone surrogate escapes in config JSON are refused.** `"\ud800"` loads in Python and is an error
   here, because a Rust `String` cannot hold a lone surrogate.

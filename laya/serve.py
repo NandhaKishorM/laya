@@ -70,6 +70,13 @@ env var                    meaning                                        defaul
                            by elimination in groups of this size, on
                            both decision routes; raises their option
                            cap from 100 to 255 (#302)
+``LAYA_SHIELD``            1 adds `/v1/shield/*`, the firewall for your    0
+                           own site and API (`laya/shield.py`); needs
+                           ``LAYA_API_KEY``
+``LAYA_SHIELD_REPORT_KEY`` a second key, for `/v1/shield/report`; without  (none)
+                           it nobody can report over the network
+``LAYA_SHIELD_STATE``      file that keeps what the shield learned         (none)
+``LAYA_SHIELD_TRAPS``      comma list of decoy paths and account numbers   (none)
 =========================  ============================================  =========
 
 ``LAYA_DEVICE`` is a preference, not a guarantee: an ``Agent`` that asks for a
@@ -81,6 +88,7 @@ Imports of heavy dependencies (fastapi, uvicorn, torch via Router) are all
 deferred into the functions that need them, so ``import laya.serve`` stays cheap
 and touches no GPU -- which is what keeps the Nix ``pythonImportsCheck`` honest.
 """
+import dataclasses
 import hmac
 import ipaddress
 import json
@@ -88,6 +96,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
@@ -105,6 +114,8 @@ MAX_QUESTIONS = 64
 MAX_STATE_CHARS = 50000
 MAX_BATCH_STATES = 64
 MAX_BODY_BYTES = 2 * 1024 * 1024
+# How often what the shield learned is written to `LAYA_SHIELD_STATE`; it is also written when the server stops.
+SHIELD_SAVE_SECONDS = 60
 # How long a request may take to deliver its body. Admission is taken BEFORE the body is read --
 # that ordering is deliberate, it is what bounds how many bodies are buffered at once -- but it also
 # means a client that sends a request head and one partial body chunk and then goes quiet holds one
@@ -1355,6 +1366,24 @@ def build_router():
     return router
 
 
+def _build_shield(api_key: Optional[str]) -> Optional[Any]:
+    """The `Shield` that `LAYA_SHIELD=1` asks for, or None.
+
+    The rest of the server runs open when no key is set. This part does not: whoever can call `confirm`
+    can wave a stolen payment through, and whoever can report can block a payee for every customer."""
+    if not _env_bool("LAYA_SHIELD", False):
+        return None
+    if not api_key:
+        raise SystemExit("LAYA_SHIELD=1 needs LAYA_API_KEY: without a key, anybody who reaches the server "
+                         "could confirm a stopped payment")
+    if os.environ.get("LAYA_SHIELD_REPORT_KEY", "") == api_key:
+        raise SystemExit("LAYA_SHIELD_REPORT_KEY must differ from LAYA_API_KEY")
+    from .shield import Shield
+
+    traps = [t.strip() for t in os.environ.get("LAYA_SHIELD_TRAPS", "").split(",")]
+    return Shield(traps=traps, state_path=os.environ.get("LAYA_SHIELD_STATE", "").strip() or None)
+
+
 def create_app(router: Optional[Any] = None):
     """Build the FastAPI app. Pass a Router to inject one (tests); otherwise one
     is built from the environment (and preloaded) at app-creation time."""
@@ -1363,12 +1392,14 @@ def create_app(router: Optional[Any] = None):
     from functools import partial
 
     from fastapi import FastAPI, Header, HTTPException, Request
+    from starlette.concurrency import run_in_threadpool
 
     from .mcp.device import agent_device, resolve_device, router_agent
 
+    api_key = os.environ.get("LAYA_API_KEY") or None
+    shield = _build_shield(api_key)     # first: a wrong setting should stop the server before a checkpoint loads
     if router is None:
         router = build_router()
-    api_key = os.environ.get("LAYA_API_KEY") or None
 
     # Inference is synchronous torch, and a CPU call takes hundreds of milliseconds to
     # seconds, so it must not run on the event loop: one request would stall every
@@ -1428,6 +1459,16 @@ def create_app(router: Optional[Any] = None):
             except Exception:  # noqa: BLE001 -- a failed unload must not stop future attempts
                 _log.exception("idle unload failed")
 
+    def _save_shield():
+        try:
+            shield.save()
+        except OSError:
+            _log.exception("could not save LAYA_SHIELD_STATE; what the shield learned is only in memory")
+
+    def _keep_shield(stopping):
+        while not stopping.wait(SHIELD_SAVE_SECONDS):
+            _save_shield()
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         nonlocal pool, pool_closed, gate, admission
@@ -1440,9 +1481,15 @@ def create_app(router: Optional[Any] = None):
         gate = None
         admission = None
         reaper = asyncio.create_task(_idle_reaper()) if idle_unload_seconds else None
+        stopping = threading.Event()
+        if shield is not None:
+            threading.Thread(target=_keep_shield, args=(stopping,), name="laya-shield-save", daemon=True).start()
         try:
             yield
         finally:
+            stopping.set()
+            if shield is not None:
+                await asyncio.get_running_loop().run_in_executor(None, _save_shield)
             if reaper is not None:
                 reaper.cancel()
                 try:
@@ -1874,6 +1921,56 @@ def create_app(router: Optional[Any] = None):
         except Exception:  # noqa: BLE001
             _log.exception("batch inference failed")
             raise HTTPException(status_code=500, detail="inference failed")
+
+    if shield is not None:
+        from .shield import event_from_json
+
+        report_auth = os.environ.get("LAYA_SHIELD_REPORT_KEY", "")
+        report_auth = ("Bearer " + report_auth).encode("utf-8", "surrogateescape") if report_auth else b""
+
+        # None of the three joins `_admit()`: a check takes a fraction of a millisecond, and a firewall that
+        # answers "server busy" because a model is thinking would be a firewall that is off. They run on
+        # Starlette's thread pool, away from the inference worker and from the event loop.
+        async def _shield_body(request: Request) -> Dict[str, Any]:
+            body = await _read_json_body(request, body_read_timeout)
+            if not isinstance(body, dict):
+                raise HTTPException(status_code=400, detail="request body must be a JSON object")
+            return body
+
+        def _shield_event(data: Any) -> Any:
+            try:
+                return event_from_json(data)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from None
+
+        def _shield_id(body: Dict[str, Any]) -> str:
+            check_id = body.get("check_id")
+            if not isinstance(check_id, str) or not check_id:
+                raise HTTPException(status_code=422, detail="check_id must be the id that a check returned")
+            return check_id
+
+        @app.post("/v1/shield/check")
+        async def shield_check(request: Request, authorization: Optional[str] = Header(default=None)):
+            _check_auth(authorization)
+            event = _shield_event(await _shield_body(request))
+            return dataclasses.asdict(await run_in_threadpool(shield.check, event))
+
+        @app.post("/v1/shield/confirm")
+        async def shield_confirm(request: Request, authorization: Optional[str] = Header(default=None)):
+            _check_auth(authorization)
+            check_id = _shield_id(await _shield_body(request))
+            return {"confirmed": await run_in_threadpool(shield.confirm, check_id)}
+
+        @app.post("/v1/shield/report")
+        async def shield_report(request: Request, authorization: Optional[str] = Header(default=None)):
+            supplied = (authorization or "").encode("utf-8", "surrogateescape")
+            if not report_auth or not hmac.compare_digest(supplied, report_auth):
+                raise HTTPException(status_code=403, detail="reports need LAYA_SHIELD_REPORT_KEY")
+            body = await _shield_body(request)
+            if body.get("label") not in ("attack", "safe"):
+                raise HTTPException(status_code=422, detail="label must be attack or safe")
+            what = _shield_event(body["event"]) if "event" in body else _shield_id(body)
+            return {"learned": await run_in_threadpool(shield.report, what, body["label"])}
 
     return app
 

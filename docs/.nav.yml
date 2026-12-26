@@ -11,6 +11,7 @@ nav:
       - crewai.md
       - agno.md
       - tools.md
+      - shield.md
       - glob: "*"
         ignore_no_matches: true
   - Deployment:

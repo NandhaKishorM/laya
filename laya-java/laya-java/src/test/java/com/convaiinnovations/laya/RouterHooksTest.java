@@ -623,4 +623,55 @@ class RouterHooksTest {
             assertEquals(1, agents.builds);
         }
     }
+
+    @Test
+    @DisplayName("a start hook's token budget reaches the agent through predict")
+    void startHookTokenBudgetReachesTheAgent(@TempDir Path root) throws IOException {
+        TinyCheckpoint.write(root, 256, 48);
+        String state = "x".repeat(400);
+        try (Router router = Router.builder().maxLoaded(1).build()) {
+            router.attach("english",
+                    TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession()));
+            Router.RouteOptions english = Router.RouteOptions.none().model("english");
+            Usage full = router.predict(state, questions(), english).usage();
+            router.hooks().addHook(new Hook() {
+                @Override
+                public void onPredictStart(PredictContext ctx) {
+                    ctx.maxLen(96);
+                }
+            });
+            Usage narrow = router.predict(state, questions(), english).usage();
+
+            assertTrue(narrow.stateTokensDropped() > full.stateTokensDropped(),
+                    "a smaller budget must drop more of the state: " + full + " vs " + narrow);
+            assertEquals(full.stateTokens(), narrow.stateTokens(),
+                    "the state itself did not change, only the room for it");
+            assertTrue(narrow.truncated(),
+                    "a state over the hook's budget must be reported truncated");
+        }
+    }
+
+    @Test
+    @DisplayName("a start hook's head budget reaches the agent through predict")
+    void startHookHeadBudgetReachesTheAgent(@TempDir Path root) throws IOException {
+        TinyCheckpoint.write(root, 256, 48);
+        String state = "x".repeat(400);
+        try (Router router = Router.builder().maxLoaded(1).build()) {
+            router.attach("english",
+                    TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession()));
+            Router.RouteOptions english = Router.RouteOptions.none().model("english");
+            Usage full = router.predict(state, questions(), english).usage();
+            router.hooks().addHook(new Hook() {
+                @Override
+                public void onPredictStart(PredictContext ctx) {
+                    ctx.headMaxLen(200);
+                }
+            });
+            Usage wideHead = router.predict(state, questions(), english).usage();
+
+            assertTrue(wideHead.stateTokensDropped() > full.stateTokensDropped(),
+                    "a bigger head budget must leave less room for the state: " + full + " vs "
+                    + wideHead);
+        }
+    }
 }

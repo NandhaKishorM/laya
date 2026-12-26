@@ -18,10 +18,7 @@ state builder (`LayaEmail`), the abstention gate (`ConfidenceGate`), scanning a 
 the context window (`predictLong`, on `Agent` and `Router`), schema-driven decisions (`Decisions.decide` / `decideBatch`),
 and the prediction hooks (`hooks`).
 
-Not implemented yet: the `laya-java-client` HTTP module, Android. `Agent.predictLong` dispatches no hook:
-a scan is sized before a hook could rewrite what is asked, so it stays unhooked until the
-reference's start probe and budget check are ported — see
-[Watching and shaping a call](#watching-and-shaping-a-call) and [Router hooks](#router-hooks). **Not published to
+Not implemented yet: the `laya-java-client` HTTP module, Android. **Not published to
 Maven Central** — see [Installing](#installing).
 
 ## Where to go next
@@ -119,6 +116,14 @@ threshold.**
 The calibration guarantee on `answerConfidence` is conditional, and the condition is not met by
 default: it holds only after the temperatures have been fitted and validated on held-out data for
 that checkpoint and option count. The shipped checkpoints are over-confident.
+
+### Per-language temperatures
+
+`Agent.open(modelDir, graphDir, threads, null, Map.of("de", Map.of("temperature",
+List.of(1.0, 1.4, 2.0))))` sets the overrides a call's language selects, Python's
+`lang_temperatures`. This argument is the only source of overrides: a `lang_temperatures` key in
+`rl_agent_config.json` is ignored, as in Python. `Metrics` holds Python's
+`ece_score` (`eceScore`), `confidence_from_probs` (`confidenceFromProbs`) and `QTYPES`.
 
 ## Usage, and what was silently dropped
 
@@ -218,7 +223,43 @@ checkpoint those sharing a question schema and token budget share `Agent.predict
 Results come back in request order and match per-request `predict` within 1e-4 (padding in a
 shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
-`(s, q) -> router.predictBatch(s, q, options)` as the runner.
+`(s, q) -> router.predictBatch(s, q, options)` as the runner, or use `Router.decideBatch`.
+
+Every `Router` result says where it was routed: `Prediction.routing()`,
+`LongPrediction.routing()` and `Decision.routing()` hold the `RouteDecision`, and are empty from an
+`Agent`. An end hook that rebuilds a prediction passes `routing()` on to keep it.
+
+`routeBatch` makes the same decisions without loading a checkpoint, running `onRoute` once per
+request. With `explain` set, on it or on `route`, a decision that came from detection says why:
+
+```java
+List<Router.RouteDecision> decided = router.routeBatch(requests, HookCall.none(), true);
+decided.get(0).detection().diagnostic();   // Diagnostic[stage=..., reason=..., source=...]
+```
+
+`stage` is `whole_state`, `segment` or `value`, and `source` names the leaf, path and line of the
+last two, never its text. To see whether `sortByLength` could reorder anything, pass a
+`Router.BatchDiagnostics` as the last argument of `predictBatch` and read `sortByLength()`: the
+forward-pass groups, how many were larger than `batchSize`, and the smallest and largest.
+
+### Checkpoints of your own
+
+```java
+router.register("papers", "/models/laya-papers", "fine-tuned on paper sections");
+router.predict(state, questions, Router.RouteOptions.none().model("papers"));
+router.registered();      // {papers=RegisteredCheckpoint[source=/models/laya-papers, description=...]}
+router.unregister("papers");
+```
+
+A registered name works wherever a built-in one does, and is never chosen automatically unless it
+is the router's default (`Builder.register` with `defaultModel`). It has no `Checkpoint` constant:
+read `RouteDecision.modelName`, `Lease.modelName` and `loadedNames()`; `loaded()` and `unload` report
+the built-ins only. By default the source is a local directory holding the checkpoint and its
+graphs; nothing is downloaded, so give `Builder.registeredAgents` a factory for anything else.
+
+Registering a name again with a different source unloads it. If that happens while it is loading,
+callers already waiting get the old agent and later ones build the new source. An agent `load`
+returned that way stays open until `unloadAll` or `close`.
 
 ## Detection on its own
 
@@ -349,6 +390,21 @@ AgentConfig cfg = AgentConfig.fromModelDirectory(Path.of("./checkpoint"));
 
 ## Abstaining on a low-confidence answer
 
+Pass a `MinConfidence` to `predict` or `predictBatch`, on an `Agent` or a `Router`, and read the
+verdicts from `Prediction.gate()`. End hooks see the same report.
+
+```java
+var p = agent.predict(ticket, questions, null, MinConfidence.of(0.8));
+var p2 = router.predict(ticket, questions, Router.RouteOptions.none(),
+        MinConfidence.of(Map.of("choice:3-5", 0.6, "default", 0.8)));
+p.gate().ifPresent(report -> report.forEach((id, v) -> { /* v.abstention(), v.threshold() */ }));
+```
+
+A verdict belongs to the answer it judged. An end hook that rebuilds a `Prediction` passes
+`gate()` on to keep it; a replaced answer drops its own. `predictLong` takes no threshold.
+
+The gate can also be applied to answers you already have:
+
 ```java
 var gated = ConfidenceGate.apply(prediction.answers(), 0.8);   // null = no gate at all
 gated.ifPresent(report -> report.forEach((id, v) -> {
@@ -401,6 +457,10 @@ batched call, in input order.
 `Decisions.questions(schema)` and `Decisions.answersToJson(answers, schema)` are the two halves on
 their own, for a caller that runs the model itself.
 
+On a router, `router.decide(ticket, schema, Router.RouteOptions.none().model("english"))` and
+`decideBatch` take the routing arguments; their longer forms also take explicit questions, a
+`MinConfidence`, a `HookCall` and the token budgets.
+
 There is no pydantic on the JVM, so only the JSON-schema path is ported; mapping Java records
 would be a new design rather than a port.
 
@@ -423,7 +483,8 @@ long document. Ties go to the earliest window.
 
 The probability on an answer is **the deciding window's**, not a calibrated number for the whole
 document, which is why `window(id)` exists: without it the number has no stated scope. The window
-is absent when the state fitted one window, because then nothing was decided between windows.
+is absent when the state fitted one window, because then nothing was decided between windows. A
+state fits when it is no longer than the room the questions leave, or than an explicit `window`.
 
 `decode` follows the reference rather than tidying after it, and on the multilingual checkpoint
 that means it is **lossy**: `Metaspace` prepends its marker, so `decode(encode("Hello world"))` is
@@ -507,12 +568,12 @@ removes one copy of each hook it added — not every copy by identity, which wou
 application had installed before the block, and not a snapshot, which would undo an overlapping
 block and discard anything added inside this one.
 
-`Agent.predictLong` runs **no** hooks — not per-call, not installed, not process-wide. A scan is sized
-before any hook could run, and the reference only lets hooks into `predict_long` by way of a start
-probe, a post-chain budget check and two separate "a hook answered the document" paths. None of
-those are ported, and without them a hook that adds one option silently re-truncates every window.
-Window the state yourself and hand the windows to `predictBatch` if you need agent hooks over a
-long document. `Router.predictLong` runs the router's hooks, described below.
+`Agent.predictLong` runs the same chain once per document: a start hook sees the windows as
+`ctx.states()`. The scan is sized before any hook runs, so `ctx.skip(...)` takes one result for the
+document (`windows` 0), rewritten states are aggregated with no window named, and a rewritten
+question set or token budget that leaves less room than a window is refused after the call, when the
+hooks have already seen it succeed. An answer an end hook replaced names no window. Per-call hooks
+go in the `HookCall` overload.
 
 There is no `AsyncHook`. It exists in the reference to finish a coroutine from synchronous code,
 and a JVM method call is already synchronous: a hook that wants asynchronous work composes it and
@@ -527,36 +588,47 @@ events no agent can:
 | event | when |
 |---|---|
 | `onRoute` | after a checkpoint is chosen, from every branch of `route` |
-| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload`, or attached while that build ran — not on a cache hit |
+| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload` — not on a cache hit, nor when an `attach` during the build wins |
 | `onEvict` | after one is dropped, by `maxLoaded`, `unload` or `unloadAll` — before the `onLoad` that caused it, as in the reference |
 
 `Router.predict` also dispatches one `onPredictStart`/`onPredictEnd` pair for the answer. As in the
 reference, routing and loading run first, so the order is `onRoute`, any `onEvict`/`onLoad`, then
 the pair, and on success `elapsedMs` does not include a cold load. A routing or loading failure
 reaches `onError` and `onPredictEnd`, with no start event, and its `elapsedMs` covers the routing
-and the failed load. The agent's own pair still
+and the failed load. An `onRoute` hook is handed a copy of
+the questions, so unlike the reference an in-place edit there does not change what is asked.
+The agent's own pair still
 fires for the forward pass, so a router-level hook and an agent-level hook see different spans.
 Process-wide defaults (`Hooks.setDefaultHooks`) see only the router's pair: the forward pass runs
 without them, as the reference runs it under `_SKIP_DEFAULTS`, so they fire once per request on
-`predict` and `predictBatch` alike.
+`predict`, `predictLong` and `predictBatch` alike.
 
 `Router.predictLong` dispatches the same events, one pair around the whole scan. A start hook
 that answers or rewrites the state or questions wins, and an error from the scan propagates
 whatever `raiseErrors` says. Hooks are typed for `Prediction`, so they see the scan's answers and
 usage without the windows. The result keeps a window on each answer the hooks left as the same
 instance and carries any reliability reports they attached, such as `OptionStabilityHook`'s, on
-`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 only when a start
-hook answered the call.
+`LongPrediction.reliability()`. `windows` is the number the scan read; it is 0 when a start hook,
+the router's or the agent's, answered the call.
 
 `Router.predictBatch` dispatches one pair **per request**, as `predict` does, so a start hook can
 rewrite or `skip` a request before it joins a shared forward pass. The order is the reference's:
 every `onRoute`, then per checkpoint its `onEvict`/`onLoad`, its requests' starts in order and
 their ends in reverse. If a checkpoint's inference fails, each of its started requests gets
-`onError` and its end before the failure propagates. A routing failure reaches that request, and a
-loading failure every request of that checkpoint, as `onError` and `onPredictEnd` with no start —
-as on `predict`, where the reference's `predict_batch` reports neither. The agent's installed hooks fire once
-per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
-from a router-level start hook, since a request's own budget is seeded there.
+`onError` and its end before the failure propagates. Unlike `predict`, a routing or loading
+failure reaches no `onError` or `onPredictEnd`, as in the reference's `predict_batch`. The agent's
+installed hooks fire once per forward pass, not per request.
+
+`route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
+hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
+override the router's for that call only. `onLoad` and `onEvict` go to the installed and
+process-wide hooks alone. It is the last argument of the longest form of each method, with a null
+`MinConfidence` for no gate.
+
+```java
+router.predict(ticket, questions, Router.RouteOptions.none(), null,
+        HookCall.of(tracer).timeout(Duration.ofSeconds(1)));
+```
 
 Hooks are dispatched outside the router's lock, so a hook may call back into the router —
 `loaded()`, `load`, `unload` — without deadlocking. Two consequences of that are yours to handle:
@@ -564,13 +636,16 @@ Hooks are dispatched outside the router's lock, so a hook may call back into the
 router-level `on_predict_start` that calls `router.predict` recurses until the stack runs out,
 because that inner call dispatches the same hook again.
 
-`ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook are not honoured by
-`Router.predict`: `Agent.predict` takes no budget arguments. `predictBatch` honours them, and an
-agent-level hook can set them on either path.
+`ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook apply on `predict` and
+`predictBatch`. They do not reach a `predictLong` scan, which is sized by `window`.
+
+The same budgets can be given for one call: `agent.predict(state, questions, lang, null, null,
+768, 256)`, the longer `predictBatch`, and `router.predict(state, questions, options, null, null,
+768, 256)`. A budget that leaves no room for a question's options is refused.
 
 ```java
 router.hooks().addHook(new Hook() {
-    @Override public void onRoute(PredictContext ctx) { log.info("routed to {}", ctx.model()); }
+    @Override public void onRoute(PredictContext ctx) { log.info("routed to {}", ctx.decision().modelName()); }
     @Override public void onEvict(PredictContext ctx) { meter.increment("evictions"); }
 });
 ```
@@ -582,12 +657,11 @@ router.hooks().addHook(new Hook() {
 | a throwing `on_evict` hook fails `Router.close()` | and the remaining evictions are not dispatched. In try-with-resources that masks the body's own failure |
 | calling back into the router from `on_evict` **during `close()`** | throws `this Router is closed`: `close()` marks the router closed before unloading |
 | `concurrent(false)` with an `AsyncHook` whose callback dispatches a hook on the same registry | deadlocks with no deadline, and stalls until it with one. Serial dispatch holds a lock across the callback, and the callback is on another thread, so the inner dispatch cannot re-enter that lock. A callback that dispatches nothing — `loaded()`, a cached `load` — is fine |
-| `ctx.maxLen` / `ctx.headMaxLen`, and states past the first | ignored by `Router.predict`, which calls `Agent.predict` with no budget arguments; `predictBatch` honours the budgets. Both answer only the first state |
+| states past the first | `predict` and `predictBatch` answer only the first state a start hook leaves |
 
-`on_route` carries its own context, not the predict pair's, so `runId` differs between them. Correlate
-on the model name, not on `runId`. That context holds the chosen checkpoint in `ctx.model()` and no
-states, questions or decision: unlike the reference, a hook here observes the route but cannot
-replace it.
+`on_route` carries its own context, not the predict pair's, so `runId` differs between them. That
+context holds the state, the questions, the router and `ctx.decision()`, with a null `ctx.model()`.
+`ctx.decision(...)` replaces the decision, and the replacement is what gets returned and used.
 
 `AsyncHook.of(hook, executor)` runs a hook on a particular thread — a framework request scope, an
 actor, a UI loop. It waits for the callback, so an exception still reaches the hook policy and the
@@ -643,6 +717,90 @@ Question shuffled = q.withOptionOrder(2, 0, 1);    // ignore, refund, escalate
 The probabilities still come back as `refund, escalate, ignore`. It works on score and noul
 questions too. The order must be a permutation of the option indices, checked when the question is
 answered. `Shortlist` drops it, with a warning, from a choice it narrows.
+
+## Checking a checkpoint's files
+
+Pass the digests you reviewed, and `Agent.open` hashes those files before it reads the config, the
+tokenizer or the graph:
+
+```java
+Map<String, String> digests = new LinkedHashMap<>();
+digests.put("rl_agent_config.json", "<sha256 hex>");
+digests.put("tokenizer/tokenizer.json", "<sha256 hex>");
+digests.put("onnx", "<sha256 hex>");   // laya.onnx in the graph directory
+
+Agent agent = Agent.open(Path.of("./checkpoint"), Path.of("./model"), 0, digests);
+```
+
+Keys are paths relative to the model directory; absolute paths and `..` are refused. `onnx` (or
+`onnx_path`) is the one key that reaches the graph directory, and it names the fused `laya.onnx`
+only: its external data file, and a split export's two graphs, can be listed only when they sit
+under the model directory. A mismatch throws `IllegalArgumentException` and a missing file
+`FileNotFoundException`.
+
+Without a map, every `Agent.open` reads `LAYA_SHA256_DIGESTS`, a JSON object of the same shape;
+unset or blank checks nothing, and an empty map passed in code masks it.
+
+A router pins each checkpoint with its own map, keyed by name or alias:
+
+```java
+Router router = Router.builder()
+        .checkpointsRoot(Path.of("./checkpoints"))
+        .sha256Digests(Map.of("english", Map.of("tokenizer/tokenizer.json", "<sha256 hex>")))
+        .build();
+```
+
+The variable can do the same when it is nested, `{"english": {...}, "multilingual": {...}}`: the
+router then checks nothing for a checkpoint it does not name, and `Agent.open` on its own refuses
+the nested form. A map given in code replaces the variable's entry for that checkpoint, and an empty
+one checks nothing for it. A flat value applies to every checkpoint with no entry. A queued load
+keeps the digests it was queued with, and `unregister` removes a name's entry.
+
+`checkpointsRoot` and the default factory for registered checkpoints check these maps. A factory of
+your own has to override the `create` that takes one, or the router refuses a checkpoint with
+digests:
+
+```java
+.agents(new Router.AgentFactory() {
+    public Agent create(Router.Checkpoint checkpoint) throws IOException {
+        return create(checkpoint, null);
+    }
+
+    @Override
+    public Agent create(Router.Checkpoint checkpoint, Map<String, String> expectedSha256)
+            throws IOException {
+        Path directory = Path.of("./checkpoints", checkpoint.wireName());
+        return Agent.open(directory, directory, 4, expectedSha256);
+    }
+})
+```
+
+## Shield
+
+`com.convaiinnovations.laya.shield.Shield` is Python's `laya.shield`: a firewall against attacks by
+AI agents on your own logins, look-ups, changes and payments. It is fixed rules and memory, with no
+model and no checkpoint.
+
+```java
+Shield shield = Shield.builder().statePath(Path.of("shield.json")).build();
+Answer answer = shield.check(
+        Event.of("payment").account("4471").device("d-19").to("5501928831").amount(480).build());
+switch (answer.verdict()) {
+    case "allow_now" -> { /* go on */ }
+    case "require_approval" -> { /* ask for a second step, then shield.confirm(answer.checkId()) */ }
+    default -> { /* block: stop */ }
+}
+shield.save();
+```
+
+Send only what your own server knows, never what the caller claims, and do not show the reasons to
+the caller. `report(checkId, "attack")` protects every account from that payee, device and session,
+and `"safe"` takes it back. `Event.fromJson` reads an event from decoded JSON and refuses a field it
+does not know. `traps`, `maxAccounts` and `askNewDevice` are on the builder.
+
+A `Shield` is safe to share between threads. Keep one per process and send an account always to the
+same one. The state file and its `.key` file are Python's: either runtime loads what the other saved.
+`laya-serve`'s HTTP endpoints for the shield are not part of this SDK.
 
 ## Threads
 

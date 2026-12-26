@@ -26,7 +26,7 @@
 
 use crate::calibration::Calibration;
 use crate::error::{LayaError, Result};
-use crate::lang_temperatures::unreachable_bucket_names;
+use crate::lang_temperatures::unreachable_bucket_warning;
 use crate::language_detection::py_strip;
 use crate::laya_config::{
     LayaConfig, decimal_digit_value, percent_g, py_float, py_repr, python_text_mode,
@@ -383,19 +383,10 @@ impl CalibrationFile {
         // A bucket name no question can ask for is not the clamped value the warning below
         // describes (the entry is simply never read), so Python reports it first and apart
         // (`warn_unreachable_temperature_buckets(raw_b, "this calibration JSON")`).
-        let unreachable = unreachable_bucket_names(by_options.iter().map(|(k, _)| k.as_str()));
-        if !unreachable.is_empty() {
-            warnings.push(format!(
-                "laya: this calibration JSON has temperature_by_options key(s) no question can ask \
-                 for: {}; these entries never apply. A bucket is \
-                 '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
-                unreachable
-                    .iter()
-                    .map(|key| python_repr_str(key))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+        warnings.extend(unreachable_bucket_warning(
+            by_options.iter().map(|(k, _)| k.as_str()),
+            "this calibration JSON",
+        ));
         let mut entries: Vec<(String, &PyJson)> = temps
             .iter()
             .enumerate()

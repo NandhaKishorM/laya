@@ -297,6 +297,7 @@ final class AgentConfigTest {
                 logger.addHandler(handler);
                 try {
                     AgentConfig.resolveLangTemperatures(c.get("raw"), base);
+                    assertEquals(null, c.get("error"), "the reference refuses this override");
                 } catch (IllegalArgumentException refused) {
                     assertEquals(c.get("error"), refused.getMessage());
                 } finally {

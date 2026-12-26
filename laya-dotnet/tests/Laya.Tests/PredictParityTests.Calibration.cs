@@ -19,9 +19,11 @@ public sealed partial class PredictParityTests
 
     public static IEnumerable<object[]> ParityCheckpointCases() => TestArtifacts.ParityCheckpoints.Select(c => new object[] { c });
 
+    // For the tests here, which load engines of their own: the shared one is released first.
     private string ArtifactDirectory(LayaCheckpoint checkpoint)
     {
         if (!fixture.Available(checkpoint)) fixture.Require(checkpoint);   // skips, with the usual reason
+        fixture.Release();
         return TestArtifacts.For(checkpoint).Directory;
     }
 

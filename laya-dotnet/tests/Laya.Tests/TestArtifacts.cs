@@ -247,75 +247,48 @@ public static class TestArtifacts
 }
 
 /// <summary>
-/// One <see cref="LayaEngine"/> shared by every test that needs inference, loaded per checkpoint.
+/// The <see cref="LayaEngine"/> shared by every test that needs inference. It holds one at a time.
 /// </summary>
 /// <remarks>
-/// Loading the graph and its 1.29 GB of weights takes seconds and hundreds of megabytes, and the
-/// engine is documented as safe to share, so the suite builds at most one engine per checkpoint and
-/// thereby also exercises that claim.
+/// A checkpoint is tested through up to four engines (fused and split, each plain and calibrated). An engine holds its weights
+/// and grows by several GB as larger batches run, until it is disposed, so keeping them all filled a 16 GB CI runner. A test
+/// that needs another engine than the current one disposes it first, like <c>CaseEngines</c> in the Rust tests; consecutive
+/// tests mostly want the same one. Tests must not keep an engine beyond their own run. The collection runs its tests one after
+/// another, so nothing is locked.
 /// </remarks>
 public sealed class AllEnginesFixture : IDisposable
 {
-    // One lazy engine per LayaCheckpoint value, indexed by the enum's integer value.
-    private readonly Lazy<LayaEngine>[] _engines;
+    private (LayaCheckpoint Checkpoint, bool Split, bool Calibrated) _loaded;
+    private LayaEngine? _engine;
 
-    // Same, but loaded from the split-layout artifact directory (<repo>/onnx-split/<ckpt>), when
-    // present. Kept in the same fixture as the fused engines rather than a separate fixture class:
-    // both are cheap until first .Value access, and sharing one collection fixture means a test
-    // class that wants both layouts does not need two [Collection] attributes.
-    private readonly Lazy<LayaEngine>[] _splitEngines;
-
-    // The same two layouts loaded with the calibration file the `calibration_*` golden cases were recorded with.
-    // A file replaces the checkpoint's temperatures for every question, so those cases cannot share the engines above.
-    private readonly Lazy<LayaEngine>[] _calibratedEngines;
-    private readonly Lazy<LayaEngine>[] _calibratedSplitEngines;
-
-    /// <summary>Create the fixture. Engines are not loaded until first use.</summary>
-    public AllEnginesFixture()
+    private LayaEngine Engine(LayaCheckpoint checkpoint, bool split, bool calibrated)
     {
-        var values = Enum.GetValues<LayaCheckpoint>();
-        _engines = new Lazy<LayaEngine>[values.Length];
-        _splitEngines = new Lazy<LayaEngine>[values.Length];
-        _calibratedEngines = new Lazy<LayaEngine>[values.Length];
-        _calibratedSplitEngines = new Lazy<LayaEngine>[values.Length];
-        for (var i = 0; i < values.Length; i++)
+        if (_engine is not null && _loaded == (checkpoint, split, calibrated)) return _engine;
+        Release();
+        var artifacts = TestArtifacts.For(checkpoint);
+        var engine = LayaEngine.Create(new LayaOptions
         {
-            var checkpoint = values[i]; // captured correctly: new variable each iteration
+            ModelDirectory = split ? artifacts.SplitDirectoryOrNull! : artifacts.Directory,
             // The recorded language cases name a table of per-language temperatures; an engine that has it answers
             // every other case as one without (a language is only looked up when a call names one).
-            _engines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: false, new LayaOptions
-            {
-                ModelDirectory = TestArtifacts.For(checkpoint).Directory,
-                LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
-            }));
-            _splitEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: true, new LayaOptions
-            {
-                ModelDirectory = TestArtifacts.For(checkpoint).SplitDirectoryOrNull!,
-                LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
-            }));
-            _calibratedEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: false, new LayaOptions
-            {
-                ModelDirectory = TestArtifacts.For(checkpoint).Directory,
-                LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
-                Calibration = CalibrationFixture.Path,
-            }));
-            _calibratedSplitEngines[(int)checkpoint] = new Lazy<LayaEngine>(() => CreateMemoized(checkpoint, split: true, new LayaOptions
-            {
-                ModelDirectory = TestArtifacts.For(checkpoint).SplitDirectoryOrNull!,
-                LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
-                Calibration = CalibrationFixture.Path,
-            }));
-        }
-    }
-
-    private static LayaEngine CreateMemoized(LayaCheckpoint checkpoint, bool split, LayaOptions options)
-    {
-        var engine = LayaEngine.Create(options);
+            LangTemperatures = GoldenData.For(checkpoint).LangTemperatures,
+            // The file the `calibration_*` golden cases were recorded with replaces the checkpoint's temperatures for
+            // every question, so those cases need an engine of their own.
+            Calibration = calibrated ? CalibrationFixture.Path : null,
+        });
         // Plain and calibrated engines share the same ONNX graph (calibration only alters
         // post-processing), so sharing one exact-input memo per (checkpoint, layout) skips
         // duplicate forward passes without skipping any tokenization, calibration or decoding.
         engine.ForwardInterceptor = ForwardMemos.For(checkpoint, split).Forward;
-        return engine;
+        _loaded = (checkpoint, split, calibrated);
+        return _engine = engine;
+    }
+
+    /// <summary>Dispose the current engine, if any. For tests that are about to load one of their own.</summary>
+    public void Release()
+    {
+        _engine?.Dispose();
+        _engine = null;
     }
 
     /// <summary>Whether an engine for <paramref name="checkpoint"/> can be loaded.</summary>
@@ -327,57 +300,45 @@ public sealed class AllEnginesFixture : IDisposable
         TestArtifacts.For(checkpoint).HasSplitModel;
 
     /// <summary>The shared engine for <paramref name="checkpoint"/>, or a skip when artifacts are missing.</summary>
-    public LayaEngine Require(LayaCheckpoint checkpoint)
-    {
-        if (!Available(checkpoint))
-            Assert.Skip(
-                $"no ONNX artifacts for '{checkpoint}'; set LAYA_ONNX_ROOT to the parent of all " +
-                "checkpoints, or LAYA_ONNX_DIR for multilingual");
-        return _engines[(int)checkpoint].Value;
-    }
+    public LayaEngine Require(LayaCheckpoint checkpoint) => Require(checkpoint, calibrated: false);
 
     /// <summary>
     /// The shared split-layout engine for <paramref name="checkpoint"/>, or a skip when the
     /// split artifact (<c>&lt;repo&gt;/onnx-split/&lt;checkpoint&gt;</c>) is missing.
     /// </summary>
-    public LayaEngine RequireSplit(LayaCheckpoint checkpoint)
+    public LayaEngine RequireSplit(LayaCheckpoint checkpoint) => RequireSplit(checkpoint, calibrated: false);
+
+    private LayaEngine Require(LayaCheckpoint checkpoint, bool calibrated)
+    {
+        if (!Available(checkpoint))
+            Assert.Skip(
+                $"no ONNX artifacts for '{checkpoint}'; set LAYA_ONNX_ROOT to the parent of all " +
+                "checkpoints, or LAYA_ONNX_DIR for multilingual");
+        return Engine(checkpoint, split: false, calibrated);
+    }
+
+    private LayaEngine RequireSplit(LayaCheckpoint checkpoint, bool calibrated)
     {
         if (!AvailableSplit(checkpoint))
             Assert.Skip(
                 $"no split ONNX artifact for '{checkpoint}'; export it via laya-ts's exporter into "
                 + $"<repo>/onnx-split/{LayaOptions.CheckpointSubfolder(checkpoint)}");
-        return _splitEngines[(int)checkpoint].Value;
+        return Engine(checkpoint, split: true, calibrated);
     }
 
     /// <summary>
     /// The engine a recorded case was answered by: the one loaded with the calibration file when the case was recorded with it (after
-    /// checking that the file is still the one recorded), else the shared engine of the layout.
+    /// checking that the file is still the one recorded), else the plain engine of the layout.
     /// </summary>
     internal LayaEngine RequireFor(LayaCheckpoint checkpoint, JsonElement root, bool split = false)
     {
-        if (!CalibrationFixture.Recorded(root)) return split ? RequireSplit(checkpoint) : Require(checkpoint);
-        CalibrationFixture.AssertIsTheRecordedFile(root);
-        if (split)
-        {
-            RequireSplit(checkpoint);
-            return _calibratedSplitEngines[(int)checkpoint].Value;
-        }
-        Require(checkpoint);
-        return _calibratedEngines[(int)checkpoint].Value;
+        var calibrated = CalibrationFixture.Recorded(root);
+        if (calibrated) CalibrationFixture.AssertIsTheRecordedFile(root);
+        return split ? RequireSplit(checkpoint, calibrated) : Require(checkpoint, calibrated);
     }
 
     /// <inheritdoc/>
-    public void Dispose()
-    {
-        foreach (var lazy in _calibratedEngines)
-            if (lazy.IsValueCreated) lazy.Value.Dispose();
-        foreach (var lazy in _calibratedSplitEngines)
-            if (lazy.IsValueCreated) lazy.Value.Dispose();
-        foreach (var lazy in _engines)
-            if (lazy.IsValueCreated) lazy.Value.Dispose();
-        foreach (var lazy in _splitEngines)
-            if (lazy.IsValueCreated) lazy.Value.Dispose();
-    }
+    public void Dispose() => Release();
 }
 
 /// <summary>Shares one <see cref="AllEnginesFixture"/> across every member of the collection.</summary>

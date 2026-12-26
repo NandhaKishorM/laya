@@ -968,4 +968,52 @@ describe("hook timeout", () => {
       vi.useRealTimers();
     }
   });
+
+  it("bounds Agent onError hooks with hooksTimeout without masking the original error", async () => {
+    const events: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      for (const hooksRaise of [true, false]) {
+        events.length = 0;
+        warn.mockClear();
+        const agent = makeAgent([], {
+          hooksRaise,
+          hooksTimeout: 0.05,
+          hooks: [
+            {
+              onError() {
+                events.push("error");
+                return new Promise(() => {});
+              },
+              onPredictEnd() {
+                events.push("end");
+              },
+            },
+          ],
+        });
+
+        let settled = false;
+        const result = capture(agent.systemOne("hi", { bad: { type: "nope" } } as never));
+        result.then(() => {
+          settled = true;
+        });
+
+        await vi.advanceTimersByTimeAsync(40);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(settled).toBe(true);
+
+        const err = await result;
+        expect((err as Error).message).toContain('question "bad"');
+        expect(events).toEqual(["error", "end"]);
+        if (!hooksRaise) {
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining("onError exceeded 0.05s"));
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+      warn.mockRestore();
+    }
+  });
 });

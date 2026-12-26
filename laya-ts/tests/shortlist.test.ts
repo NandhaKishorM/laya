@@ -55,6 +55,25 @@ describe("cached embedder", () => {
     expect(() => cached(emb, true as any)).toThrow(/maxsize must be a positive integer/);
   });
 
+  it("rounds cold and warm rows to float32 before breaking a shortlist tie", async () => {
+    const vectors: Record<string, number[]> = { query: [1, 0], earlier: [1, 1], later: [1, 0.99999998] };
+    const embed = (texts: string[]) => texts.map((text) => vectors[text]);
+    const labels = ["earlier", "later"];
+    const cache = cachedEmbedFn(embed);
+
+    expect(await shortlistChoice("query", labels, embed, 1)).toEqual(["later"]);
+    expect(await shortlistChoice("query", labels, cache, 1)).toEqual(["earlier"]);
+    expect(await shortlistChoice("query", labels, cache, 1)).toEqual(["earlier"]);
+    expect(cache.cacheInfo().hits).toBe(3);
+  });
+
+  it("zeros float32 overflow without changing the embedder's rows", async () => {
+    const row = [1 / 3, 1e40, -1e40, -0];
+    const cache = cached(() => [row]);
+    expect(await cache(["a"])).toEqual([[0.3333333432674408, 0, 0, -0]]);
+    expect(row).toEqual([1 / 3, 1e40, -1e40, -0]);
+  });
+
   it("records hits and misses and deduplicates cold lookups", async () => {
     const calls: string[][] = [];
     const countingEmbed = async (texts: string[]) => {

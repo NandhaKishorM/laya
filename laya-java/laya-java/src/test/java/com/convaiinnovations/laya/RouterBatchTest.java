@@ -373,15 +373,15 @@ class RouterBatchTest {
         TinyCheckpoint.write(tempered, 64, 32);
         Files.writeString(tempered.resolve("rl_agent_config.json"),
                 "{\"max_len\": 64, \"head_max_len\": 32, \"temperature\": [1.0, 1.0, 1.0],"
-                + " \"temperature_by_options\": {},"
-                + " \"lang_temperatures\": {\"hi\": {\"temperature\": [3.0, 3.0, 3.0]}}}");
+                + " \"temperature_by_options\": {}}");
         List<Request> requests = List.of(
                 Request.of("a", urgent()).options(MULTILINGUAL.lang("hi")),
                 Request.of("b", urgent()).options(MULTILINGUAL.lang("en")),
                 Request.of("c", urgent()).options(MULTILINGUAL.lang("hi")));
         TinyCheckpoint.RecordingSession session = new TinyCheckpoint.RecordingSession();
         try (Router router = Router.builder().build()) {
-            router.attach("multilingual", TinyCheckpoint.agent(tempered, session));
+            router.attach("multilingual", TinyCheckpoint.agent(tempered, session,
+                    Map.of("hi", Map.of("temperature", List.of(3.0, 3.0, 3.0)))));
             List<Prediction> batched = router.predictBatch(requests);
             assertEquals(2, session.batches.size(), "hi and en apart");
             for (int i = 0; i < requests.size(); i++) {

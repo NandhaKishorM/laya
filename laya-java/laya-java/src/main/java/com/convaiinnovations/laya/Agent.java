@@ -138,10 +138,11 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
      * {@link #open(Path, Path, int, Map)} with per-language temperature overrides, the
      * reference's {@code lang_temperatures}:
      * {@code {"de": {"temperature": [3 numbers], "temperature_by_options": {}}}}. An override is
-     * applied when a call passes that language. A non-null map replaces the
-     * {@code lang_temperatures} of {@code rl_agent_config.json}, which is then not read.
+     * applied when a call passes that language. This argument is the only
+     * source of overrides: a {@code lang_temperatures} key in {@code rl_agent_config.json} is
+     * ignored, as in the reference.
      *
-     * @param langTemperatures the overrides, or null to keep the config's
+     * @param langTemperatures the overrides, or null for none
      * @throws IllegalArgumentException also for a malformed override, with the reference's message
      */
     public static Agent open(Path modelDirectory, Path graphDirectory, int threads,

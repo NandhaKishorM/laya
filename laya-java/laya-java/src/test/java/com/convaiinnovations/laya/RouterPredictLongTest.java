@@ -46,14 +46,16 @@ class RouterPredictLongTest {
             new EnumMap<>(Checkpoint.class);
     private Consumer<Checkpoint> duringRun = checkpoint -> { };
 
+    private static final Map<String, Object> FRENCH_OVERRIDES =
+            Map.of("fr", Map.of("temperature", List.of(3.0, 3.0, 3.0)));
+
     @BeforeEach
     void checkpoint() throws IOException {
         TinyCheckpoint.write(root, 64, 32);
         // French has its own temperatures, so the language reaching the agent changes answers.
         Files.writeString(root.resolve("rl_agent_config.json"),
                 "{\"max_len\": 64, \"head_max_len\": 32, \"temperature\": [1.0, 1.0, 1.0],"
-                + " \"temperature_by_options\": {}, \"lang_temperatures\":"
-                + " {\"fr\": {\"temperature\": [3.0, 3.0, 3.0]}}}",
+                + " \"temperature_by_options\": {}}",
                 StandardCharsets.UTF_8);
     }
 
@@ -67,12 +69,12 @@ class RouterPredictLongTest {
                 }
             };
             sessions.put(which, session);
-            return TinyCheckpoint.agent(root, session);
+            return TinyCheckpoint.agent(root, session, FRENCH_OVERRIDES);
         }).build();
     }
 
     private Agent reference() throws IOException {
-        return TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession());
+        return TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession(), FRENCH_OVERRIDES);
     }
 
     private static Map<String, Question> questions() {

@@ -14,11 +14,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.convaiinnovations.laya.Fixtures;
 import com.convaiinnovations.laya.Question;
+import com.convaiinnovations.laya.TinyCheckpoint;
 import com.convaiinnovations.laya.json.PythonJson;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +31,9 @@ import org.junit.jupiter.api.TestFactory;
 
 /** Budgets, temperature clamping, bucket selection and the language override. */
 final class AgentConfigTest {
+
+    @TempDir
+    Path checkpoint;
 
     @Test
     @DisplayName("budgets come from the checkpoint, never from a library default")
@@ -115,12 +121,12 @@ final class AgentConfigTest {
 
     @Test
     @DisplayName("a bucket beats the per-type default, and a language beats both")
-    void overridePrecedence() {
-        AgentConfig config = AgentConfig.fromJson(
+    void overridePrecedence() throws IOException {
+        AgentConfig config = TinyCheckpoint.config(checkpoint,
                 "{\"temperature\": [1.5, 2.0, 2.5],"
-                + " \"temperature_by_options\": {\"choice:2\": 1.75},"
-                + " \"lang_temperatures\": {\"zh\": {\"temperature\": [3.0, 3.0, 3.0],"
-                + " \"temperature_by_options\": {\"choice:2\": 4.0}}}}");
+                + " \"temperature_by_options\": {\"choice:2\": 1.75}}",
+                Map.of("zh", Map.of("temperature", List.of(3.0, 3.0, 3.0),
+                        "temperature_by_options", Map.of("choice:2", 4.0))));
         assertEquals(1.75, config.temperatureFor(Question.Type.CHOICE, 2, null), 0.0);
         assertEquals(1.5, config.temperatureFor(Question.Type.CHOICE, 7, null), 0.0);
         assertEquals(4.0, config.temperatureFor(Question.Type.CHOICE, 2, "zh"), 0.0);
@@ -129,10 +135,10 @@ final class AgentConfigTest {
 
     @Test
     @DisplayName("a language tag matches on its prefix, case-insensitively")
-    void languagePrefixMatching() {
-        AgentConfig config = AgentConfig.fromJson(
-                "{\"temperature\": [1.0, 1.0, 1.0],"
-                + " \"lang_temperatures\": {\"zh-Hans\": {\"temperature\": [3.0, 3.0, 3.0]}}}");
+    void languagePrefixMatching() throws IOException {
+        AgentConfig config = TinyCheckpoint.config(checkpoint,
+                "{\"temperature\": [1.0, 1.0, 1.0]}",
+                Map.of("zh-Hans", Map.of("temperature", List.of(3.0, 3.0, 3.0))));
         assertTrue(config.hasLanguageOverride("zh"));
         assertTrue(config.hasLanguageOverride("ZH-Hant"));
         assertTrue(config.hasLanguageOverride("zh-Hans"));
@@ -144,9 +150,9 @@ final class AgentConfigTest {
 
     @Test
     @DisplayName("a null language entry inherits the checkpoint's own temperatures")
-    void nullEntryInherits() {
-        AgentConfig config = AgentConfig.fromJson(
-                "{\"temperature\": [2.5, 1.0, 1.0], \"lang_temperatures\": {\"de\": null}}");
+    void nullEntryInherits() throws IOException {
+        AgentConfig config = TinyCheckpoint.config(checkpoint,
+                "{\"temperature\": [2.5, 1.0, 1.0]}", Collections.singletonMap("de", null));
         assertTrue(config.hasLanguageOverride("de"));
         assertEquals(2.5, config.temperatureFor(Question.Type.CHOICE, 2, "de"), 0.0);
     }
@@ -154,13 +160,29 @@ final class AgentConfigTest {
     @Test
     @DisplayName("a malformed language override is refused at load, not at the first request")
     void malformedOverrideRefused() {
-        assertThrows(IllegalArgumentException.class, () -> AgentConfig.fromJson(
-                "{\"temperature\": [1,1,1], \"lang_temperatures\": {\"de\": {\"temperature\": 2}}}"));
-        assertThrows(IllegalArgumentException.class, () -> AgentConfig.fromJson(
-                "{\"temperature\": [1,1,1], \"lang_temperatures\": {\"de\": \"nope\"}}"));
-        assertThrows(IllegalArgumentException.class, () -> AgentConfig.fromJson(
-                "{\"temperature\": [1,1,1],"
-                + " \"lang_temperatures\": {\"de\": {\"temperature_by_options\": 5}}}"));
+        for (Object table : new Object[] {
+                Map.of("temperature", 2), "nope", Map.of("temperature_by_options", 5)}) {
+            assertThrows(IllegalArgumentException.class, () -> TinyCheckpoint.config(checkpoint,
+                    "{\"temperature\": [1,1,1]}", Map.of("de", table)));
+        }
+    }
+
+    @Test
+    @DisplayName("a lang_temperatures key in the config is ignored, malformed or not")
+    void configKeyIsIgnored() throws IOException {
+        for (String table : new String[] {
+                "{\"de\": {\"temperature\": [3.0, 3.0, 3.0]}}",
+                "{\"de\": {\"temperature\": 2}}",
+                "{\"de\": \"nope\"}"}) {
+            String json = "{\"temperature\": [1.5, 1.5, 1.5], \"lang_temperatures\": " + table + "}";
+            for (AgentConfig config : new AgentConfig[] {
+                    AgentConfig.fromJson(json),
+                    AgentConfig.fromReader(new java.io.StringReader(json)),
+                    TinyCheckpoint.config(checkpoint, json, null)}) {
+                assertTrue(config.langTemperatures().isEmpty(), table);
+                assertEquals(1.5, config.temperatureFor(Question.Type.CHOICE, 7, "de"), 0.0);
+            }
+        }
     }
 
     @Test
@@ -196,7 +218,7 @@ final class AgentConfigTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static void checkLangTemperaturesCase(Map<String, Object> c) {
+    private void checkLangTemperaturesCase(Map<String, Object> c) {
         List<Object> baseList = (List<Object>) c.get("base_temperature");
         double[] base = new double[baseList.size()];
         for (int i = 0; i < base.length; i++) {
@@ -205,16 +227,17 @@ final class AgentConfigTest {
         Object raw = c.get("raw");
         boolean accepted = Boolean.TRUE.equals(c.get("accepted"));
 
-        Map<String, Object> document = new LinkedHashMap<>();
-        document.put("temperature", baseList);
-        document.put("lang_temperatures", raw);
-        String json = PythonJson.dumps(document);
+        String json = PythonJson.dumps(Map.of("temperature", baseList));
 
         if (!accepted) {
             assertEquals(c.get("error"), assertThrows(IllegalArgumentException.class,
                     () -> AgentConfig.resolveLangTemperatures(raw, base)).getMessage());
-            assertThrows(IllegalArgumentException.class,
-                    () -> AgentConfig.fromJson(json));
+            // Only a mapping can be passed at open; the type rules out any other shape.
+            if (raw instanceof Map) {
+                assertEquals(c.get("error"), assertThrows(IllegalArgumentException.class,
+                        () -> TinyCheckpoint.config(checkpoint, json,
+                                (Map<String, Object>) raw)).getMessage());
+            }
             return;
         }
 
@@ -240,8 +263,14 @@ final class AgentConfigTest {
                         actualLang.byOptions().get(opt.getKey()), 0.0, opt.getKey());
             }
         }
-        // Also verify round-tripping through AgentConfig.fromJson accepts the same document.
-        AgentConfig config = AgentConfig.fromJson(json);
+        // Also verify that loading a checkpoint with the same argument accepts it.
+        AgentConfig config;
+        try {
+            config = TinyCheckpoint.config(checkpoint, json,
+                    raw instanceof Map ? (Map<String, Object>) raw : null);
+        } catch (IOException failed) {
+            throw new UncheckedIOException(failed);
+        }
         for (String lang : want.keySet()) {
             assertTrue(config.hasLanguageOverride(lang), "override loaded for " + lang);
         }
@@ -310,7 +339,7 @@ final class AgentConfigTest {
     }
 
     @TestFactory
-    @DisplayName("an override at open replaces the config's lang_temperatures, as ONNXAgent's")
+    @DisplayName("only the argument at open sets overrides, as ONNXAgent's")
     @SuppressWarnings("unchecked")
     List<DynamicTest> overrideAtOpenMatchesPython(@TempDir Path root) {
         List<DynamicTest> tests = new ArrayList<>();

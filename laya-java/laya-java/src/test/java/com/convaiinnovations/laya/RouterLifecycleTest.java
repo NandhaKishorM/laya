@@ -552,14 +552,17 @@ final class RouterLifecycleTest {
         TinyCheckpoint.write(root, 64, 32);
         Files.writeString(root.resolve("rl_agent_config.json"),
                 "{\"max_len\": 64, \"head_max_len\": 32,"
-                + " \"temperature\": [1.0, 1.0, 1.0], \"temperature_by_options\": {},"
-                + " \"lang_temperatures\": {\"pt\": {\"temperature\": [1.0, 1.0, 2.0]}}}",
+                + " \"temperature\": [1.0, 1.0, 1.0], \"temperature_by_options\": {}}",
                 StandardCharsets.UTF_8);
+
+        Map<String, Object> overrides =
+                Map.of("pt", Map.of("temperature", List.of(1.0, 1.0, 2.0)));
 
         String portuguese = "Você pode me mandar a nota fiscal do pedido que eu fiz ontem?";
         double withoutLanguage;
         double withPortuguese;
-        try (Agent direct = TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession())) {
+        try (Agent direct = TinyCheckpoint.agent(
+                root, new TinyCheckpoint.RecordingSession(), overrides)) {
             withoutLanguage = noulOf(direct.predict(portuguese, oneQuestion(), null));
             withPortuguese = noulOf(direct.predict(portuguese, oneQuestion(), "pt"));
         }
@@ -568,7 +571,7 @@ final class RouterLifecycleTest {
                 + " below cannot tell whether the router passed it");
 
         Router.AgentFactory factory = checkpoint ->
-                TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession());
+                TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession(), overrides);
         try (Router router = Router.builder().agents(factory).maxLoaded(3).build()) {
             Router.RouteDecision decided = router.route(portuguese);
             assertEquals(Checkpoint.MULTILINGUAL, decided.model());

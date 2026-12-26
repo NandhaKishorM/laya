@@ -121,7 +121,8 @@ that checkpoint and option count. The shipped checkpoints are over-confident.
 
 `Agent.open(modelDir, graphDir, threads, null, Map.of("de", Map.of("temperature",
 List.of(1.0, 1.4, 2.0))))` sets the overrides a call's language selects, Python's
-`lang_temperatures`. A non-null map replaces the config's own table. `Metrics` holds Python's
+`lang_temperatures`. This argument is the only source of overrides: a `lang_temperatures` key in
+`rl_agent_config.json` is ignored, as in Python. `Metrics` holds Python's
 `ece_score` (`eceScore`), `confidence_from_probs` (`confidenceFromProbs`) and `QTYPES`.
 
 ## Usage, and what was silently dropped

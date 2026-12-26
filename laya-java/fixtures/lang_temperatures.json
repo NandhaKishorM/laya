@@ -814,6 +814,18 @@
         }
       },
       "error": "Language override 'fr' temperature must be a list of 3 floats, got [1.0]"
+    },
+    {
+      "id": "key-ignored",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": [3.0, 3.0, 3.0]}}}",
+      "argument": null,
+      "resolved": {}
+    },
+    {
+      "id": "broken-key-ignored",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": 2}}}",
+      "argument": null,
+      "resolved": {}
     }
   ]
 }

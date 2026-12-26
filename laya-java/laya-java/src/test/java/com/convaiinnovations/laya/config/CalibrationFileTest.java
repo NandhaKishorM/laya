@@ -316,10 +316,10 @@ final class CalibrationFileTest {
 
     @Test
     @DisplayName("Decoder bins answerConfidence on the unrounded value and skips under language override")
-    void decoderAppliesBinningAndSkipsOnLanguageOverride() {
-        AgentConfig base = AgentConfig.fromJson(
-                "{\"temperature\": [1.0, 1.0, 1.0],"
-                + " \"lang_temperatures\": {\"de\": {\"temperature\": [2.0, 2.0, 2.0]}}}");
+    void decoderAppliesBinningAndSkipsOnLanguageOverride(@TempDir Path tempDir)
+            throws IOException {
+        AgentConfig base = TinyCheckpoint.config(tempDir, "{\"temperature\": [1.0, 1.0, 1.0]}",
+                Map.of("de", Map.of("temperature", List.of(2.0, 2.0, 2.0))));
         CalibrationFile.Payload cal = CalibrationFile.fromJson(
                 "{\"temperature\": [1.0, 1.0, 1.0],"
                 + " \"binning_map\": {"
@@ -404,8 +404,7 @@ final class CalibrationFileTest {
         Files.writeString(tempDir.resolve("rl_agent_config.json"),
                 "{\"max_len\": 256, \"head_max_len\": 128,"
                 + " \"temperature\": [1.0, 1.0, 1.0],"
-                + " \"temperature_by_options\": {},"
-                + " \"lang_temperatures\": {\"de\": {\"temperature\": [2.0, 2.0, 2.0]}}}",
+                + " \"temperature_by_options\": {}}",
                 StandardCharsets.UTF_8);
 
         InferenceSession fixedLogits = new InferenceSession() {
@@ -441,7 +440,9 @@ final class CalibrationFileTest {
 
         Map<String, Question> questions = Map.of("urgent", Question.noul("Is it urgent?"));
         try (Agent agent = Agent.using(Tokenizer.fromModelDirectory(tempDir),
-                AgentConfig.fromModelDirectory(tempDir), fixedLogits)) {
+                AgentConfig.fromModelDirectory(tempDir,
+                        Map.of("de", Map.of("temperature", List.of(2.0, 2.0, 2.0)))),
+                fixedLogits)) {
             Prediction before = agent.predict("hello", questions);
             assertEquals(0.8, before.answer("urgent").answerConfidence(), 1e-4);
 

@@ -2378,6 +2378,8 @@ def _lang_temperatures_at_open():
         ("inherits", base, {"de": None}),
         ("broken-table-unread", broken_table, {"fr": {}}),
         ("refused", base, {"fr": {"temperature": [1.0]}}),
+        ("key-ignored", with_table, None),
+        ("broken-key-ignored", broken_table, None),
     ]
     cases = []
     with tempfile.TemporaryDirectory() as root:

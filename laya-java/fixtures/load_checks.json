@@ -1,0 +1,127 @@
+{
+  "cases": [
+    {
+      "id": "layout-absent",
+      "config": "{}",
+      "error": null,
+      "warnings": []
+    },
+    {
+      "id": "layout-sequential",
+      "config": "{\"option_layout\": \"sequential\"}",
+      "error": null,
+      "warnings": []
+    },
+    {
+      "id": "layout-parallel",
+      "config": "{\"option_layout\": \"parallel\"}",
+      "error": "option_layout='parallel' is not supported by the ONNX runtime; load this checkpoint with laya.Agent",
+      "warnings": []
+    },
+    {
+      "id": "layout-capitalised",
+      "config": "{\"option_layout\": \"Parallel\"}",
+      "error": "option_layout must be one of sequential, parallel, got 'Parallel'",
+      "warnings": []
+    },
+    {
+      "id": "layout-misspelled",
+      "config": "{\"option_layout\": \"paralel\"}",
+      "error": "option_layout must be one of sequential, parallel, got 'paralel'",
+      "warnings": []
+    },
+    {
+      "id": "layout-padded",
+      "config": "{\"option_layout\": \" sequential\"}",
+      "error": "option_layout must be one of sequential, parallel, got ' sequential'",
+      "warnings": []
+    },
+    {
+      "id": "layout-empty",
+      "config": "{\"option_layout\": \"\"}",
+      "error": "option_layout must be one of sequential, parallel, got ''",
+      "warnings": []
+    },
+    {
+      "id": "layout-quote",
+      "config": "{\"option_layout\": \"it's\"}",
+      "error": "option_layout must be one of sequential, parallel, got \"it's\"",
+      "warnings": []
+    },
+    {
+      "id": "layout-null",
+      "config": "{\"option_layout\": null}",
+      "error": "option_layout must be one of sequential, parallel, got None",
+      "warnings": []
+    },
+    {
+      "id": "layout-true",
+      "config": "{\"option_layout\": true}",
+      "error": "option_layout must be one of sequential, parallel, got True",
+      "warnings": []
+    },
+    {
+      "id": "layout-int",
+      "config": "{\"option_layout\": 1}",
+      "error": "option_layout must be one of sequential, parallel, got 1",
+      "warnings": []
+    },
+    {
+      "id": "layout-float",
+      "config": "{\"option_layout\": 1e+20}",
+      "error": "option_layout must be one of sequential, parallel, got 1e+20",
+      "warnings": []
+    },
+    {
+      "id": "layout-list",
+      "config": "{\"option_layout\": [\"parallel\", null]}",
+      "error": "option_layout must be one of sequential, parallel, got ['parallel', None]",
+      "warnings": []
+    },
+    {
+      "id": "layout-mapping",
+      "config": "{\"option_layout\": {\"a\": 1.5}}",
+      "error": "option_layout must be one of sequential, parallel, got {'a': 1.5}",
+      "warnings": []
+    },
+    {
+      "id": "layout-before-temperature",
+      "config": "{\"option_layout\": \"parallel\", \"temperature\": [1.0]}",
+      "error": "option_layout='parallel' is not supported by the ONNX runtime; load this checkpoint with laya.Agent",
+      "warnings": []
+    },
+    {
+      "id": "buckets-reachable",
+      "config": "{\"temperature_by_options\": {\"choice:2\": 1.5, \"noul:11+\": 2.0}}",
+      "error": null,
+      "warnings": []
+    },
+    {
+      "id": "buckets-checkpoint",
+      "config": "{\"temperature_by_options\": {\"choise:3-5\": 1.5, \"\": 1.0, \"choice:2\": 1.0, \"it's\": 99, \"Score:2\": 1.0, \"\\ud83d\\ude00\": 1.0, \"\\uff5a\": 1.0}}",
+      "error": null,
+      "warnings": [
+        "laya: this checkpoint has temperature_by_options key(s) no question can ask for: '', 'Score:2', 'choise:3-5', \"it's\", 'ｚ', '😀'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+      ]
+    },
+    {
+      "id": "buckets-languages",
+      "config": "{\"temperature_by_options\": {\"a:2\": 1.0}, \"lang_temperatures\": {\"zh-Hans\": {\"temperature_by_options\": {\"z:2\": 1.0, \"b:2\": true}}, \"de\": {\"temperature_by_options\": {\"choice:2\": 1.0}}, \"it's\": {\"temperature\": [1, 1, 1], \"temperature_by_options\": {\"c:2\": 1.0}}}}",
+      "error": null,
+      "warnings": [
+        "laya: this checkpoint has temperature_by_options key(s) no question can ask for: 'a:2'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+        "laya: language override 'zh-Hans' has temperature_by_options key(s) no question can ask for: 'b:2', 'z:2'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+        "laya: language override \"it's\" has temperature_by_options key(s) no question can ask for: 'c:2'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+      ]
+    },
+    {
+      "id": "buckets-before-language-error",
+      "config": "{\"temperature_by_options\": {\"a:2\": 1.0}, \"lang_temperatures\": {\"de\": {\"temperature_by_options\": {\"b:2\": 1.0}}, \"fr\": {\"temperature\": 2, \"temperature_by_options\": {\"c:2\": 1.0}}}}",
+      "error": "Language override 'fr' temperature must be a list of 3 floats, got 2",
+      "warnings": [
+        "laya: this checkpoint has temperature_by_options key(s) no question can ask for: 'a:2'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+        "laya: language override 'de' has temperature_by_options key(s) no question can ask for: 'b:2'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+      ]
+    }
+  ]
+}

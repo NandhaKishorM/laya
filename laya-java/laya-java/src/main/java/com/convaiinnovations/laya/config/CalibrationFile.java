@@ -1,6 +1,5 @@
 package com.convaiinnovations.laya.config;
 
-import com.convaiinnovations.laya.Question;
 import com.convaiinnovations.laya.json.Json;
 import com.convaiinnovations.laya.json.PythonJson;
 import com.convaiinnovations.laya.lang.UnicodeTables;
@@ -13,14 +12,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -52,8 +49,6 @@ public final class CalibrationFile {
     private static final Pattern FLOAT_SHAPE = Pattern.compile(
             "^[+-]?(?:(?:[0-9]+(?:_[0-9]+)*)(?:\\.(?:[0-9]+(?:_[0-9]+)*)?)?"
             + "|\\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?$");
-
-    private static final Set<String> TEMP_BUCKETS = buildTempBuckets();
 
     private CalibrationFile() {
     }
@@ -173,7 +168,11 @@ public final class CalibrationFile {
                     clampTemperature(entry.getValue()));
         }
 
-        warnUnreachableBuckets(appliedByOptions.keySet(), warnings);
+        String unreachable = TemperatureBuckets.unreachableWarning(
+                appliedByOptions.keySet(), "this calibration JSON");
+        if (unreachable != null) {
+            warnings.add(unreachable);
+        }
 
         List<String> rejected = new ArrayList<>();
         for (int i = 0; i < temperature.size(); i++) {
@@ -399,40 +398,6 @@ public final class CalibrationFile {
         }
         Double value = tryConvertPythonFloat(raw);
         return value == null || value != applied;
-    }
-
-    private static void warnUnreachableBuckets(Set<String> keys, List<String> warnings) {
-        TreeSet<String> unknown = new TreeSet<>();
-        for (String key : keys) {
-            if (!TEMP_BUCKETS.contains(key)) {
-                unknown.add(key);
-            }
-        }
-        if (!unknown.isEmpty()) {
-            StringBuilder joined = new StringBuilder();
-            boolean first = true;
-            for (String key : unknown) {
-                if (!first) {
-                    joined.append(", ");
-                }
-                first = false;
-                joined.append(PythonJson.repr(key));
-            }
-            warnings.add("laya: this calibration JSON has temperature_by_options key(s) no "
-                    + "question can ask for: " + joined + "; these entries never apply. A bucket "
-                    + "is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).");
-        }
-    }
-
-    private static Set<String> buildTempBuckets() {
-        Set<String> buckets = new HashSet<>();
-        int[] counts = {2, 3, 6, 11};
-        for (Question.Type type : Question.Type.values()) {
-            for (int count : counts) {
-                buckets.add(AgentConfig.temperatureBucket(type, count));
-            }
-        }
-        return Set.copyOf(buckets);
     }
 
     // ------------------------------------------------------------------ Python conversions & repr

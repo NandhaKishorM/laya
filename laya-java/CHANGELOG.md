@@ -25,6 +25,10 @@ see [Installing](README.md#installing).
 - `Agent`: `predict` and `predictBatch` over an exported ONNX checkpoint, with every question for
   a state answered in one batched forward pass. Typed answers — `Answer.Choice`, `Answer.Score`,
   `Answer.Noul` — as a sealed interface, so a choice is not a score at the API boundary.
+- Loading a checkpoint (`Agent.open`, `AgentConfig.fromModelDirectory`) refuses an
+  `option_layout` other than `"sequential"` or absent, with the Python ONNX runtime's messages, and
+  warns about `temperature_by_options` keys no question can ask for, in the checkpoint's table and
+  in each `lang_temperatures` table. `AgentConfig.fromJson` and `fromReader` parse any layout.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
 - `Usage` and truncation reporting, including which question is blamed for a truncation, and
   `confidence` alongside `answerConfidence`.

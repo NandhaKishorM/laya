@@ -210,6 +210,7 @@ class Shield:
         self.usual = 0.0  # how many of those a quiet ten minutes has
         self.usual_at = 0.0
         self._lock, self._key, self._path = threading.RLock(), secrets.token_bytes(32), state_path
+        self._save_lock = threading.Lock()  # one save at a time: they share the same ".part" files
         if state_path and os.path.exists(state_path):
             self._load(state_path)
 
@@ -644,10 +645,21 @@ class Shield:
     # ------------------------------------------------------------------ keeping it
 
     def save(self, path: Optional[str] = None) -> None:
-        """Accounts, devices and payees as fingerprints, with amounts and times. The key is kept in a file of its own."""
+        """Accounts, devices and payees as fingerprints, with amounts and times. The key is kept in a file of its own.
+
+        Saves are serialised: two of them at once (the periodic save in `laya-serve` and the
+        one at shutdown, say) write the same ``.part`` files, so one replaced the other's
+        half-written file away and the other raised ``FileNotFoundError`` -- and the save
+        that was meant to keep what was learned was the one that was lost. Checks are not
+        held up by this lock; they only wait for the small steps below.
+        """
         path = path or self._path
         if not path:
             return
+        with self._save_lock:
+            self._save(path)
+
+    def _save(self, path: str) -> None:
 
         # In small steps, so that a check never waits for the whole file. Each entry is whole in itself.
         def rows(box: Any, row: Any) -> str:

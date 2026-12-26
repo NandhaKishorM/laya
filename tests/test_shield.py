@@ -338,6 +338,31 @@ def test_checks_go_on_while_it_saves(tmp_path):
     assert len(Shield(state_path=path).accounts) >= 3000
 
 
+def test_saves_at_the_same_time_do_not_lose_each_other(tmp_path):
+    # laya-serve saves once a minute from a thread and again at shutdown, so two saves can
+    # overlap. They used to write the same ".part" files: one replaced the other's file
+    # away and the other raised FileNotFoundError, losing that save.
+    f, path = Shield(), str(tmp_path / "s.json")
+    for i in range(3000):
+        f.check(Event("login", account=f"c{i}", device=f"d{i}", ok=True), now=T + i)
+    errors = []
+
+    def save_many():
+        for _ in range(20):
+            try:
+                f.save(path)
+            except Exception as exc:  # noqa: BLE001 - the assertion below names it
+                errors.append(exc)
+
+    writers = [threading.Thread(target=save_many) for _ in range(4)]
+    for w in writers:
+        w.start()
+    for w in writers:
+        w.join()
+    assert errors == []
+    assert len(Shield(state_path=path).accounts) == 3000
+
+
 def test_it_needs_no_model_and_no_torch():
     code = (
         "import sys\nfrom laya.shield import Shield, Event\nimport laya\nassert laya.Shield is Shield\n"

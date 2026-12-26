@@ -57,7 +57,8 @@ public sealed partial class LayaRouter
     /// A name within one edit of a built-in one is still registered, with a warning (through <see cref="System.Diagnostics.Trace"/>, once per call
     /// site) that names both and leaves the built-in unchanged. A nested <c>LAYA_SHA256_DIGESTS</c> entry for the name is picked up here.
     /// A refused call leaves the router as it was. Registering an existing name replaces its source and, when the source differs,
-    /// unloads the resident checkpoint (waiting for a build of it in flight) and fires <see cref="ILayaHook.OnEvict"/>; the same source keeps it.
+    /// unloads the resident checkpoint and fires <see cref="ILayaHook.OnEvict"/>; the same source keeps it. A build of the old source in
+    /// flight is waited for, answers only the callers already waiting for it, and is never cached; a later load builds the new source.
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// The name is invalid (Python's <c>ValueError</c>, in its order: the name pattern, <c>auto</c>, <c>vega</c>), or the source is not
@@ -80,7 +81,8 @@ public sealed partial class LayaRouter
     private string RegisterCore(string name, object? source, string? description)
     {
         string key;
-        bool replaced;
+        ManualResetEventSlim? pending;
+        List<string> freed;
         lock (_lock)
         {
             ThrowIfDisposed();
@@ -111,21 +113,33 @@ public sealed partial class LayaRouter
                 else _descriptions.Remove(key);
                 throw;
             }
-            replaced = hadModel && !Equals(oldSource, _models[key]);
+            if (!hadModel || Equals(oldSource, _models[key])) return key;
+            (pending, freed) = Retire(key);
         }
-        if (replaced)
-        {
-            // Outside the lock, waiting for a build of the old source.
-            var freed = UnloadKey(key);
-            DispatchLifecycle(HookEvent.Evict, freed);
-        }
+        if (pending is not null) AwaitBuild(pending);   // outside the lock, for a build of the old source
+        DispatchLifecycle(HookEvent.Evict, freed);
         return key;
+    }
+
+    // Must be called with _lock held. Python's _retire_locked (router.py:1038): detaches the resident checkpoint before the
+    // name can be reused, and marks a pending build so it never publishes into the replacement's cache. The build stays in
+    // _loading for Unload() to see. Returns what to wait for and what was detached.
+    private (ManualResetEventSlim? Pending, List<string> Freed) Retire(string key)
+    {
+        ManualResetEventSlim? pending = null;
+        if (_loading.TryGetValue(key, out var build) && !build.Retired)
+        {
+            build.Retired = true;
+            pending = build.Done;
+        }
+        return (pending, Drop(key));
     }
 
     /// <summary>
     /// Remove a registered checkpoint: its source, description, revision and digest entries, and the resident checkpoint (Python's
-    /// <c>Router.unregister</c>). A build of it in flight is waited for first, and a request that already holds the checkpoint finishes;
-    /// a request that names it afterwards gets the unknown-model error. Fires <see cref="ILayaHook.OnEvict"/> when it freed one.
+    /// <c>Router.unregister</c>). The name is gone at once: a request that names it afterwards gets the unknown-model error. A build
+    /// of it in flight is waited for; its callers get the checkpoint they asked for, which is never cached. Fires
+    /// <see cref="ILayaHook.OnEvict"/> when it freed a resident checkpoint.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// The name is unknown, or a built-in checkpoint (re-point it with <see cref="Register(string, CheckpointSource?, string?)"/>, it cannot be removed), or this
@@ -133,25 +147,23 @@ public sealed partial class LayaRouter
     /// </exception>
     public void Unregister(string name)
     {
-        var key = Resolve(name);
-        if (IsBuiltIn(key))
-            throw new ArgumentException($"{PythonStr.Repr(key)} is a built-in checkpoint and cannot be unregistered");
-        if (key == DefaultName)
-            throw new ArgumentException(
-                $"{PythonStr.Repr(key)} is this Router's default checkpoint; set another default before unregistering it");
+        ManualResetEventSlim? pending;
+        List<string> freed;
         lock (_lock)
         {
+            var key = Resolve(name);
+            if (IsBuiltIn(key))
+                throw new ArgumentException($"{PythonStr.Repr(key)} is a built-in checkpoint and cannot be unregistered");
+            if (key == DefaultName)
+                throw new ArgumentException(
+                    $"{PythonStr.Repr(key)} is this Router's default checkpoint; set another default before unregistering it");
             ThrowIfDisposed();
-            RemoveModel(key);   // first, so no new load can start a build of it
-        }
-        var freed = UnloadKey(key);   // waits for a build that had already read its source
-        lock (_lock)
-        {
+            RemoveModel(key);
             _descriptions.Remove(key);
             _pins.Remove(key);
-            if (_slots.Remove(key, out var slot)) RetireOrDispose(slot);
-            _order.Remove(key);
+            (pending, freed) = Retire(key);
         }
+        if (pending is not null) AwaitBuild(pending);
         DispatchLifecycle(HookEvent.Evict, freed);
     }
 

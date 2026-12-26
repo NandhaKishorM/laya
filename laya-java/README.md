@@ -117,6 +117,13 @@ The calibration guarantee on `answerConfidence` is conditional, and the conditio
 default: it holds only after the temperatures have been fitted and validated on held-out data for
 that checkpoint and option count. The shipped checkpoints are over-confident.
 
+### Per-language temperatures
+
+`Agent.open(modelDir, graphDir, threads, null, Map.of("de", Map.of("temperature",
+List.of(1.0, 1.4, 2.0))))` sets the overrides a call's language selects, Python's
+`lang_temperatures`. A non-null map replaces the config's own table. `Metrics` holds Python's
+`ece_score` (`eceScore`), `confidence_from_probs` (`confidenceFromProbs`) and `QTYPES`.
+
 ## Usage, and what was silently dropped
 
 A state longer than the room left after the question's head is truncated **without an error**, and a
@@ -215,7 +222,11 @@ checkpoint those sharing a question schema and token budget share `Agent.predict
 Results come back in request order and match per-request `predict` within 1e-4 (padding in a
 shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
-`(s, q) -> router.predictBatch(s, q, options)` as the runner.
+`(s, q) -> router.predictBatch(s, q, options)` as the runner, or use `Router.decideBatch`.
+
+Every `Router` result says where it was routed: `Prediction.routing()`,
+`LongPrediction.routing()` and `Decision.routing()` hold the `RouteDecision`, and are empty from an
+`Agent`. An end hook that rebuilds a prediction passes `routing()` on to keep it.
 
 `routeBatch` makes the same decisions without loading a checkpoint, running `onRoute` once per
 request. With `explain` set, on it or on `route`, a decision that came from detection says why:
@@ -445,6 +456,10 @@ batched call, in input order.
 `Decisions.questions(schema)` and `Decisions.answersToJson(answers, schema)` are the two halves on
 their own, for a caller that runs the model itself.
 
+On a router, `router.decide(ticket, schema, Router.RouteOptions.none().model("english"))` and
+`decideBatch` take the routing arguments; their longer forms also take explicit questions, a
+`MinConfidence`, a `HookCall` and the token budgets.
+
 There is no pydantic on the JVM, so only the JSON-schema path is ported; mapping Java records
 would be a new design rather than a port.
 
@@ -622,6 +637,10 @@ because that inner call dispatches the same hook again.
 
 `ctx.maxLen` / `ctx.headMaxLen` set by a router-level start hook apply on `predict` and
 `predictBatch`. They do not reach a `predictLong` scan, which is sized by `window`.
+
+The same budgets can be given for one call: `agent.predict(state, questions, lang, null, null,
+768, 256)`, the longer `predictBatch`, and `router.predict(state, questions, options, null, null,
+768, 256)`. A budget that leaves no room for a question's options is refused.
 
 ```java
 router.hooks().addHook(new Hook() {

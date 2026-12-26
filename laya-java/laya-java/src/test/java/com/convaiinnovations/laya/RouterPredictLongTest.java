@@ -24,6 +24,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -124,7 +125,9 @@ class RouterPredictLongTest {
             LongPrediction scan = router.predictLong(LONG, questions());
             Router.RouteDecision decision = router.route(LONG, questions());
             String language = decision.detection().language();
-            assertEquals(agent.predictLong(LONG, questions(), null, null, language, 0), scan);
+            assertEquals(agent.predictLong(LONG, questions(), null, null, language, 0),
+                    bare(scan));
+            assertEquals(Optional.of(decision), scan.routing());
             assertTrue(scan.usage().windows() > 1, scan.usage().toString());
             assertEquals(scan.usage().windows(), scan.window("urgent").orElseThrow().count());
             assertTrue(sessions.containsKey(decision.model()), "scanned where predict routes");
@@ -138,7 +141,7 @@ class RouterPredictLongTest {
         try (Router router = router(); Agent agent = reference()) {
             LongPrediction scan = router.predictLong(LONG, questions(),
                     Router.RouteOptions.none().model("english"), 20, 10, "auto", 2);
-            assertEquals(agent.predictLong(LONG, questions(), 20, 10, null, 2), scan);
+            assertEquals(agent.predictLong(LONG, questions(), 20, 10, null, 2), bare(scan));
             assertTrue(sessions.get(Checkpoint.ENGLISH).batches.stream()
                     .allMatch(batch -> batch.rows() <= 2 * questions().size()));
             assertEquals(scan, router.predictLong(router.route(LONG, questions(),
@@ -153,11 +156,12 @@ class RouterPredictLongTest {
         try (Router router = router(); Agent agent = reference()) {
             LongPrediction detected = router.predictLong(FRENCH, questions());
             assertEquals("fr", router.route(FRENCH, questions()).detection().language());
-            assertEquals(agent.predictLong(FRENCH, questions(), null, null, "fr", 0), detected);
-            assertNotEquals(agent.predictLong(FRENCH, questions()), detected);
-            assertEquals(agent.predictLong(FRENCH, questions()), router.predictLong(FRENCH,
+            assertEquals(agent.predictLong(FRENCH, questions(), null, null, "fr", 0),
+                    bare(detected));
+            assertNotEquals(agent.predictLong(FRENCH, questions()), bare(detected));
+            assertEquals(agent.predictLong(FRENCH, questions()), bare(router.predictLong(FRENCH,
                     questions(), Router.RouteOptions.none().lang("en")
-                            .model("multilingual")));
+                            .model("multilingual"))));
         }
     }
 
@@ -217,8 +221,8 @@ class RouterPredictLongTest {
                 ctx.maxLen(8);
             }));
             assertEquals(agent.predictLong(rewritten, other, null, null, "en", 0),
-                    router.predictLong(LONG, questions(),
-                            Router.RouteOptions.none().lang("en")));
+                    bare(router.predictLong(LONG, questions(),
+                            Router.RouteOptions.none().lang("en"))));
         }
     }
 
@@ -242,6 +246,12 @@ class RouterPredictLongTest {
         }
     }
 
+    /** A routed scan without its routing block, as an agent returns one. */
+    private static LongPrediction bare(LongPrediction scan) {
+        return new LongPrediction(scan.model(), scan.answers(), scan.usage(),
+                scan.reliability());
+    }
+
     private static Usage copy(Usage usage, boolean truncated) {
         return new Usage(usage.inputTokens(), usage.outputTokens(), usage.stateTokens(),
                 usage.stateTokensDropped(), truncated, usage.truncatedQuestions(),
@@ -252,7 +262,8 @@ class RouterPredictLongTest {
         return Hooks.onPredictEnd(ctx -> {
             Prediction seen = ctx.results().get(0);
             ctx.results(List.of(new Prediction(seen.model(), seen.answers(),
-                    copy(seen.usage(), flip != seen.usage().truncated()))));
+                    copy(seen.usage(), flip != seen.usage().truncated()), Map.of(),
+                    Optional.empty(), seen.routing())));
         });
     }
 

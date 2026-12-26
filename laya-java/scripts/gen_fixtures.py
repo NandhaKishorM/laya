@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import threading
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2265,6 +2266,8 @@ def lang_temperatures():
     (`None`, `False`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) resolves to an empty map while any
     truthy non-mapping (`[1]`, `"x"`, `1`, `1.5`, `True`) is refused with `ValueError`.
     """
+    import warnings
+
     from laya.common import resolve_lang_temperatures
 
     base_temperature = [1.5, 2.0, 2.5]
@@ -2324,19 +2327,75 @@ def lang_temperatures():
                 "choice:11+": "\u001c2.5",
             },
         }}),
+        ("entry-list", {"de": [1.0]}),
+        ("entry-string", {"zh-Hans": "nope"}),
+        ("entry-int", {"de": 1}),
+        ("entry-float", {"it's": 1.5}),
+        ("entry-bool", {"de": True}),
+        ("temperature-int", {"de": {"temperature": 2}}),
+        ("temperature-string", {"de": {"temperature": "123"}}),
+        ("temperature-short", {"de": {"temperature": [1.0, 2.5]}}),
+        ("temperature-mapping", {"de": {"temperature": {"a": None, "b": True}}}),
+        ("rejected-values", {"de-AT": {"temperature": [True, 99, 0.01],
+                                       "temperature_by_options": {"choice:2": None, "noul:2": [2],
+                                                                  "score:2": 1.25, "x:2": 7.5}}}),
+        ("rejected-inherited", {"de": {"temperature_by_options": {"choice:2": False}}}),
     ]
 
     cases = []
     for cid, raw in inputs:
         entry = {"id": cid, "base_temperature": base_temperature, "raw": raw}
-        try:
-            entry["resolved"] = resolve_lang_temperatures(raw, base_temperature)
-            entry["accepted"] = True
-        except ValueError as exc:
-            entry["accepted"] = False
-            entry["error"] = str(exc)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                entry["resolved"] = resolve_lang_temperatures(raw, base_temperature)
+                entry["accepted"] = True
+            except ValueError as exc:
+                entry["accepted"] = False
+                entry["error"] = str(exc)
+        entry["warnings"] = [str(w.message) for w in caught]
         cases.append(entry)
-    return {"cases": cases}
+    return {"cases": cases, "at_open": _lang_temperatures_at_open()}
+
+
+def _lang_temperatures_at_open():
+    """`ONNXAgent(lang_temperatures=...)`: the argument is the only source of overrides, so a
+    `lang_temperatures` key in the checkpoint's config is not read at all."""
+    import tempfile
+    from unittest import mock
+
+    import onnxruntime
+    from transformers import AutoTokenizer
+
+    from laya.onnx_agent import ONNXAgent
+
+    base = {"temperature": [1.5, 2.0, 2.5]}
+    with_table = dict(base, lang_temperatures={"de": {"temperature": [3.0, 3.0, 3.0]}})
+    broken_table = dict(base, lang_temperatures={"de": {"temperature": 2}})
+    inputs = [
+        ("replaces", with_table, {"fr-CA": {"temperature": [2.0, 2.0, 2.0]}}),
+        ("empty-clears", with_table, {}),
+        ("inherits", base, {"de": None}),
+        ("broken-table-unread", broken_table, {"fr": {}}),
+        ("refused", base, {"fr": {"temperature": [1.0]}}),
+    ]
+    cases = []
+    with tempfile.TemporaryDirectory() as root:
+        graph = os.path.join(root, "laya.onnx")
+        open(graph, "wb").close()
+        for cid, config, argument in inputs:
+            with open(os.path.join(root, "rl_agent_config.json"), "w", encoding="utf-8") as handle:
+                json.dump(config, handle)
+            entry = {"id": cid, "config": json.dumps(config), "argument": argument}
+            with mock.patch.object(onnxruntime, "InferenceSession"), \
+                    mock.patch.object(AutoTokenizer, "from_pretrained"):
+                try:
+                    agent = ONNXAgent(root, onnx_path=graph, lang_temperatures=argument)
+                    entry["resolved"] = agent.lang_temperatures
+                except ValueError as exc:
+                    entry["error"] = str(exc)
+            cases.append(entry)
+    return cases
 
 
 # Strings `repr` is asked for, chosen for the rule each one exercises rather than for realism:
@@ -2387,7 +2446,8 @@ def load_checks():
 
     The real constructor runs over a config-only directory, with the graph session and the
     tokenizer stubbed out, so the texts and their order are the constructor's own. Only the
-    unreachable-bucket warnings are recorded: the ports print no clamp warning at load.
+    unreachable-bucket and language-override warnings are recorded: the ports print no warning
+    for the checkpoint's own clamped temperatures.
     """
     import tempfile
     import warnings
@@ -2447,7 +2507,8 @@ def load_checks():
                 except ValueError as exc:
                     entry["error"] = str(exc)
             entry["warnings"] = [str(w.message) for w in caught
-                                 if "no question can ask for" in str(w.message)]
+                                 if "no question can ask for" in str(w.message)
+                                 or "language override" in str(w.message)]
             cases.append(entry)
     return {"cases": cases}
 
@@ -6568,6 +6629,219 @@ def option_stability():
     }
 
 
+class _ByteTokenizer(object):
+    """The Java tests' `TinyCheckpoint` tokenizer: one id per UTF-8 byte, no merges."""
+
+    mask_token = "[MASK]"
+    cls_token_id, sep_token_id, mask_token_id, pad_token_id = 243, 244, 245, 246
+
+    def __init__(self):
+        reachable = [b for b in range(256) if b not in (0xC0, 0xC1) and b < 0xF5]
+        self.ids = {b: i for i, b in enumerate(reachable)}
+
+    def __call__(self, text, add_special_tokens=False, truncation=False, max_length=None):
+        ids = [self.ids[b] for b in text.encode("utf-8")]
+        return {"input_ids": ids[:max_length] if truncation else ids}
+
+
+def token_budgets():
+    """`ONNXAgent.system_one(max_len=, head_max_len=)`: the rows the graph is handed, the usage
+    and the refusals, over a byte tokenizer and a session that returns zeros."""
+    import numpy as np
+
+    from laya.onnx_agent import ONNXAgent
+
+    rows = []
+
+    class Session(object):
+        def run(self, names, feeds):
+            for ids, mask, marks, live in zip(feeds["input_ids"], feeds["attention_mask"],
+                                              feeds["marker_pos"], feeds["marker_mask"]):
+                rows.append({"ids": [int(i) for i, m in zip(ids, mask) if m],
+                             "markers": [int(p) for p, m in zip(marks, live) if m]})
+            count, width = feeds["marker_pos"].shape
+            return [np.zeros((count, width), dtype=np.float32),
+                    np.zeros((count, 2), dtype=np.float32)]
+
+    agent = ONNXAgent.__new__(ONNXAgent)
+    agent.tok = _ByteTokenizer()
+    agent.cfg = {"max_len": 160, "head_max_len": 96}
+    agent.session = Session()
+    agent.temperature = [1.0, 1.0, 1.0]
+    agent.temperature_by_options = {}
+    agent.lang_temperatures = {}
+    agent.hooks = []
+    agent._hooks_mutex = threading.Lock()
+
+    questions = {
+        "route": {"type": "choice", "instructions": "Which team should take this?",
+                  "criteria": {"billing": "refunds and invoices", "support": "login problems"}},
+        "urgent": {"type": "noul", "instructions": "Is this urgent?"},
+    }
+    states = {
+        "text": " ".join("word%02d" % i for i in range(40)),
+        "turns": [{"role": "user", "content": "turn %02d of the conversation" % i}
+                  for i in range(8)],
+    }
+    budgets = [(None, None), (96, None), (512, None), (None, 40), (96, 24), (None, 16),
+               (None, 1), (None, 0), (None, -5), (60, None), (30, None), (1, None), (0, None),
+               (-3, None)]
+    cases = []
+    for name, state in states.items():
+        for max_len, head_max_len in budgets:
+            del rows[:]
+            case = {"state": name, "max_len": max_len, "head_max_len": head_max_len}
+            try:
+                result = agent.system_one(state, questions, max_len=max_len,
+                                          head_max_len=head_max_len)
+                case["rows"] = list(rows)
+                case["usage"] = result["usage"]
+            except ValueError as exc:
+                case["error"] = str(exc)
+            cases.append(case)
+    return {"config": agent.cfg, "questions": questions, "states": states, "cases": cases}
+
+
+_OWN_ROUTING = {"model": "own"}
+
+
+def routed_results():
+    """Which `routing` block a `Router` result carries, and what `Router.decide` forwards."""
+    from laya.router import Router
+
+    received = []
+
+    class Agent(object):
+        """Returns its own `routing` when told to."""
+
+        own = False
+
+        def _result(self, questions):
+            result = {"model": "stub", "answers": {q: {"type": "noul", "noul": 0.75,
+                                                       "confidence": 0.5,
+                                                       "answer_confidence": 0.75}
+                                                   for q in questions},
+                      "usage": {"input_tokens": 1, "output_tokens": 0}}
+            if self.own:
+                result["routing"] = dict(_OWN_ROUTING)
+            return result
+
+        def system_one(self, state, questions, lang=None, **kwargs):
+            received.append(dict(kwargs, call="system_one", lang=lang))
+            return self._result(questions)
+
+        def predict_long(self, state, questions, **kwargs):
+            return self._result(questions)
+
+        def predict_batch(self, states, questions, batch_size=None, lang=None, **kwargs):
+            received.append(dict(kwargs, call="predict_batch", lang=lang, states=len(states)))
+            return [self._result(questions) for _ in states]
+
+    agent = Agent()
+    router = Router()
+    router.attach("english", agent)
+    questions = {"urgent": {"type": "noul", "instructions": "Is this urgent?"}}
+
+    def kept(result):
+        routing = result["routing"]
+        if routing == _OWN_ROUTING:
+            return "own"
+        return {key: routing[key] for key in ("model", "repo", "reason")}
+
+    def skip(own):
+        def hook(ctx):
+            result = agent._result(ctx.questions)
+            result.pop("routing", None)
+            if own:
+                result["routing"] = dict(_OWN_ROUTING)
+            ctx.skip([result])
+        return hook
+
+    scenarios = {}
+    for own in (False, True):
+        suffix = "-own" if own else ""
+        agent.own = own
+        seen = []
+        scenarios["predict" + suffix] = kept(router.predict(
+            "hello", questions, model="english",
+            on_predict_end=lambda ctx: seen.append(kept(ctx.results[0]))))
+        scenarios["predict-end-hook" + suffix] = seen[0]
+        scenarios["long" + suffix] = kept(router.predict_long("hello", questions, model="english"))
+        scenarios["batch" + suffix] = kept(router.predict_batch(
+            [{"state": "hello", "questions": questions, "model": "english"}])[0])
+        agent.own = False
+        scenarios["skip" + suffix] = kept(router.predict(
+            "hello", questions, model="english", on_predict_start=skip(own)))
+        scenarios["long-skip" + suffix] = kept(router.predict_long(
+            "hello", questions, model="english", on_predict_start=skip(own)))
+        scenarios["batch-skip" + suffix] = kept(router.predict_batch(
+            [{"state": "hello", "questions": questions, "model": "english"}],
+            on_predict_start=skip(own))[0])
+
+    schema = {"type": "object", "properties": {"urgent": {"type": "boolean"}}}
+    del received[:]
+    details = router.decide("hello", schema, model="english", max_len=300, head_max_len=100,
+                            return_details=True)
+    decide = {"received": list(received), "routing": kept({"routing": details.routing}),
+              "values": details.values}
+    del received[:]
+    batch = router.decide_batch(["one", "two"], schema, model="english", max_len=300,
+                                head_max_len=100, return_details=True)
+    decide_batch = {"received": list(received),
+                    "routing": [kept({"routing": item.routing}) for item in batch],
+                    "values": [item.values for item in batch]}
+    return {"scenarios": scenarios, "decide": decide, "decide_batch": decide_batch}
+
+
+def metrics():
+    """`ece_score`, `confidence_from_probs` and `QTYPES`."""
+    import numpy as np
+
+    from laya.common import QTYPES, confidence_from_probs, ece_score
+
+    rng = np.random.RandomState(7)
+
+    def number(value):
+        return "nan" if value != value else value
+
+    ece = []
+
+    def record(conf, correct, bins):
+        case = {"confidence": [number(float(v)) for v in conf],
+                "correct": [float(v) for v in correct], "bins": bins}
+        try:
+            case["value"] = number(ece_score(np.array(conf, dtype=float),
+                                             np.array(correct, dtype=float), bins))
+        except (ValueError, IndexError) as exc:
+            case["error"] = str(exc)
+        ece.append(case)
+
+    for size in (0, 1, 5, 9, 17, 130, 300):
+        conf = rng.random_sample(size)
+        correct = (rng.random_sample(size) < conf).astype(float)
+        for bins in (1, 3, 15):
+            record(conf.tolist(), correct.tolist(), bins)
+    edges = [0.0, 1.0, 1.0 / 3.0, 2.0 / 3.0, 0.2, 0.4, 0.6, 1.0 / 15.0, -0.5, 1.5, float("nan")]
+    for bins in (3, 5, 10, 15):
+        record(edges, [1.0, 0.0] * 5 + [1.0], bins)
+    record([0.5, 0.6], [1.0], 0)
+    record([0.5, 0.6], [1.0], -1)
+    record([0.5, 0.6, 0.7], [1.0, 0.0], 15)
+    record([], [1.0], 15)
+
+    probs = []
+    inputs = [([], 0), ([0.3], 1), ([0.9, 0.9], 1), ([0.5, 0.5], 2), ([1.0, 0.0], 2),
+              ([0.7, 0.2, 0.1], 3), ([0.7, 0.2, 0.1], 2), ([0.7, 0.2], 4), ([2.0, -1.0], 2),
+              ([0.0, 0.0], 2)]
+    for size in (7, 11, 40, 200):
+        p = rng.random_sample(size)
+        inputs.append(((p / p.sum()).tolist(), size))
+    for p, k in inputs:
+        probs.append({"p": p, "k": k,
+                      "value": confidence_from_probs(np.array(p, dtype=float), k)})
+    return {"qtypes": QTYPES, "ece": ece, "confidence_from_probs": probs}
+
+
 FAMILIES = {
     "calibration_file.json": calibration_file,
     "digests.json": digests,
@@ -6599,6 +6873,9 @@ FAMILIES = {
     "typed_decisions.json": typed_decisions_golden,
     "hooks.json": hook_dispatch,
     "option_stability.json": option_stability,
+    "token_budgets.json": token_budgets,
+    "routed_results.json": routed_results,
+    "metrics.json": metrics,
 }
 
 

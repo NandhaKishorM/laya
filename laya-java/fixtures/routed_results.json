@@ -1,0 +1,107 @@
+{
+  "scenarios": {
+    "predict": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "predict-end-hook": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "long": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "batch": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "skip": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "long-skip": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "batch-skip": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "predict-own": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "predict-end-hook-own": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "long-own": "own",
+    "batch-own": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "skip-own": "own",
+    "long-skip-own": "own",
+    "batch-skip-own": "own"
+  },
+  "decide": {
+    "received": [
+      {
+        "max_len": 300,
+        "head_max_len": 100,
+        "call": "system_one",
+        "lang": null
+      }
+    ],
+    "routing": {
+      "model": "english",
+      "repo": "convaiinnovations/laya",
+      "reason": "explicit model='english'"
+    },
+    "values": {
+      "urgent": true
+    }
+  },
+  "decide_batch": {
+    "received": [
+      {
+        "max_len": 300,
+        "head_max_len": 100,
+        "call": "predict_batch",
+        "lang": null,
+        "states": 2
+      }
+    ],
+    "routing": [
+      {
+        "model": "english",
+        "repo": "convaiinnovations/laya",
+        "reason": "explicit model='english'"
+      },
+      {
+        "model": "english",
+        "repo": "convaiinnovations/laya",
+        "reason": "explicit model='english'"
+      }
+    ],
+    "values": [
+      {
+        "urgent": true
+      },
+      {
+        "urgent": true
+      }
+    ]
+  }
+}

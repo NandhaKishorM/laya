@@ -1,5 +1,11 @@
 package com.convaiinnovations.laya.config;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -205,8 +211,8 @@ final class AgentConfigTest {
         String json = PythonJson.dumps(document);
 
         if (!accepted) {
-            assertThrows(IllegalArgumentException.class,
-                    () -> AgentConfig.resolveLangTemperatures(raw, base));
+            assertEquals(c.get("error"), assertThrows(IllegalArgumentException.class,
+                    () -> AgentConfig.resolveLangTemperatures(raw, base)).getMessage());
             assertThrows(IllegalArgumentException.class,
                     () -> AgentConfig.fromJson(json));
             return;
@@ -260,6 +266,79 @@ final class AgentConfigTest {
                     () -> AgentConfig.resolveLangTemperatures(raw, base),
                     "expected refusal for truthy " + truthy);
         }
+    }
+
+    @TestFactory
+    @DisplayName("a refused or replaced override is reported in the reference's words")
+    @SuppressWarnings("unchecked")
+    List<DynamicTest> langTemperatureWarningsMatchPython() {
+        List<DynamicTest> tests = new ArrayList<>();
+        for (Object item : (List<Object>) Fixtures.load("lang_temperatures.json").get("cases")) {
+            Map<String, Object> c = (Map<String, Object>) item;
+            double[] base = ((List<Object>) c.get("base_temperature")).stream()
+                    .mapToDouble(value -> ((Number) value).doubleValue()).toArray();
+            tests.add(DynamicTest.dynamicTest((String) c.get("id"), () -> {
+                List<String> logged = new ArrayList<>();
+                Logger logger = Logger.getLogger(AgentConfig.class.getName());
+                Handler handler = new Handler() {
+                    @Override
+                    public void publish(LogRecord record) {
+                        logged.add(record.getMessage());
+                    }
+
+                    @Override
+                    public void flush() {
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+                };
+                logger.addHandler(handler);
+                try {
+                    AgentConfig.resolveLangTemperatures(c.get("raw"), base);
+                } catch (IllegalArgumentException refused) {
+                    assertEquals(c.get("error"), refused.getMessage());
+                } finally {
+                    logger.removeHandler(handler);
+                }
+                assertEquals(c.get("warnings"), logged);
+            }));
+        }
+        return tests;
+    }
+
+    @TestFactory
+    @DisplayName("an override at open replaces the config's lang_temperatures, as ONNXAgent's")
+    @SuppressWarnings("unchecked")
+    List<DynamicTest> overrideAtOpenMatchesPython(@TempDir Path root) {
+        List<DynamicTest> tests = new ArrayList<>();
+        for (Object item : (List<Object>) Fixtures.load("lang_temperatures.json")
+                .get("at_open")) {
+            Map<String, Object> c = (Map<String, Object>) item;
+            tests.add(DynamicTest.dynamicTest((String) c.get("id"), () -> {
+                Files.writeString(root.resolve("rl_agent_config.json"), (String) c.get("config"));
+                Map<String, Object> argument = (Map<String, Object>) c.get("argument");
+                if (c.containsKey("error")) {
+                    assertEquals(c.get("error"), assertThrows(IllegalArgumentException.class,
+                            () -> AgentConfig.fromModelDirectory(root, argument)).getMessage());
+                    return;
+                }
+                Map<String, AgentConfig.LangTemperatures> got =
+                        AgentConfig.fromModelDirectory(root, argument).langTemperatures();
+                Map<String, Object> expected = (Map<String, Object>) c.get("resolved");
+                assertEquals(expected.keySet(), got.keySet());
+                expected.forEach((language, value) -> {
+                    Map<String, Object> table = (Map<String, Object>) value;
+                    assertArrayEquals(((List<Object>) table.get("temperature")).stream()
+                            .mapToDouble(t -> ((Number) t).doubleValue()).toArray(),
+                            got.get(language).temperature(), 0.0);
+                    assertEquals(((Map<String, Object>) table.get("temperature_by_options"))
+                            .keySet(), got.get(language).byOptions().keySet());
+                });
+            }));
+        }
+        return tests;
     }
 
     @TestFactory

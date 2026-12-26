@@ -425,7 +425,7 @@ export function eceScore(
  * Python's builtin `sum()` over floats as CPython 3.12 computes it (`builtin_sum_impl` in
  * `Python/bltinmodule.c`): Neumaier compensated summation, not a plain left-to-right add.
  */
-function pythonSum(values: readonly number[]): number {
+export function pythonSum(values: readonly number[]): number {
   let f = 0.0;
   let c = 0.0;
   for (let i = 0; i < values.length; i++) {
@@ -708,7 +708,7 @@ function intFromText(text: string): number | null {
 /**
  * What Python's `str.isspace()` matches (takes U+0085 and leaves out the BOM, unlike JS `\s`).
  */
-const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+export const PY_SPACE = "[\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
 const PY_TRIM = new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "gu");
 
 /** Python's `str.strip()` with no argument: trims what `str.isspace()` matches, never a BOM. */

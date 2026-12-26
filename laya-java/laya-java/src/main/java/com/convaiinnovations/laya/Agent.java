@@ -134,14 +134,37 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
         return open(modelDirectory, graphDirectory, threads, expectedSha256, System::getenv);
     }
 
+    /**
+     * {@link #open(Path, Path, int, Map)} with per-language temperature overrides, the
+     * reference's {@code lang_temperatures}:
+     * {@code {"de": {"temperature": [3 numbers], "temperature_by_options": {}}}}. An override is
+     * applied when a call passes that language. A non-null map replaces the
+     * {@code lang_temperatures} of {@code rl_agent_config.json}, which is then not read.
+     *
+     * @param langTemperatures the overrides, or null to keep the config's
+     * @throws IllegalArgumentException also for a malformed override, with the reference's message
+     */
+    public static Agent open(Path modelDirectory, Path graphDirectory, int threads,
+                             Map<String, String> expectedSha256,
+                             Map<String, ?> langTemperatures) throws IOException {
+        return load(modelDirectory, graphDirectory, threads, expectedSha256, System::getenv,
+                langTemperatures);
+    }
+
     /** As the public form, reading the environment through {@code environment}, for tests. */
     static Agent open(Path modelDirectory, Path graphDirectory, int threads,
                       Map<String, String> expectedSha256, Function<String, String> environment)
             throws IOException {
+        return load(modelDirectory, graphDirectory, threads, expectedSha256, environment, null);
+    }
+
+    private static Agent load(Path modelDirectory, Path graphDirectory, int threads,
+            Map<String, String> expectedSha256, Function<String, String> environment,
+            Map<String, ?> langTemperatures) throws IOException {
         Digests.verify(modelDirectory, expectedSha256, graphDirectory, environment);
         Path name = modelDirectory.getFileName();
         return using(Tokenizer.fromModelDirectory(modelDirectory),
-                AgentConfig.fromModelDirectory(modelDirectory),
+                AgentConfig.fromModelDirectory(modelDirectory, langTemperatures),
                 LayaSession.open(graphDirectory, threads),
                 name == null ? null : name.toString());
     }
@@ -277,6 +300,22 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     }
 
     /**
+     * {@link #predict(Object, Map, String, MinConfidence)} with hooks and token budgets for this
+     * call only, the reference's {@code max_len} and {@code head_max_len}.
+     *
+     * @param call       per-call hooks and overrides; null is {@link HookCall#none()}
+     * @param maxLen     the token budget, or null for the checkpoint's
+     * @param headMaxLen the head budget, or null for the checkpoint's
+     * @throws IllegalArgumentException also when a budget leaves no room for a question's options
+     */
+    public Prediction predict(Object state, Map<String, Question> questions, String language,
+                              MinConfidence minConfidence, HookCall call, Integer maxLen,
+                              Integer headMaxLen) {
+        return predictBatch(Collections.singletonList(state), questions, language, 0, false,
+                call, minConfidence, maxLen, headMaxLen).get(0);
+    }
+
+    /**
      * Asks every question about every state, one row per (state, question).
      *
      * <p>Length sorting is off, which is the Python runtime's default too. It never changes an
@@ -336,24 +375,27 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
     public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
                                          String language, int batchSize, boolean sortByLength,
                                          HookCall call, MinConfidence minConfidence) {
-        // First, as in the reference's predict_batch: a bad threshold is the error reported.
-        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
-        requireOpen();
-        return around(states, questions, language, batchSize, sortByLength, call, null, null,
-                gate);
+        return predictBatch(states, questions, language, batchSize, sortByLength, call,
+                minConfidence, null, null);
     }
 
     /**
-     * {@link #predictBatch(List, Map, String, int, boolean, HookCall)} with the token budgets
-     * seeded on the context, so this agent's own start hooks can still replace them. For
-     * {@link Router#predictBatch(List)}, which carries a per-request budget.
+     * {@link #predictBatch(List, Map, String, int, boolean, HookCall, MinConfidence)} with token
+     * budgets for this call only. They are seeded on the context, so a start hook can replace
+     * them.
+     *
+     * @param maxLen     the token budget, or null for the checkpoint's
+     * @param headMaxLen the head budget, or null for the checkpoint's
      */
-    List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
-                                  String language, int batchSize, boolean sortByLength,
-                                  HookCall call, Integer maxLen, Integer headMaxLen) {
+    public List<Prediction> predictBatch(List<?> states, Map<String, Question> questions,
+                                         String language, int batchSize, boolean sortByLength,
+                                         HookCall call, MinConfidence minConfidence,
+                                         Integer maxLen, Integer headMaxLen) {
+        // First, as in the reference's predict_batch: a bad threshold is the error reported.
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
         requireOpen();
         return around(states, questions, language, batchSize, sortByLength, call, maxLen,
-                headMaxLen, UnaryOperator.identity());
+                headMaxLen, gate);
     }
 
     /**
@@ -676,7 +718,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
                 new LongPrediction.LongUsage(one.inputTokens(), one.outputTokens(),
                         one.stateTokens(), one.stateTokensDropped(), one.truncated() ? 1 : 0,
                         one.truncatedQuestions(), one.collapsedOptions(), windows),
-                single.reliability());
+                single.reliability(), single.routing());
     }
 
     /**
@@ -929,7 +971,8 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
                         "question %s: only %d of its %d option markers fit in max_len=%d with "
                         + "head_max_len=%d spent on the question; lower head_max_len, raise "
                         + "max_len, or use fewer options",
-                        id, sequence.markers().length, defined, maxLen, headMaxLen));
+                        PythonJson.repr(id), sequence.markers().length, defined, maxLen,
+                        headMaxLen));
             }
             built.add(sequence);
         }

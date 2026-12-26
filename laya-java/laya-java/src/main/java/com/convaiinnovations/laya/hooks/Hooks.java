@@ -859,6 +859,19 @@ public final class Hooks {
     public static void aroundGroup(List<? extends Hook> hooks, List<PredictContext> contexts,
                                    Policy policy, Consumer<List<PredictContext>> inference,
                                    UnaryOperator<List<Prediction>> beforeEnd) {
+        aroundGroup(hooks, contexts, policy, inference, beforeEnd, ctx -> {
+        });
+    }
+
+    /**
+     * {@link #aroundGroup(List, List, Policy, Consumer, UnaryOperator)} that also hands
+     * {@code answered} each context a start hook answered, once every start has run and before
+     * inference. It must not throw.
+     */
+    public static void aroundGroup(List<? extends Hook> hooks, List<PredictContext> contexts,
+                                   Policy policy, Consumer<List<PredictContext>> inference,
+                                   UnaryOperator<List<Prediction>> beforeEnd,
+                                   Consumer<PredictContext> answered) {
         List<PredictContext> started = new ArrayList<>(contexts.size());
         Throwable raised = null;
         try {
@@ -869,6 +882,7 @@ public final class Hooks {
             List<PredictContext> pending = new ArrayList<>();
             for (PredictContext ctx : started) {
                 if (ctx.results() != null) {
+                    answered.accept(ctx);
                     continue;
                 }
                 if (ctx.states().isEmpty()) {

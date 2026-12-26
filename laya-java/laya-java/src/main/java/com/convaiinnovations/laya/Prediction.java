@@ -18,10 +18,14 @@ import java.util.Optional;
  *                    answer instance it judged: one whose answer is no longer in {@code answers}
  *                    is dropped, as the reference's fields leave with a replaced answer dict. An
  *                    end hook that rebuilds a prediction passes {@code gate()} on to keep the rest
+ * @param routing     the {@link Router}'s decision, the reference's {@code routing} block; empty
+ *                    for an agent's own result. An end hook that rebuilds a prediction passes
+ *                    {@code routing()} on to keep it
  */
 public record Prediction(String model, Map<String, Answer> answers, Usage usage,
                          Map<String, OptionStabilityReport> reliability,
-                         Optional<Map<String, ConfidenceGate.Gated>> gate) {
+                         Optional<Map<String, ConfidenceGate.Gated>> gate,
+                         Optional<Router.RouteDecision> routing) {
 
     /** The identifier the Python ONNX backend reports, so a consumer cannot tell them apart. */
     public static final String MODEL = "laya-rl-agent-onnx";
@@ -31,6 +35,20 @@ public record Prediction(String model, Map<String, Answer> answers, Usage usage,
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(reliability));
         gate = gate == null ? Optional.empty() : gate.map(verdicts -> current(verdicts, answers));
+        routing = routing == null ? Optional.empty() : routing;
+    }
+
+    /** A prediction with no routing block. */
+    public Prediction(String model, Map<String, Answer> answers, Usage usage,
+                      Map<String, OptionStabilityReport> reliability,
+                      Optional<Map<String, ConfidenceGate.Gated>> gate) {
+        this(model, answers, usage, reliability, gate, Optional.empty());
+    }
+
+    /** This prediction with {@code decision} as its routing block. */
+    Prediction withRouting(Router.RouteDecision decision) {
+        return new Prediction(model, answers, usage, reliability, gate,
+                Optional.ofNullable(decision));
     }
 
     /** The verdicts whose answer is still this prediction's, in the order of the answers. */

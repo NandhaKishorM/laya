@@ -612,7 +612,7 @@ public final class OptionStabilityHook implements Hook {
 
             Usage cleanedUsage = cleanUsage(res.usage());
             updated.add(new Prediction(res.model(), cleanedAnswers, cleanedUsage, reliability,
-                    res.gate()));
+                    res.gate(), res.routing()));
         }
         ctx.results(updated);
     }

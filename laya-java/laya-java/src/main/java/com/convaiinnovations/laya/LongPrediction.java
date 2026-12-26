@@ -23,7 +23,8 @@ import java.util.Optional;
  * mutually consistent. {@link Window} is what makes that readable rather than mysterious.
  */
 public record LongPrediction(String model, Map<String, Windowed> answers, LongUsage usage,
-                             Map<String, OptionStabilityReport> reliability) {
+                             Map<String, OptionStabilityReport> reliability,
+                             Optional<Router.RouteDecision> routing) {
 
     public LongPrediction {
         // In question order, as the reference's dict is.
@@ -31,6 +32,13 @@ public record LongPrediction(String model, Map<String, Windowed> answers, LongUs
         reliability = reliability == null || reliability.isEmpty()
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(reliability));
+        routing = routing == null ? Optional.empty() : routing;
+    }
+
+    /** A scan with no routing block, which is what {@link Agent#predictLong} returns. */
+    public LongPrediction(String model, Map<String, Windowed> answers, LongUsage usage,
+                          Map<String, OptionStabilityReport> reliability) {
+        this(model, answers, usage, reliability, Optional.empty());
     }
 
     /** Backwards-compatible constructor with no reliability reports. */

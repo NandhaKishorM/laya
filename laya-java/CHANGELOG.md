@@ -12,6 +12,17 @@ see [Installing](README.md#installing).
 
 ### Added
 
+- Per-call `max_len` / `head_max_len` on `Agent.predict`, `Agent.predictBatch` and single
+  `Router.predict`, as Python's. A start hook can replace them; a budget that leaves no room for a
+  question's options is refused with Python's message.
+- The `routing` block on `Router` results: `Prediction.routing()`, `LongPrediction.routing()` and
+  `Decisions.Decision.routing()`, set as Python's `Router` sets it.
+- `lang_temperatures` at open: `Agent.open(..., langTemperatures)` and
+  `AgentConfig.fromModelDirectory(dir, langTemperatures)`, replacing the config's table. Malformed
+  overrides are refused, and replaced values warned about, in Python's words.
+- `Metrics`: `eceScore`, `confidenceFromProbs` and `QTYPES`.
+- `Router.decide` / `Router.decideBatch`, taking the routing arguments, hooks and token budgets.
+
 - `config.CalibrationFile`, `AgentConfig.withCalibration`, `Agent.loadCalibration`, and
   histogram-binning recalibration in `Decoder.decode`: loads calibration JSON files written by
   Python's `Agent.save_calibration` (UTF-8 with optional BOM, `NaN`/`Infinity` tokens, and

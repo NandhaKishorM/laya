@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * Schema-driven decisions: a JSON schema becomes Laya questions, and the answers come back as
@@ -65,14 +67,9 @@ import java.util.Set;
  *       back to gating the result itself when the runner does not take the keyword. Here there is
  *       no such keyword on {@link Predictor}, so the second path is the only path — which is also
  *       the one the reference's own {@code decide_batch} always takes.</li>
- *   <li>{@code routing} is not reported. {@link Prediction} carries no routing block, so there is
- *       nothing to pass through; {@link Router} reports its decision at the point it makes it.</li>
- *   <li>A batched decision on a {@link Router} takes no routing keywords. The reference's
- *       {@code decide_batch} copies {@code model}, {@code task}, {@code lang},
- *       {@code lang_guess} and the token budgets onto every request; here a router routes each
- *       state on its own. A pin is a lambda runner,
- *       {@code (states, asked) -> router.predictBatch(states, asked, options)}; a budget is a
- *       list of {@link Router.Request}s.</li>
+ *   <li>The reference's routing keywords and token budgets are arguments of
+ *       {@link Router#decide} and {@link Router#decideBatch}, not of the static forms, which take
+ *       any {@link Predictor}.</li>
  *   <li>An {@code enum} must be an <b>array</b>. The reference measures and iterates whatever
  *       is there, so {@code "enum": "abc"} becomes a three-option choice over {@code "a"},
  *       {@code "b"}, {@code "c"} — a schema nobody wrote, built from a typo — and
@@ -360,12 +357,14 @@ public final class Decisions {
      *     depends on the label count. Kept under its own name for that reason
      * @param gate the {@link ConfidenceGate} report, or empty when no gate was configured. The
      *     presence of the report is how a caller tells "no gate ran" from "everything passed"
+     * @param routing the {@link Router}'s decision for this state, or empty from an agent
      */
     public record Decision(Map<String, Object> values, Map<String, Double> confidence,
                            Map<String, OptionalDouble> answerConfidence,
                            Map<String, Map<String, Double>> probabilities,
                            Map<String, Answer> answers, Usage usage,
-                           Optional<Map<String, ConfidenceGate.Gated>> gate) {
+                           Optional<Map<String, ConfidenceGate.Gated>> gate,
+                           Optional<Router.RouteDecision> routing) {
 
         public Decision {
             // `values` legitimately holds nulls -- a gated field is null -- and `Map.copyOf`
@@ -376,6 +375,17 @@ public final class Decisions {
             answerConfidence = Map.copyOf(answerConfidence);
             probabilities = Map.copyOf(probabilities);
             answers = Map.copyOf(answers);
+            routing = routing == null ? Optional.empty() : routing;
+        }
+
+        /** A decision with no routing block. */
+        public Decision(Map<String, Object> values, Map<String, Double> confidence,
+                        Map<String, OptionalDouble> answerConfidence,
+                        Map<String, Map<String, Double>> probabilities,
+                        Map<String, Answer> answers, Usage usage,
+                        Optional<Map<String, ConfidenceGate.Gated>> gate) {
+            this(values, confidence, answerConfidence, probabilities, answers, usage, gate,
+                    Optional.empty());
         }
     }
 
@@ -926,6 +936,35 @@ public final class Decisions {
         return List.copyOf(out);
     }
 
+    /** {@link Router#decide}: the same decision, over a call that carries its own arguments. */
+    static Decision decideWith(Map<String, Object> schema, Map<String, Question> questions,
+            MinConfidence minConfidence, Function<Map<String, Question>, Prediction> ask) {
+        requireSchemaOrQuestions(schema, questions);
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
+        Plan plan = schema == null ? null : plan(schema);
+        return gated(plan, ask.apply(plan == null ? questions : plan.questions()), gate);
+    }
+
+    /** {@link Router#decideBatch}, likewise. */
+    static List<Decision> decideBatchWith(Map<String, Object> schema,
+            Map<String, Question> questions, MinConfidence minConfidence,
+            Function<Map<String, Question>, List<Prediction>> ask) {
+        requireSchemaOrQuestions(schema, questions);
+        UnaryOperator<List<Prediction>> gate = MinConfidence.gating(minConfidence);
+        Plan plan = schema == null ? null : plan(schema);
+        List<Decision> out = new ArrayList<>();
+        for (Prediction prediction : ask.apply(plan == null ? questions : plan.questions())) {
+            out.add(gated(plan, prediction, gate));
+        }
+        return List.copyOf(out);
+    }
+
+    private static Decision gated(Plan plan, Prediction prediction,
+            UnaryOperator<List<Prediction>> gate) {
+        Prediction judged = gate.apply(Collections.singletonList(prediction)).get(0);
+        return decided(plan, prediction, answers -> judged.gate());
+    }
+
     private static void requireSchemaOrQuestions(Map<String, Object> schema,
                                                  Map<String, Question> questions) {
         if ((schema == null) == (questions == null)) {
@@ -969,7 +1008,7 @@ public final class Decisions {
             }
         }
         return new Decision(values, confidence, answerConfidence, probabilities, answers,
-                prediction.usage(), gate);
+                prediction.usage(), gate, prediction.routing());
     }
 
     // ---------------------------------------------------------------- Python spellings

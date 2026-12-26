@@ -82,6 +82,6 @@ public final class MinConfidence {
         Map<String, Answer> present = new LinkedHashMap<>(result.answers());
         present.values().removeIf(Objects::isNull);
         return new Prediction(result.model(), result.answers(), result.usage(),
-                result.reliability(), gate.apply(present));
+                result.reliability(), gate.apply(present), result.routing());
     }
 }

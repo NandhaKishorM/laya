@@ -292,7 +292,10 @@ class RouterBatchTest {
                     Request.of("a", urgent()).options(ENGLISH),
                     Request.of("cached", urgent()).options(ENGLISH),
                     Request.of("c", urgent()).options(ENGLISH)));
-            assertSame(canned, out.get(1));
+            // The canned answer, with the routing the reference adds to a cached result.
+            assertSame(canned.answers(), out.get(1).answers());
+            assertSame(canned.usage(), out.get(1).usage());
+            assertEquals(Checkpoint.ENGLISH, out.get(1).routing().orElseThrow().model());
             assertEquals(1, calls(Checkpoint.ENGLISH));
             assertEquals(2, sessions.get(Checkpoint.ENGLISH).batches.get(0).rows());
         }

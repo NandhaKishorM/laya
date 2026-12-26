@@ -19,3 +19,7 @@ research/benchmarks/zh_short_commands/results/** text eol=lf
 # that rewrote the line endings would report every line as changed on the next re-run.
 laya-rust/tests/round4_python_cases.txt text eol=lf
 laya-dotnet/tests/Laya.Tests/golden/round4/round4_python.txt text eol=lf
+
+# The paired-context manifests hash raw fixture and observation bytes.
+research/eval/fixtures/context_robustness_choice.jsonl text eol=lf
+research/results/context_robustness/** text eol=lf

@@ -19,57 +19,74 @@ public sealed partial class Shield
         if (string.IsNullOrEmpty(path)) return;
         lock (_saving)
         {
-            // In small steps, so that a check never waits for the whole file. Each entry is whole in itself.
-            var accounts = Rows(_accounts, WriteAccount);
-            var payees = Rows(_payees, WritePayee);
-            var sources = Rows(_sources, WriteSource);
-            string usual;
-            lock (_lock)
+            Replace(path + ".key", writer => writer.Write(Convert.ToHexStringLower(_key)));
+            Replace(path, writer =>
             {
-                var value = _usualIsWhole ? ((long)_usual).ToString(System.Globalization.CultureInfo.InvariantCulture) : PythonJson.Repr(_usual);
-                usual = $"[{value}, {PythonJson.Repr(_usualAt)}]";
-            }
-            var text = $"{{\"v\":1,\"accounts\":{accounts},\"payees\":{payees},\"sources\":{sources},\"usual\":{usual}}}";
-            Replace(path + ".key", Convert.ToHexStringLower(_key));
-            Replace(path, text);
+                // Written as it goes: the whole file as one string has a size limit a full memory passes.
+                writer.Write("{\"v\":1,\"accounts\":");
+                Rows(writer, _accounts, WriteAccount);
+                writer.Write(",\"payees\":");
+                Rows(writer, _payees, WritePayee);
+                writer.Write(",\"sources\":");
+                Rows(writer, _sources, WriteSource);
+                string usual;
+                lock (_lock)
+                {
+                    var value = _usualIsWhole ? ((long)_usual).ToString(System.Globalization.CultureInfo.InvariantCulture) : PythonJson.Repr(_usual);
+                    usual = $"[{value}, {PythonJson.Repr(_usualAt)}]";
+                }
+                writer.Write($",\"usual\":{usual}}}");
+            });
         }
     }
 
-    private static void Replace(string name, string body)
+    private static void Replace(string name, Action<TextWriter> write)
     {
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         var part = name + ".part";
-        using (var stream = new FileStream(part, options))
-            stream.Write(Encoding.ASCII.GetBytes(body));
+        using (var writer = new StreamWriter(new FileStream(part, options), Encoding.ASCII))
+            write(writer);
         File.Move(part, name, overwrite: true);
     }
 
-    // The row writer returns false for an entry that holds nothing worth keeping.
-    private string Rows<T>(ShieldBox<T> box, Func<StringBuilder, T, bool> write)
+    // In small steps, so that a check never waits for the whole file: a chunk is formatted under the lock and
+    // written outside it. Each entry is whole in itself. The row writer returns false for an entry that holds
+    // nothing worth keeping.
+    private void Rows<T>(TextWriter writer, ShieldBox<T> box, Func<StringBuilder, T, bool> write)
     {
         List<string> names;
         lock (_lock) names = [.. box.Keys];
-        var sb = new StringBuilder("{");
+        var sb = new StringBuilder();
+        var any = false;
+        writer.Write('{');
         foreach (var chunk in names.Chunk(200))
         {
+            sb.Clear();
             lock (_lock)
             {
                 foreach (var name in chunk)
                 {
                     if (!box.TryGet(name, out var entry)) continue;
                     var before = sb.Length;
-                    if (before > 1) sb.Append(',');
+                    if (any) sb.Append(',');
                     Quote(sb, name);
                     sb.Append(':');
-                    if (!write(sb, entry)) sb.Length = before;
+                    if (write(sb, entry)) any = true;
+                    else sb.Length = before;
                 }
             }
+            writer.Write(sb);
         }
-        return sb.Append('}').ToString();
+        writer.Write('}');
     }
 
-    private static void Quote(StringBuilder sb, string s) => sb.Append(PythonJson.Dumps(s, escapeNonAscii: true));
+    private static void Quote(StringBuilder sb, string s)
+    {
+        // Every id the shield makes needs no escaping.
+        if (s.AsSpan().IndexOfAnyExceptInRange(' ', '~') < 0 && !s.Contains('"') && !s.Contains('\\')) sb.Append('"').Append(s).Append('"');
+        else sb.Append(PythonJson.Dumps(s, escapeNonAscii: true));
+    }
 
     private static void Number(StringBuilder sb, double value) => sb.Append(PythonJson.Repr(value));
 
@@ -157,43 +174,117 @@ public sealed partial class Shield
         return true;
     }
 
+    // One row at a time: the whole file as one string has a size limit that a saved state can pass. What
+    // json.load would have made of it is kept: a repeated key has its first place and its last value, only the
+    // value that remains has to be a row, and the limits are applied to what is left.
     private void Load(string path)
     {
         _key = FromHex(PythonStr.Strip(PythonJsonReader.ReadAllText(path + ".key")));
-        var data = Object(PythonJsonReader.Parse(PythonJsonReader.ReadAllText(path)));
-        foreach (var (name, row) in Object(data["accounts"]))
+        using var file = new StreamReader(path, StrictUtf8, detectEncodingFromByteOrderMarks: false);
+        var reader = new ShieldStateReader(file);
+        bool? accounts = null, payees = null, sources = null;   // null: absent; false: not rows
+        object? usualValue = null;
+        var hasUsual = false;
+        try
         {
-            var f = Row(row, 9);
-            var a = _accounts.Of(name, () => new ShieldAccount());
-            a.Since = Value(f[0]);
-            a.Devices = Table(f[1], v => Row(v, 3).Select(Value).ToArray());
-            a.Payees = Table(f[2], v => Row(v, 4).Select(Value).ToArray());
-            a.Amounts.AddRange(List(f[3]).Select(v => Row(v, 2)).Select(v => (Value(v[0]), Value(v[1]))));
-            a.Fresh.AddRange(List(f[4]).Select(v => Row(v, 3)).Select(v => (Value(v[0]), Value(v[1]), Str(v[2]))));
-            a.Fails.AddRange(List(f[5]).Select(Value));
-            a.Marks = Table(f[6], Value);
-            a.Busiest = Value(f[7]);
-            a.Records = Table(f[8], Value);
+            if (reader.Peek() != '{')
+            {
+                reader.Value();
+                reader.End();
+                throw NotAState();
+            }
+            foreach (var section in reader.Members())
+            {
+                switch (section)
+                {
+                    case "accounts": accounts = Section(reader, _accounts, ReadAccount); break;
+                    case "payees": payees = Section(reader, _payees, ReadPayee); break;
+                    case "sources": sources = Section(reader, _sources, ReadSource); break;
+                    case "usual": (usualValue, hasUsual) = (reader.Value(), true); break;
+                    default: reader.Value(); break;
+                }
+            }
+            reader.End();
         }
-        foreach (var (name, row) in Object(data["payees"]))
+        catch (DecoderFallbackException e)
         {
-            var f = Row(row, 2);
-            var p = _payees.Of(name, () => new ShieldPayee());
-            p.Payers = Table(f[0], v =>
+            throw new JsonException($"{path} is not valid UTF-8: {e.Message}", e);
+        }
+        foreach (var (name, rows) in new[] { ("accounts", accounts), ("payees", payees), ("sources", sources) })
+        {
+            if (rows is null) throw new KeyNotFoundException($"'{name}'");
+            if (rows == false) throw NotAState();
+        }
+        if (!hasUsual) throw new KeyNotFoundException("'usual'");
+        var usual = Row(usualValue, 2);
+        (_usual, _usualIsWhole, _usualAt) = (Value(usual[0]), usual[0] is long or BigInteger, Value(usual[1]));
+        _accounts.Trim();
+        _payees.Trim();
+        _sources.Trim();
+    }
+
+    private static bool Section<T>(ShieldStateReader reader, ShieldBox<T> box, Func<object?, T> read) where T : new()
+    {
+        box.Clear();
+        if (reader.Peek() != '{')
+        {
+            reader.Value();
+            return false;
+        }
+        var bad = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in reader.Members())
+        {
+            var row = reader.Value();
+            try
+            {
+                box.Put(name, read(row));
+                bad.Remove(name);
+            }
+            catch (JsonException)
+            {
+                bad.Add(name);          // an error only if no later value replaces it
+                box.Put(name, new T());
+            }
+        }
+        return bad.Count == 0;
+    }
+
+    private static ShieldAccount ReadAccount(object? row)
+    {
+        var f = Row(row, 9);
+        var a = new ShieldAccount
+        {
+            Since = Value(f[0]),
+            Devices = Table(f[1], v => Row(v, 3).Select(Value).ToArray()),
+            Payees = Table(f[2], v => Row(v, 4).Select(Value).ToArray()),
+            Marks = Table(f[6], Value),
+            Busiest = Value(f[7]),
+            Records = Table(f[8], Value),
+        };
+        a.Amounts.AddRange(List(f[3]).Select(v => Row(v, 2)).Select(v => (Value(v[0]), Value(v[1]))));
+        a.Fresh.AddRange(List(f[4]).Select(v => Row(v, 3)).Select(v => (Value(v[0]), Value(v[1]), Str(v[2]))));
+        a.Fails.AddRange(List(f[5]).Select(Value));
+        return a;
+    }
+
+    private static ShieldPayee ReadPayee(object? row)
+    {
+        var f = Row(row, 2);
+        return new ShieldPayee
+        {
+            Payers = Table(f[0], v =>
             {
                 var payer = Row(v, 2);
                 return (Value(payer[0]), payer[1] is true);
-            });
-            p.Reported = Value(f[1]);
-        }
-        foreach (var (name, row) in Object(data["sources"]))
-        {
-            var f = Row(row, 2);
-            var s = _sources.Of(name, () => new ShieldSource());
-            (s.BlockedUntil, s.Reported) = (Value(f[0]), Value(f[1]));
-        }
-        var usual = Row(data["usual"], 2);
-        (_usual, _usualIsWhole, _usualAt) = (Value(usual[0]), usual[0] is long or BigInteger, Value(usual[1]));
+            }),
+            Reported = Value(f[1]),
+        };
+    }
+
+    private static ShieldSource ReadSource(object? row)
+    {
+        var f = Row(row, 2);
+        return new ShieldSource { BlockedUntil = Value(f[0]), Reported = Value(f[1]) };
     }
 
     // bytes.fromhex: pairs of digits, with ASCII whitespace allowed between them.

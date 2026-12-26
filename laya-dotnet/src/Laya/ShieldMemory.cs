@@ -44,13 +44,21 @@ internal sealed class ShieldBox<T>(int limit)
     /// <summary><c>d[key] = value</c>: a new key goes last and may push the first out, a known one keeps its place.</summary>
     internal void Set(string key, T value)
     {
-        if (_nodes.TryGetValue(key, out var node))
-        {
-            node.Value = (key, value);
-            return;
-        }
-        _nodes[key] = _order.AddLast((key, value));
-        if (_nodes.Count > limit) Remove(_order.First!.Value.Key);
+        Put(key, value);
+        Trim();
+    }
+
+    /// <summary><see cref="Set"/> without the limit, for a load that applies it once every key is in.</summary>
+    internal void Put(string key, T value)
+    {
+        if (_nodes.TryGetValue(key, out var node)) node.Value = (key, value);
+        else _nodes[key] = _order.AddLast((key, value));
+    }
+
+    /// <summary>Drop the oldest entries over the limit.</summary>
+    internal void Trim()
+    {
+        while (_nodes.Count > Math.Max(limit, 0)) Remove(_order.First!.Value.Key);
     }
 
     internal void Remove(string key)

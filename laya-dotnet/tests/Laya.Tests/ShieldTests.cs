@@ -410,6 +410,76 @@ public sealed class ShieldTests
         Assert.Equal(50, f.AccountCount);
     }
 
+    // A state is read and written in pieces: as one string it passes .NET's limit long before the default
+    // memory is full. Allocations show it without gigabytes: a whole-file string costs several times the file.
+    [Fact]
+    public void A_save_does_not_hold_the_whole_file_in_memory()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("state.json");
+        var name = new string('k', 2000);
+        var rows = string.Join(",", Enumerable.Range(0, 10_000).Select(i => $"\"{name}{i}\":[{{}},0.0]"));
+        var text = $"{{\"v\":1,\"accounts\":{{}},\"payees\":{{{rows}}},\"sources\":{{}},\"usual\":[0.0, 0.0]}}";
+        File.WriteAllText(path, text);
+        File.WriteAllText(path + ".key", new string('0', 64));
+        var f = new Shield(statePath: path);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        f.Save(folder.File("copy.json"));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(text, File.ReadAllText(folder.File("copy.json")));
+        Assert.True(allocated < text.Length / 2, $"{allocated} bytes allocated for a file of {text.Length}");
+    }
+
+    [Fact]
+    public void A_load_does_not_hold_the_whole_file_in_memory()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("state.json");
+        var gap = new string(' ', 8_000_000);
+        File.WriteAllText(path, $"{{\"v\":1,\"accounts\":{{{gap}}},\"payees\":{{\"p\":[{{}},{gap}0.0]}}{gap},\"sources\":{{}},\"usual\":[0.0, 0.0]}}{gap}");
+        File.WriteAllText(path + ".key", new string('0', 64));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        _ = new Shield(statePath: path);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(allocated < 4_000_000, $"{allocated} bytes allocated");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{},\"usual\":[0,0]} x")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{},\"usual\":[0,0],}")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{},\"usual\":[0,0]")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{\"s\":[1 2]},\"usual\":[0,0]}")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{\"s\":[1,2}},\"usual\":[0,0]}")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{\"s\":[1]},\"usual\":[0,0]}")]
+    [InlineData("{\"accounts\":[],\"payees\":{},\"sources\":{},\"usual\":[0,0]}")]
+    [InlineData("\uFEFF{\"accounts\":{},\"payees\":{},\"sources\":{},\"usual\":[0,0]}")]
+    public void A_broken_state_is_refused(string text)
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("state.json");
+        File.WriteAllText(path, text);
+        File.WriteAllText(path + ".key", "00");
+        Assert.Throws<JsonException>(() => new Shield(statePath: path));
+    }
+
+    [Theory]
+    [InlineData("{\"payees\":{},\"sources\":{},\"usual\":[0,0]}")]
+    [InlineData("{\"accounts\":{},\"payees\":{},\"sources\":{}}")]
+    public void A_state_with_a_part_missing_is_refused(string text)
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("state.json");
+        File.WriteAllText(path, text);
+        File.WriteAllText(path + ".key", "00");
+        Assert.Throws<KeyNotFoundException>(() => new Shield(statePath: path));
+    }
+
     private sealed class TempFolder : IDisposable
     {
         private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("laya-shield-");

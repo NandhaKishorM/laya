@@ -196,6 +196,10 @@ see [Installing](README.md#installing).
   Java-only literals (`"2.0f"`, `"2.0d"`, `"3.5D"`, `"0x1.8p+0"`) while accepting Python's
   underscores (`"1_2"`, `"2.5_0"`, `"2.5e0_1"`), Unicode whitespace (`"\u00a02.5\u00a0"`,
   `"\u20072.5"`, `"\u3000 2.5"`), and Unicode decimal digits (`"٢.٥"`) (#1773).
+- `Router.predict`: forward the token and head budgets a Router-level start hook sets through
+  `ctx.maxLen` / `ctx.headMaxLen` to the agent, as `Router.predictBatch` and Python's
+  `Router.predict` already do, so a state over the hook's budget is truncated and reported as such
+  (#1775).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

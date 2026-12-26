@@ -38,7 +38,7 @@ class RouterHooksTest {
 
         @Override
         public void onRoute(PredictContext ctx) {
-            note("route", ctx);
+            events.add("route:" + ctx.decision().modelName());
         }
 
         @Override
@@ -365,22 +365,24 @@ class RouterHooksTest {
     }
 
     @Test
-    @DisplayName("on_load still fires when an attach wins the race with the build, as in the reference")
-    void loadDispatchesWhenAnAttachWinsTheRace(@TempDir Path root) throws IOException {
+    @DisplayName("an attach that wins the race with the build gets no on_load, as in the reference")
+    void noLoadEventWhenAnAttachWinsTheRace(@TempDir Path root) throws IOException {
         TinyCheckpoint.write(root, 64, 32);
         Trace trace = new Trace();
         AtomicReference<Router> self = new AtomicReference<>();
+        Agent attached = TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession());
+        TinyCheckpoint.RecordingSession discarded = new TinyCheckpoint.RecordingSession();
         Router.AgentFactory racing = checkpoint -> {
             // Attached while this build is in progress, so the build loses and is discarded.
-            self.get().attach("english",
-                    TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession()));
-            return TinyCheckpoint.agent(root, new TinyCheckpoint.RecordingSession());
+            self.get().attach("english", attached);
+            return TinyCheckpoint.agent(root, discarded);
         };
         try (Router router = Router.builder().agents(racing).maxLoaded(2).build()) {
             self.set(router);
             router.hooks().addHook(trace);
-            router.load("english");
-            assertEquals(List.of("load:english"), trace.events);
+            assertSame(attached, router.load("english"));
+            assertEquals(List.of(), trace.events);
+            assertTrue(discarded.closed);
         }
     }
 

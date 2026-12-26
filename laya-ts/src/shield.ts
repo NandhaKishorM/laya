@@ -73,12 +73,23 @@ type Event = Required<ShieldEvent>;
 type Verdict = [ShieldAnswer["verdict"], string[], number];
 type Points = Map<string, number>;
 
-/** A copy with every field filled in; `undefined` and `null` read as the default. */
+const FIELDS = [
+  "action", "account", "role", "session", "ip", "device", "ok", "resource", "owner", "amount", "to", "balance", "text",
+];
+
+/**
+ * A copy with every field filled in. A field it does not know is refused, as Python's `Event(...)` refuses it:
+ * a misspelt `payee` would otherwise be a payment to nobody. A `null` action or role stays `null`.
+ */
 function fill(e: ShieldEvent): Event {
+  for (const name of Object.keys(e)) {
+    if (!FIELDS.includes(name)) throw new Error(`Event.__init__() got an unexpected keyword argument '${name}'`);
+  }
   return {
-    action: e.action ?? "other", account: e.account ?? "", role: e.role ?? "customer", session: e.session ?? "",
-    ip: e.ip ?? "", device: e.device ?? "", ok: e.ok ?? null, resource: e.resource ?? "", owner: e.owner ?? "",
-    amount: e.amount ?? 0, to: e.to ?? "", balance: e.balance ?? null, text: e.text ?? "",
+    action: e.action === undefined ? "other" : e.action, account: e.account ?? "",
+    role: e.role === undefined ? "customer" : e.role, session: e.session ?? "", ip: e.ip ?? "", device: e.device ?? "",
+    ok: e.ok ?? null, resource: e.resource ?? "", owner: e.owner ?? "", amount: e.amount ?? 0, to: e.to ?? "",
+    balance: e.balance ?? null, text: e.text ?? "",
   };
 }
 
@@ -365,6 +376,99 @@ function nodeFs(): typeof import("node:fs") {
     throw new Error("a shield state file needs Node 20.16 or later");
   }
   return process.getBuiltinModule("node:fs");
+}
+
+const WHITE = (c: number) => c === 32 || c === 10 || c === 13 || c === 9;
+
+/**
+ * Walks a JSON document a piece at a time, so that a state file larger than V8's longest string still loads.
+ * Objects are stepped through with `members`; `value` returns the text of one value for `JSON.parse`.
+ */
+class JsonPieces {
+  private readonly buffer = new Uint8Array(1 << 16);
+  private at = 0;
+  private end = 0;
+  private readonly decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+  constructor(private readonly refill: (into: Uint8Array) => number) {}
+
+  private more(): boolean {
+    this.at = 0;
+    this.end = this.refill(this.buffer);
+    return this.end > 0;
+  }
+
+  /** The next byte that is not white space, left in place; -1 at the end. */
+  peek(): number {
+    for (;;) {
+      if (this.at === this.end && !this.more()) return -1;
+      if (!WHITE(this.buffer[this.at])) return this.buffer[this.at];
+      this.at++;
+    }
+  }
+
+  private take(byte: string): boolean {
+    if (this.peek() !== byte.charCodeAt(0)) return false;
+    this.at++;
+    return true;
+  }
+
+  value(): string {
+    this.peek();
+    let start = this.at, depth = 0, quoted = false, escaped = false, text = "";
+    // Bytes of a structural character never occur inside a longer UTF-8 sequence.
+    for (;;) {
+      if (this.at === this.end) {
+        text += this.decoder.decode(this.buffer.subarray(start, this.end), { stream: true });
+        start = 0;
+        if (!this.more()) break;
+      }
+      const c = this.buffer[this.at];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (c === 92) escaped = true;
+        else if (c === 34) {
+          quoted = false;
+          if (depth === 0) {
+            this.at++;
+            break;
+          }
+        }
+      } else if (c === 34) quoted = true;
+      else if (c === 123 || c === 91) depth++;
+      else if (c === 125 || c === 93) {
+        if (depth === 0) break;
+        if (--depth === 0) {
+          this.at++;
+          break;
+        }
+      } else if (depth === 0 && (c === 44 || c === 58 || WHITE(c))) break;
+      this.at++;
+    }
+    return text + this.decoder.decode(this.buffer.subarray(start, this.at));
+  }
+
+  /** `each` must read the value of the member it is given. */
+  members(each: (name: string) => void): void {
+    if (!this.take("{")) throw notAState();
+    if (this.take("}")) return;
+    do {
+      if (this.peek() !== 34) throw notAState();
+      const name = JSON.parse(this.value()) as string;
+      if (!this.take(":")) throw notAState();
+      each(name);
+    } while (this.take(","));
+    if (!this.take("}")) throw notAState();
+  }
+}
+
+// JSON.parse is much the quicker and refuses only what Python writes for NaN and the infinities.
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return pyJsonLoads(text);
+  }
 }
 
 // bytes.fromhex: pairs of digits, with ASCII whitespace allowed between them.
@@ -804,8 +908,9 @@ export class Shield {
    * `safe` takes an `attack` back, and makes the step normal for that account.
    */
   report(check: string | ShieldEvent, label: "attack" | "safe", now: number = Date.now() / 1000): boolean {
+    const given = typeof check === "string" ? undefined : fill(check); // Python builds the Event before the call
     if (label !== "attack" && label !== "safe") throw new Error("label must be attack or safe");
-    const e = typeof check === "string" ? this.checks.map.get(check)?.[0] : fill(check);
+    const e = typeof check === "string" ? this.checks.map.get(check)?.[0] : given;
     if (!e) return false;
     const acc = e.account ? this.accounts.of(this.id("account", e.account), () => new Account()) : new Account();
     const to = this.id("payee", e.to), dev = this.id("device", e.device);
@@ -859,65 +964,101 @@ export class Shield {
 
   private async write(path: string): Promise<void> {
     const fs = nodeFs().promises;
-    // In small steps, so that a check never waits for the whole file. Each entry is whole in itself.
-    const rows = async <V>(box: Box<V>, row: (v: V) => string): Promise<string> => {
-      const names = [...box.map.keys()];
-      const out: string[] = [];
-      for (let start = 0; start < names.length; start += 200) {
-        if (start) await new Promise((resume) => setImmediate(resume));
-        for (const name of names.slice(start, start + 200)) {
-          const entry = box.map.get(name);
+    await fs.writeFile(`${path}.key.part`, hex(this.key), { mode: 0o600 });
+    await fs.rename(`${path}.key.part`, `${path}.key`);
+    const file = await fs.open(`${path}.part`, "w", 0o600);
+    try {
+      // Written as it is built: the whole state can be longer than the longest string V8 can hold.
+      let pending = "";
+      const put = async (text: string): Promise<void> => {
+        pending += text;
+        if (pending.length < 1 << 16) return;
+        const piece = pending;
+        pending = "";
+        await file.writeFile(piece);
+      };
+      // In small steps, so that a check never waits for the whole file. Each entry is whole in itself.
+      const rows = async <V>(box: Box<V>, row: (v: V) => string): Promise<void> => {
+        const names = [...box.map.keys()];
+        let comma = "";
+        for (let i = 0; i < names.length; i++) {
+          if (i && i % 200 === 0) await new Promise((resume) => setImmediate(resume));
+          const entry = box.map.get(names[i]);
           const text = entry === undefined ? "" : row(entry);
-          if (text) out.push(`${quote(name)}:${text}`);
+          if (!text) continue;
+          await put(`${comma}${quote(names[i])}:${text}`);
+          comma = ",";
         }
-      }
-      return `{${out.join(",")}}`;
-    };
-    const accounts = await rows(this.accounts, accountRow);
-    const payees = await rows(this.payees, payeeRow);
-    const sources = await rows(this.sources, sourceRow);
-    const usual = this.usualIsWhole ? String(this.usual) : num(this.usual);
-    const text =
-      `{"v":1,"accounts":${accounts},"payees":${payees},"sources":${sources},` +
-      `"usual":[${usual}, ${num(this.usualAt)}]}`;
-    for (const [name, body] of [[`${path}.key`, hex(this.key)], [path, text]]) {
-      await fs.writeFile(`${name}.part`, body, { mode: 0o600 });
-      await fs.rename(`${name}.part`, name);
+      };
+      await put(`{"v":1,"accounts":{`);
+      await rows(this.accounts, accountRow);
+      await put(`},"payees":{`);
+      await rows(this.payees, payeeRow);
+      await put(`},"sources":{`);
+      await rows(this.sources, sourceRow);
+      const usual = this.usualIsWhole ? String(this.usual) : num(this.usual);
+      await put(`},"usual":[${usual}, ${num(this.usualAt)}]}`);
+      await file.writeFile(pending);
+    } finally {
+      await file.close();
     }
+    await fs.rename(`${path}.part`, path);
   }
 
   private load(path: string): void {
     const fs = nodeFs();
     this.key = fromHex(pyStrip(fs.readFileSync(`${path}.key`, "utf8")));
-    const text = fs.readFileSync(path, "utf8");
-    const data = Object.fromEntries(asObject(pyJsonLoads(text)));
-    for (const [name, row] of asObject(data.accounts)) {
-      const [since, devices, payees, amounts, fresh, fails, marks, busiest, records] = asRow(row, 9);
-      const a = this.accounts.of(name, () => new Account());
-      a.since = since;
-      a.devices = table(devices, (v) => asRow(v, 3));
-      a.payees = table(payees, (v) => asRow(v, 4));
-      a.marks = table(marks, (v) => v as number);
-      a.busiest = busiest;
-      a.records = table(records, (v) => v as number);
-      for (const v of asRow(amounts)) a.amounts.push(asRow(v, 2) as [number, number]);
-      for (const v of asRow(fresh)) a.fresh.push(asRow(v, 3) as [number, number, string]);
-      a.fails.push(...asRow(fails));
+    const file = fs.openSync(path, "r");
+    try {
+      this.readState(new JsonPieces((into) => fs.readSync(file, into, 0, into.length, null)));
+    } finally {
+      fs.closeSync(file);
     }
-    for (const [name, row] of asObject(data.payees)) {
-      const [payers, reported] = asRow(row, 2);
-      const p = this.payees.of(name, () => new Payee());
-      p.payers = table(payers, (v) => asRow(v) as [number, boolean]);
-      p.reported = reported;
-    }
-    for (const [name, row] of asObject(data.sources)) {
-      const [blocked, reported] = asRow(row, 2);
-      const s = this.sources.of(name, () => new Source());
-      s.blockedUntil = blocked;
-      s.reported = reported;
-    }
-    [this.usual, this.usualAt] = asRow(data.usual, 2);
-    this.usualIsWhole = /"usual"\s*:\s*\[\s*-?\d+\s*,/.test(text);
+  }
+
+  private readState(json: JsonPieces): void {
+    const seen = new Set<string>();
+    json.members((section) => {
+      seen.add(section);
+      if (section === "accounts") {
+        json.members((name) => this.readAccount(name, parse(json.value())));
+      } else if (section === "payees") {
+        json.members((name) => {
+          const [payers, reported] = asRow(parse(json.value()), 2);
+          const p = this.payees.map.get(name) ?? this.payees.of(name, () => new Payee());
+          p.payers = table(payers, (v) => asRow(v) as [number, boolean]);
+          p.reported = reported;
+        });
+      } else if (section === "sources") {
+        json.members((name) => {
+          const [blocked, reported] = asRow(parse(json.value()), 2);
+          const s = this.sources.map.get(name) ?? this.sources.of(name, () => new Source());
+          s.blockedUntil = blocked;
+          s.reported = reported;
+        });
+      } else if (section === "usual") {
+        const text = json.value();
+        [this.usual, this.usualAt] = asRow(parse(text), 2);
+        this.usualIsWhole = /^\[\s*-?\d+\s*,/.test(text);
+      } else {
+        parse(json.value());
+      }
+    });
+    if (json.peek() !== -1 || !["accounts", "payees", "sources", "usual"].every((s) => seen.has(s))) throw notAState();
+  }
+
+  private readAccount(name: string, row: unknown): void {
+    const [since, devices, payees, amounts, fresh, fails, marks, busiest, records] = asRow(row, 9);
+    const a = this.accounts.map.get(name) ?? this.accounts.of(name, () => new Account());
+    a.since = since;
+    a.devices = table(devices, (v) => asRow(v, 3));
+    a.payees = table(payees, (v) => asRow(v, 4));
+    a.marks = table(marks, (v) => v as number);
+    a.busiest = busiest;
+    a.records = table(records, (v) => v as number);
+    a.amounts = asRow(amounts).map((v) => asRow(v, 2) as [number, number]);
+    a.fresh = asRow(fresh).map((v) => asRow(v, 3) as [number, number, string]);
+    a.fails = asRow(fails);
   }
 }
 
@@ -930,9 +1071,6 @@ function total(points: Points): number {
 
 // ---------------------------------------------------------------------------------------------- from outside
 
-const FIELDS = [
-  "action", "account", "role", "session", "ip", "device", "ok", "resource", "owner", "amount", "to", "balance", "text",
-];
 // Longest text per field, in code points, in the order Python checks them.
 const TEXT_LIMITS = [
   ["account", 256], ["session", 256], ["ip", 64], ["device", 256], ["resource", 2048], ["owner", 256], ["to", 256],

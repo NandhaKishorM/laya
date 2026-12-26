@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { pyJsonLoads } from "../src/common.js";
 import { ACTIONS, Shield, eventFromJson, type ShieldAnswer, type ShieldEvent, type ShieldOptions } from "../src/index.js";
 
@@ -440,5 +440,127 @@ describe("shield stories", () => {
     const names = [...inside(f).accounts.map.keys()];
     expect(names).toHaveLength(3);
     expect(names).toContain(inside(f).id("account", "keep"));
+  });
+});
+
+describe("shield refuses what Python's Event refuses", () => {
+  const typo = { action: "payment", account: "y", payee: "5501", amount: 9e5 } as ShieldEvent;
+  const refusal = "Event.__init__() got an unexpected keyword argument 'payee'";
+
+  it("refuses an unknown key in check and report", () => {
+    const f = new Shield();
+    expect(() => f.check(typo, T)).toThrow(refusal);
+    expect(() => f.report(typo, "attack", T)).toThrow(refusal);
+    expect(() => f.check({ action: "login", payee: undefined } as ShieldEvent, T)).toThrow(refusal);
+    expect(inside(f).accounts.map.size).toBe(0);
+  });
+
+  it("does not read a null action as other", () => {
+    const f = new Shield();
+    expect(() => f.check({ action: null } as unknown as ShieldEvent, T)).toThrow(`action must be one of ${ACTIONS.join(", ")}`);
+    expect(f.check({ action: undefined }, T).allow).toBe(true);
+  });
+});
+
+describe("shield state file is streamed", () => {
+  const filled = (accounts: number) => {
+    const f = keyed({});
+    for (let i = 0; i < accounts; i++) f.check({ action: "payment", account: `c${i}`, device: `d${i}`, to: `t${i % 50}`, amount: 20 }, T + i);
+    return f;
+  };
+
+  /** Runs `run` with the shield's node:fs watched. */
+  async function watched(change: (fs: any) => any, run: () => unknown) {
+    const real = process.getBuiltinModule("node:fs");
+    const spy = vi.spyOn(process, "getBuiltinModule").mockImplementation(() => change(real) as never);
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("writes rows as it serialises them, in small pieces", async () => {
+    const f = filled(3000), path = join(folder(), "s.json");
+    const sizes: number[] = [];
+    const last = [...inside(f).accounts.map.values()].pop() as any;
+    await watched((fs) => ({
+      ...fs,
+      promises: {
+        ...fs.promises,
+        writeFile: (name: string, body: string, options: unknown) => {
+          sizes.push(body.length);
+          return fs.promises.writeFile(name, body, options);
+        },
+        open: async (name: string, flags: string, mode: number) => {
+          const handle = await fs.promises.open(name, flags, mode);
+          return {
+            writeFile: (body: string) => {
+              sizes.push(body.length);
+              if (name.endsWith("s.json.part")) last.busiest = 1234567;
+              return handle.writeFile(body);
+            },
+            close: () => handle.close(),
+          };
+        },
+      },
+    }), () => f.save(path));
+    const text = readFileSync(path, "utf8");
+    expect(text.length).toBeGreaterThan(500_000);
+    expect(Math.max(...sizes)).toBeLessThan(100_000);
+    // Changed after the first piece was written, so the last row can not have been built by then.
+    expect(text).toContain("1234567.0");
+  });
+
+  it("reads a piece at a time, never the whole file as one string", async () => {
+    const f = filled(3000), path = join(folder(), "s.json");
+    await f.save(path);
+    const whole: string[] = [];
+    let longest = 0, g: Shield | undefined;
+    const parse = JSON.parse;
+    const parsing = vi.spyOn(JSON, "parse").mockImplementation((text: string) => {
+      longest = Math.max(longest, text.length);
+      return parse(text);
+    });
+    try {
+      await watched((fs) => ({
+        ...fs,
+        readFileSync: (name: string, encoding: string) => {
+          whole.push(name);
+          return fs.readFileSync(name, encoding);
+        },
+      }), () => (g = new Shield({ statePath: path })));
+    } finally {
+      parsing.mockRestore();
+    }
+    expect(whole).toEqual([`${path}.key`]);
+    expect(longest).toBeLessThan(10_000);
+    const again = join(folder(), "s.json");
+    await g!.save(again);
+    expect(readFileSync(again, "utf8")).toBe(readFileSync(path, "utf8"));
+  });
+
+  it("reads a file laid out otherwise, across piece boundaries", () => {
+    const path = join(folder(), "s.json");
+    const odd = 'a}]",:{é\\'.repeat(20_000); // longer than a piece, full of brackets and two-byte letters
+    const row = [1, {}, {}, [], [], [], {}, NaN, {}];
+    const accounts = `{ ${JSON.stringify(odd)} : ${JSON.stringify(row).replace("null", "NaN")} ,\n "b" : ${JSON.stringify(row).replace("null", "-Infinity")} }`;
+    writeFileSync(path, `\n{ "usual" : [ 3 , 7.5 ] ,"sources":{ }, "payees": {},\t"accounts": ${accounts}, "v": 1 }\r\n`);
+    writeFileSync(`${path}.key`, fixture.key);
+    const f = inside(new Shield({ statePath: path }));
+    expect([...f.accounts.map.keys()]).toEqual([odd, "b"]);
+    expect(f.accounts.map.get(odd).busiest).toBeNaN();
+    expect(f.accounts.map.get("b").busiest).toBe(-Infinity);
+    expect([f.usual, f.usualIsWhole, f.usualAt]).toEqual([3, true, 7.5]);
+  });
+
+  it.each([
+    "", "[]", '{"v":1}', '{"accounts":{},"payees":{},"sources":{},"usual":[0,0]} x', '{"accounts":{,},"payees":{},"sources":{},"usual":[0,0]}',
+    '{"accounts":{"a":[1,2]},"payees":{},"sources":{},"usual":[0,0]}', '{"accounts":{},"payees":{},"sources":{},"usual":[0,0]',
+  ])("refuses a broken state file (%#)", (text) => {
+    const path = join(folder(), "s.json");
+    writeFileSync(path, text);
+    writeFileSync(`${path}.key`, fixture.key);
+    expect(() => new Shield({ statePath: path })).toThrow();
   });
 });

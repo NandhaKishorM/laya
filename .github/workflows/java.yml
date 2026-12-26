@@ -86,11 +86,16 @@ jobs:
         with:
           python-version: "3.12"
       # For resolving the dependency tree only; nothing here compiles the module.
+      # `cache-read-only: true` prevents this fast (~49s) job from populating the immutable primary
+      # Gradle cache key with a POM-only (~38 MB) archive before a build/test job downloads the
+      # 88.7 MB onnxruntime jar and JUnit jars; a JAR-less cache entry forces every other Java job
+      # to re-download onnxruntime from Maven Central on every run and provokes HTTP 429s.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
+          cache-read-only: true
 
       # Standard library only, so no install step.
       - name: No workflow folds a comment into a run block
@@ -105,6 +110,7 @@ jobs:
       - name: Java dependencies have no known advisories
         working-directory: laya-java
         run: >
+          python3 scripts/gradlew_retry.py --buffer-stdout --
           ./gradlew --no-daemon -q :laya-java:dependencies --configuration runtimeClasspath
           | python3 scripts/check_java_dependencies.py
 
@@ -146,10 +152,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install "torch==2.14.0" --index-url https://download.pytorch.org/whl/cpu
           pip install -r laya-dotnet/tools/requirements-regen.txt
+      - name: Test Gradle retry wrapper
+        run: python laya-java/scripts/test_gradlew_retry.py
       # -Werror is on, so this fails on a warning as well as an error.
       - name: Build (warnings are errors)
         working-directory: laya-java
-        run: ./gradlew --no-daemon build -x test
+        run: python3 scripts/gradlew_retry.py -- ./gradlew --no-daemon build -x test
 
       # Without LAYA_CHECKPOINTS the checkpoint-backed factories abort by assumption and the rest
       # run. `--min-tests` is what stops an aborted suite from looking like a pass.
@@ -163,7 +171,7 @@ jobs:
       # step below is where the number is justified.
       - name: Tests that need no model
         working-directory: laya-java
-        run: ./gradlew --no-daemon test
+        run: python3 scripts/gradlew_retry.py -- ./gradlew --no-daemon test
       # Measured on the merged tree, Corretto 17, no checkpoints: 1192 registered, 24 abort,
       # 1168 RUN -- the floor counts what ran, so the aborted checkpoint-backed cases are not in
       # it. The floor is EXACT, with no margin, which is a change from the margin-of-4 this
@@ -327,6 +335,7 @@ jobs:
       - name: Tests that need no model, on JDK ${{ matrix.jdk }}
         working-directory: laya-java
         run: >
+          python3 scripts/gradlew_retry.py --
           ./gradlew --no-daemon
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_${{ runner.arch }},JAVA_HOME_${{ matrix.jdk }}_${{ runner.arch }}
           -Porg.gradle.java.installations.auto-detect=false
@@ -623,7 +632,7 @@ jobs:
           LAYA_CHECKPOINTS: ${{ github.workspace }}/laya-java/.work/checkpoints
           LAYA_ONNX_GRAPH: ${{ matrix.graph-model == 'multilingual' && format('{0}/laya-java/.work/onnx/multilingual/laya.onnx', github.workspace) || '' }}
           LAYA_TYPED_ONNX_GRAPH: ${{ matrix.graph-model == 'typed-decisions' && format('{0}/laya-java/.work/onnx/typed-decisions/laya.onnx', github.workspace) || '' }}
-        run: ./gradlew --no-daemon test ${{ matrix.tests }}
+        run: python3 scripts/gradlew_retry.py -- ./gradlew --no-daemon test ${{ matrix.tests }}
       # A checkpoint-backed factory that aborts is not a pass. With this cell's checkpoints present
       # nothing it runs may abort, and the floor catches a suite that silently stopped registering
       # its cases -- which is a thing that has happened here: five @TestFactory bodies generated

@@ -45,6 +45,9 @@ The two shipped checkpoints disagree on every one: english is `max_len 512 / hea
 fitted per-bucket temperatures, multilingual is `1024 / 256` with none, and multilingual reuses
 `<bos>` as its classification token and `<eos>` as its separator.
 
+The exported graph runs the sequential option layout only, so a checkpoint whose `option_layout` is
+`"parallel"`, or anything else but `"sequential"`, is refused when it is opened.
+
 ## Ask questions
 
 ```java

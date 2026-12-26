@@ -46,6 +46,11 @@ Replacing a source unloads the resident Agent (`onEvict` fires). A name one edit
 registers with a warning. `register` and `unregister` throw synchronously on a refusal; their
 promise settles after the `onEvict` hooks.
 
+Concurrent loads share one build per checkpoint. If you `attach` an Agent during a load, the
+waiting callers get the attached Agent. `unload(name)` removes the resident immediately and
+waits for that checkpoint's pending build. `unload()` does this for all checkpoints. A load
+started after the unload can run immediately, without reusing the old build.
+
 ## Local routing diagnostics
 
 Use `explain: true` on `analyse`, `Router.route`, or `Router.routeBatch` to inspect the

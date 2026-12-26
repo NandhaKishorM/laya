@@ -261,6 +261,64 @@ def test_ece_on_known_inputs():
     assert ece([], []) is None
 
 
+def test_reliability_table_on_known_inputs():
+    conf, corr = [0.1, 0.9, 0.9, 0.9], [False, True, True, False]
+    table = evals.reliability_table(conf, corr, bins=2)
+    assert [set(row) for row in table] == [
+        {"lo", "hi", "count", "mean_confidence", "accuracy", "gap"}] * 2
+    low, high = table
+    assert (low["lo"], low["hi"]) == (pytest.approx(0.0), pytest.approx(0.5))
+    assert (high["lo"], high["hi"]) == (pytest.approx(0.5), pytest.approx(1.0))
+    assert (low["count"], high["count"]) == (1, 3)
+    assert low["mean_confidence"] == pytest.approx(0.1)
+    assert high["mean_confidence"] == pytest.approx(0.9)
+    assert low["accuracy"] == pytest.approx(0.0)
+    assert high["accuracy"] == pytest.approx(2 / 3)
+    assert low["gap"] == pytest.approx(0.1)
+    assert high["gap"] == pytest.approx(0.9 - 2 / 3)
+    # One row per bin that holds an answer, low to high: the two middle quarters are empty.
+    quarters = evals.reliability_table(conf, corr, bins=4)
+    assert [(row["lo"], row["hi"], row["count"]) for row in quarters] == [
+        (pytest.approx(0.0), pytest.approx(0.25), 1), (pytest.approx(0.75), pytest.approx(1.0), 3)]
+
+
+def test_reliability_table_gaps_sum_to_ece():
+    """The table is the ECE before its weighted sum: same bins, same edges, same weights.
+
+    A table binned any other way prints per-bin gaps whose count-weighted sum disagrees with the
+    `ece` the same report prints next to it.
+    """
+    conf = [0.0, 0.05, 0.12, 0.33, 0.5, 0.51, 0.66, 0.8, 0.95, 1.0]
+    corr = [False, False, True, False, True, True, False, True, True, True]
+    for bins in (1, 10, 15):
+        edges = np.linspace(0, 1, bins + 1)
+        # Answers sitting exactly on an inner edge and on the last inner edge: a bin closed on the
+        # wrong side moves them to the neighbour and the sum drifts off the ECE.
+        c = conf + [float(edges[len(edges) // 2]), float(edges[-2])]
+        y = corr + [True, False]
+        table = evals.reliability_table(c, y, bins=bins)
+        assert sum(row["count"] for row in table) == len(c)
+        weighted = sum(row["count"] / len(c) * row["gap"] for row in table)
+        assert weighted == pytest.approx(ece(c, y, bins=bins)), bins
+    # The first bin is closed on both sides and the others only on the right, as in `ece`:
+    # 0.0 and 0.5 both land in [0, 0.5], and 1.0 in (0.5, 1].
+    table = evals.reliability_table([0.0, 0.5, 1.0], [False, True, True], bins=2)
+    assert [row["count"] for row in table] == [2, 1]
+    assert table[0]["mean_confidence"] == pytest.approx(0.25)
+    assert table[0]["accuracy"] == pytest.approx(0.5)
+
+
+def test_reliability_table_empty_and_bad_bins():
+    assert evals.reliability_table([], []) == []
+    # A bin count `ece` refuses is refused here with the same error, rather than histogrammed
+    # into a table that looks calibrated.
+    for bad in (0, -1, True, 2.0):
+        with pytest.raises(ValueError) as refused:
+            ece([0.4, 0.9], [False, True], bins=bad)
+        with pytest.raises(ValueError, match=re.escape(str(refused.value))):
+            evals.reliability_table([0.4, 0.9], [False, True], bins=bad)
+
+
 def test_selective_metrics_on_known_inputs():
     # Brier of confidence-as-P(correct)
     assert brier([1.0, 0.0], [True, False]) == pytest.approx(0.0)
@@ -1041,6 +1099,68 @@ def test_evaluate_overall_and_slices():
     assert report.slices["language"]["de"]["choice_accuracy"] == pytest.approx(0.0)
     assert report.slices["qid"]["intent"]["choice_accuracy"] == pytest.approx(2 / 3)
     assert "choice_accuracy" in report.to_markdown()
+
+
+def _reliability_report():
+    dataset = Dataset([
+        Example("s1", Q, {"intent": "a"}, tags=("x",), language="en"),
+        Example("s2", Q, {"intent": "b"}, tags=("x", "y"), language="en"),
+        Example("s3", Q, {"intent": "a"}, language="de"),
+    ])
+    runner = StubRunner({
+        "s1": {"intent": choice_answer("a", 0.9)},     # right
+        "s2": {"intent": choice_answer("b", 0.6)},     # right
+        "s3": {"intent": choice_answer("b", 0.2)},     # wrong
+    })
+    return evaluate(runner, dataset, evaluators=[ChoiceAccuracy()])
+
+
+def _weighted_gap(table):
+    n = sum(row["count"] for row in table)
+    return sum(row["count"] / n * row["gap"] for row in table)
+
+
+def test_report_reliability_overall_and_by_slice():
+    report = _reliability_report()
+    overall = report.reliability(bins=2)
+    assert [(row["count"], row["accuracy"], row["mean_confidence"]) for row in overall] == [
+        (1, pytest.approx(0.0), pytest.approx(0.2)), (2, pytest.approx(1.0), pytest.approx(0.75))]
+    by_language = report.reliability("language", bins=2)
+    assert sorted(by_language) == ["de", "en"]
+    assert [row["count"] for row in by_language["en"]] == [2]
+    assert [row["count"] for row in by_language["de"]] == [1]
+    assert by_language["de"][0]["accuracy"] == pytest.approx(0.0)
+    assert [row["count"] for row in report.reliability("qid", bins=2)["intent"]] == [1, 2]
+    by_tag = report.reliability("tag", bins=2)
+    assert sorted(by_tag) == ["x", "y"]
+    assert [row["count"] for row in by_tag["x"]] == [2]
+
+    # At the default bins every table re-adds to the `ece` the report already prints beside it.
+    assert _weighted_gap(report.reliability()) == pytest.approx(report.overall["ece"])
+    for language, table in report.reliability("language").items():
+        assert _weighted_gap(table) == pytest.approx(report.slices["language"][language]["ece"])
+
+    # Only a case carrying both a confidence and a verdict is counted, as for `ece`.
+    partial = EvalReport(cases=[
+        {"language": "en", "confidence": 0.7, "correct": True},
+        {"language": "en", "confidence": None, "correct": True},
+        {"language": "en", "confidence": 0.4, "correct": None},
+    ])
+    assert sum(row["count"] for row in partial.reliability()) == 1
+    assert sum(row["count"] for row in partial.reliability("language")["en"]) == 1
+
+
+def test_reliability_does_not_change_existing_report_shapes():
+    """`reliability` only reads: the JSON a baseline stores and the markdown table stay as they were."""
+    report = _reliability_report()
+    before_json = json.dumps(report.to_json(), sort_keys=True)
+    before_markdown = report.to_markdown()
+    report.reliability()
+    for dimension in ("language", "model", "qid", "tag"):
+        report.reliability(dimension, bins=5)
+    assert json.dumps(report.to_json(), sort_keys=True) == before_json
+    assert report.to_markdown() == before_markdown
+    assert sorted(report.to_json()) == ["cases", "config", "overall", "slices"]
 
 
 # --------------------------------------------------------------- markdown cells

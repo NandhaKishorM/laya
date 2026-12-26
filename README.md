@@ -296,6 +296,27 @@ for text in ["मुझसे मार्च में दो बार शु�
 
 From the command line, `laya "My payment failed twice" --preset triage` answers a ready-made question set. More in the [full quickstart](#quickstart-route-mode-recommended) and the [docs](https://nandhakishorm.github.io/laya/).
 
+## Shield: a firewall against AI agent attacks
+
+For banks, financial startups and other companies whose customers log in and move money. An AI agent signs in with a stolen password, changes the phone number, waits three days and then sends the money. Each step looks ordinary. `laya.shield` remembers all of them.
+
+```python
+from laya.shield import Event, Shield
+
+shield = Shield(state_path="shield.json")
+answer = shield.check(Event("payment", account="4471", device="d-19", to="5501928831", amount=480, balance=4960))
+answer.verdict          # allow_now, require_approval (ask for a second step) or block
+```
+
+- **Any language:** `LAYA_SHIELD=1 laya-serve` adds `/v1/shield/check`, so Node, PHP, Java or anything else can ask over HTTP.
+- **Small:** rules and memory, no model and no GPU. About 12 KB per customer, a small fraction of a millisecond per check.
+- **Tested on 50 recorded attacks it had never seen:** it stopped 43 (2 blocked, 41 held for a second step). A code for every new device stops 32. It also asked about 10% of honest steps and blocked none.
+- **Not tested yet:** a live AI attacker that adapts, or a real bank's traffic. It is one layer, so start with a pilot.
+
+Install it with `pip install "laya[serve]>=0.7.0"`.
+
+How to connect it, what to send and what it can not do: [Shield](https://nandhakishorm.github.io/laya/shield/).
+
 ## Fine-tune for better accuracy
 
 The shipped checkpoints work zero-shot, but fine-tuning on decisions from your own domain is where accuracy jumps. On the typed-decisions benchmark (2,000 decisions across four workflows), the fine-tuned `laya-typed-decisions` checkpoint scores **0.766** accuracy, against **0.362** for the base English checkpoint on the same decisions.
@@ -305,6 +326,39 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 ## Documentation
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
+
+## What's new in 0.7.0
+
+* **Shield (`laya.shield`), a firewall against AI agent attacks** on a site whose customers log in and move
+  money (#1783). It remembers each account, device and payee, and answers every step with `allow_now`,
+  `require_approval` (ask for a second step) or `block`. It is rules and memory, with no model and no GPU.
+  `LAYA_SHIELD=1 laya-serve` adds `/v1/shield/check` for any language; it is off by default. On 50 recorded
+  attacks it had never seen it stopped 43 (2 blocked, 41 held for a second step), asked about 10% of honest
+  steps and blocked none of them. It has not been tested against a live attacker that adapts, or on a real
+  bank's traffic. See [Shield](https://nandhakishorm.github.io/laya/shield/).
+* **Changed: a `score` answer from the new engine now means what it does on the encoders.** `score` is the
+  expected level, so it can be 2.4, and the most likely level moved to `level` (#1779). Code that read `score`
+  from `laya.Agent(vegaml=True)` as a whole number should read `level`.
+* **Security: `RemoteRouter` no longer follows HTTP redirects** (#1760). A redirect could have sent your API key
+  to another host.
+* **Faster on CUDA:** the 16-bit weights are prepared once instead of on every request (#1752), and the decision
+  head projects in one call (#1688). A 500-token decision with one question went from 42.5 to 34.4 ms on a T4.
+  The prepared copy uses about 705 MB more GPU memory, and is dropped if the GPU runs out.
+* **`EvalReport.reliability()`** and `laya.evals.reliability_table` give the rows of a reliability diagram, whose
+  gaps add up to the reported ECE (#1756).
+* **`Router`:** replacing or removing a checkpoint while it loads no longer leaves the old one behind (#1698), and
+  an attached new-engine agent keeps its fitted routes after an eviction (#1666).
+* **New engine:** `min_confidence` is checked, and per-bucket maps work (#1670); a policy that fails to load
+  leaves the working one in place (#1667); a reload never mixes two calibrations in one prediction (#1692);
+  saving heads into a used folder drops the old calibration (#1693); shipped heads stay with the prediction
+  that asked for them (#1665).
+* **Bad numbers are refused instead of slipping through:** non-finite tool probabilities (#1671), timeouts
+  (#1673) and `OptionStabilityHook` thresholds (#1672). A `temperature_by_options` key no question can reach
+  now warns (#1674).
+* **Also fixed:** scores read from structured answers (#1697), `OptionStabilityHook` with a question's own option
+  order (#1758), and the agno integration passing on `task` and `lang_guess` (#1685).
+* **TypeScript, Java, Go, Rust and .NET** follow the Python fixes above. They are built from this repository and
+  are not part of the PyPI package.
 
 ## What's new in 0.6.0
 

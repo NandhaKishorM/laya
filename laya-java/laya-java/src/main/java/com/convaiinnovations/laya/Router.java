@@ -2318,7 +2318,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options) {
         return predictRouted(() -> route(state, questions, options), state, questions,
-                options == null ? null : options.lang(), Router::singlePass, null, HookCall.none());
+                options == null ? null : options.lang(), Router::onePass, null, HookCall.none());
     }
 
     /**
@@ -2345,7 +2345,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(Object state, Map<String, Question> questions,
             RouteOptions options, MinConfidence minConfidence, HookCall call) {
         return predictRouted(() -> route(state, questions, options, call), state, questions,
-                options == null ? null : options.lang(), Router::singlePass, minConfidence, call);
+                options == null ? null : options.lang(), Router::onePass, minConfidence, call);
     }
 
     /** {@link #predict(RouteDecision, Object, Map)} with an abstention threshold. */
@@ -2364,7 +2364,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions, MinConfidence minConfidence, HookCall call) {
         requireNonNull(decision, "decision");
-        return predictRouted(() -> decision, state, questions, null, Router::singlePass,
+        return predictRouted(() -> decision, state, questions, null, Router::onePass,
                 minConfidence, call);
     }
 
@@ -2377,7 +2377,7 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
     public Prediction predict(RouteDecision decision, Object state,
             Map<String, Question> questions) {
         requireNonNull(decision, "decision");
-        return predictRouted(() -> decision, state, questions, null, Router::singlePass, null,
+        return predictRouted(() -> decision, state, questions, null, Router::onePass, null,
                 HookCall.none());
     }
 
@@ -2540,19 +2540,19 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
                 left.reliability());
     }
 
+    /** {@link #predict}'s pass, with the token budgets a start hook may have set. */
+    private static Prediction onePass(Agent agent, Object state, Map<String, Question> questions,
+            String lang, Integer maxLen, Integer headMaxLen) {
+        return agent.predictBatch(Collections.singletonList(state), questions, lang, 0, false,
+                HookCall.none(), maxLen, headMaxLen).get(0);
+    }
+
     /** The inference a routed call runs: one pass, or a scan. */
     @FunctionalInterface
     private interface Pass {
 
         Prediction run(Agent agent, Object state, Map<String, Question> questions, String lang,
                 Integer maxLen, Integer headMaxLen);
-    }
-
-    /** One forward pass, at the token budgets the start hooks left on the context. */
-    private static Prediction singlePass(Agent agent, Object state,
-            Map<String, Question> questions, String lang, Integer maxLen, Integer headMaxLen) {
-        return agent.predictBatch(Collections.singletonList(state), questions, lang, 0, false,
-                HookCall.none(), maxLen, headMaxLen).get(0);
     }
 
     /**
@@ -2609,10 +2609,12 @@ public final class Router implements AutoCloseable, Predictor, BatchPredictor {
             PredictContext ctx = new PredictContext(Collections.singletonList(state), questions,
                     decision.modelName(), this);
             ctx.decision(decision);
+            // The token budgets a Router-level start hook sets reach the single pass, as they do
+            // for predictBatch. A scan is sized by its window and leaves them out.
             answered = Hooks.around(composed, ctx, policy,
                     (states, asked, maxLen, headMaxLen) -> withoutDefaultHooks(() ->
-                            List.of(pass.run(held.agent(), states.get(0), asked, resolved,
-                                    maxLen, headMaxLen))),
+                            List.of(pass.run(held.agent(), states.get(0), asked, resolved, maxLen,
+                                    headMaxLen))),
                     gate);
         }
         if (answered == null || answered.isEmpty()) {

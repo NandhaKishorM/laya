@@ -250,6 +250,9 @@ public sealed class CalibrationFileTests
         var identity = IdentityOf(router.OptionsFor(LayaCheckpoint.Multilingual), explicitDirectory: false);
         Assert.Equal("convaiinnovations/laya", identity.ModelIdOrPath);
         Assert.Equal("multilingual", identity.Subfolder);
+
+        using var forked = new LayaRouter(new LayaRouterOptions { EngineOptions = new() { HuggingFaceRepo = "me/laya-ft" } });
+        Assert.Equal(("me/laya-ft", "multilingual"), forked.OptionsFor(LayaCheckpoint.Multilingual).CalibrationSource);
     }
 
     // ── LoadCalibration on a built engine ─────────────────────────────────────

@@ -497,7 +497,7 @@ the whole calibration state: a second one replaces both temperature tables and t
 
 A `"version": 2` file records the checkpoint it was fitted for (`model_id_or_path`, `subfolder`, `config`). When that differs from
 the engine's, a warning says so and the file still loads. The engine's `model_id_or_path` is `ModelDirectory` (or
-`LAYA_ONNX_DIR`) when set, else `HuggingFaceRepo` with the checkpoint's subfolder; under a router, the registered source.
+`LAYA_ONNX_DIR`) when set, else `HuggingFaceRepo` with the checkpoint's subfolder; under a router, the registered source (a built-in checkpoint keeps `HuggingFaceRepo`).
 
 `Calibration.EceScore(conf, correct, bins: 15)` is Python's `ece_score`, for measuring a fit on held-out data.
 

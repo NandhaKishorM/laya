@@ -634,6 +634,30 @@ class EndToEndTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             train_model(None, self.tok, [], TrainConfig(), torch.device("cpu"), 64, 40)
 
+    def test_abstention_fit_survives_bad_input_but_not_a_defect(self):
+        # `laya.calibrate` raises ValueError and nothing else -- `_positive_int` for
+        # `min_bucket_n`, the range check for `target_error`, `_iter_records` for a malformed
+        # record -- so that is the whole set of failures worth continuing past. A checkpoint
+        # without a gate is usable; a fitter that raised TypeError because of a defect inside it
+        # is not a calibration set that was merely too small, and must not look like one.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with patch("laya.train.fit_abstention_thresholds",
+                       side_effect=ValueError("min_bucket_n must be a positive integer, got 0.5")):
+                report = self.run_finetune("out_abstain_value", epochs=1)
+        notes = [str(w.message) for w in caught if "abstention" in str(w.message)]
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("min_bucket_n must be a positive integer", notes[0])
+        self.assertEqual(report["abstention_thresholds"], {})
+
+        for boom in (TypeError("unsupported operand type(s) for /: 'str' and 'int'"),
+                     AttributeError("'list' object has no attribute 'get'"),
+                     KeyError("choice:3-5")):
+            with self.subTest(error=type(boom).__name__):
+                with patch("laya.train.fit_abstention_thresholds", side_effect=boom):
+                    with self.assertRaises(type(boom)):
+                        self.run_finetune("out_abstain_%s" % type(boom).__name__, epochs=1)
+
     def test_laya_train_cli_parser_and_validation(self):
         parser = build_train_parser()
         args = parser.parse_args(["--data", "train.csv", "--eval", "eval.csv", "--target-error", "0.05",

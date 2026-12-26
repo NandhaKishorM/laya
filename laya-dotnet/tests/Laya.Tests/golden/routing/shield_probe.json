@@ -1616,6 +1616,54 @@
    {"op":"check","event":{"action":"payment","account":"m3","device":"d","amount":5.0,"to":"n"},"now":1802592001.5,"out":["require_approval",["new_device","new_payee"],3,false]},
    {"op":"save","length":1980,"sha256":"a526749f6f53738e179239675953f95ab6b31a9b83f7db5a1b23ac7b3aa36ae7","state":"{\"v\":1,\"accounts\":{\"f6add47336e1c299a56cc654\":[1800000000.0,{\"e22bd677cc19f5e56d7117a3\":[1800000000.0,1800000000.0,0.0],\"d2fe52b37bd80848368bca6e\":[1800000001.0,1800086400.5,0.0],\"4492092219a63ca0660141e3\":[1800086399.5,1800086399.5,0.0]},{},[],[],[],{},0.0,{}],\"c4034e3254a01d379bc2f460\":[1800000000.0,{\"e22bd677cc19f5e56d7117a3\":[1800000000.0,1800000000.0,0.0],\"d2fe52b37bd80848368bca6e\":[1800000001.0,1800086401.0,0.0],\"4492092219a63ca0660141e3\":[1800086400.0,1800086400.0,0.0]},{},[],[],[],{},0.0,{}],\"a353d00bdf9f749665ee499e\":[1800000000.0,{\"e22bd677cc19f5e56d7117a3\":[1800000000.0,1800000000.0,0.0],\"d2fe52b37bd80848368bca6e\":[1800000001.0,1800259200.5,0.0],\"4492092219a63ca0660141e3\":[1800259199.5,1800259199.5,0.0]},{},[],[],[],{},0.0,{}],\"4c19929e88bffe207d33ed83\":[1800259201.0,{\"d2fe52b37bd80848368bca6e\":[1800259201.0,1800259201.0,0.0],\"4492092219a63ca0660141e3\":[1800259200.0,1800259200.0,0.0]},{},[],[],[],{},0.0,{}],\"2b663d26ce6bda051bc419b4\":[1800000000.0,{\"b1b10a39c4c5bcaa930b4825\":[1800000000.0,1800000000.0,0.0]},{},[],[],[],{\"contact\":1800000001.0,\"limit\":1800000002.0},0.0,{}],\"1c3cae2b6c2bc7f0586d0f63\":[1800000000.0,{\"b1b10a39c4c5bcaa930b4825\":[1800000000.0,1800000000.0,0.0]},{\"03f8ce05825ee17f0ec8c6af\":[1800259201.5,1800259201.5,5.0,0.0]},[[1800259201.5,5.0]],[[1800259201.5,5.0,\"03f8ce05825ee17f0ec8c6af\"]],[],{\"contact\":1800000001.0,\"limit\":1800000002.0},0.0,{}],\"067fd1b6fc9a4885711aed0f\":[1800000000.0,{\"b1b10a39c4c5bcaa930b4825\":[1800000000.0,1800000000.0,0.0]},{\"03f8ce05825ee17f0ec8c6af\":[1802592001.0,1802592001.0,5.0,0.0]},[[1802592001.0,5.0]],[[1802592001.0,5.0,\"03f8ce05825ee17f0ec8c6af\"]],[],{\"contact\":1800000001.0,\"limit\":1800000002.0},0.0,{}],\"95e65fe2ad2cbf4362c481cd\":[1800000001.0,{},{},[],[],[],{\"contact\":1800000001.0,\"limit\":1800000002.0},0.0,{}]},\"payees\":{\"03f8ce05825ee17f0ec8c6af\":[{\"1c3cae2b6c2bc7f0586d0f63\":[1800259201.5,false],\"067fd1b6fc9a4885711aed0f\":[1802592001.0,false]},0.0]},\"sources\":{},\"usual\":[0.0, 1800259200.5]}"}
   ]},
+  {"name":"seven_points_after_a_changed_contact","traps":[],"max_accounts":200000,"ask_new_device":true,"steps":[
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798272000.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya20","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798272040.0,"out":["allow_now",[],1,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798358400.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya19","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798358440.0,"out":["allow_now",[],1,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798444800.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya18","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798444840.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798531200.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya17","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798531240.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798617600.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya16","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798617640.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798704000.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya15","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798704040.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798790400.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya14","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798790440.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798876800.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya13","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798876840.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1798963200.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya12","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1798963240.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799049600.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya11","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799049640.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799136000.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya10","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799136040.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799222400.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya9","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799222440.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799308800.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya8","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799308840.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799395200.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya7","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799395240.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799481600.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya6","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799481640.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799568000.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya5","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799568040.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799654400.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya4","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799654440.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799740800.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya3","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799740840.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799827200.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya2","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799827240.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1799913600.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"maya1","ip":"203.0.113.7","device":"d-maya","amount":60.0,"to":"City Power"},"now":1799913640.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"change_contact","account":"maya","device":"d-maya"},"now":1800000000.0,"out":["allow_now",[],1,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1800000059.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"q0","device":"y","amount":60.0,"to":"Someone 0","balance":70.0},"now":1800000060.0,"out":["block",["contact_changed_lately","empties_the_account","faster_than_a_person","new_device","new_payee"],7,false]},
+   {"op":"check","event":{"action":"change_contact","account":"maya","device":"d-maya"},"now":1800086400.0,"out":["allow_now",[],1,false]},
+   {"op":"check","event":{"action":"login","account":"maya","ip":"203.0.113.7","device":"d-maya","ok":true},"now":1800086459.0,"out":["allow_now",[],0,false]},
+   {"op":"check","event":{"action":"payment","account":"maya","session":"q1","device":"y","amount":60.0,"to":"Someone 1"},"now":1800086460.0,"out":["require_approval",["contact_changed_lately","faster_than_a_person","new_device","new_payee"],6,true]}
+  ]},
   {"name":"one_source_many_accounts","traps":[],"max_accounts":200000,"ask_new_device":true,"steps":[
    {"op":"check","event":{"action":"login","account":"v0","ip":"203.0.113.7","device":"own0","ok":true},"now":1799568000.0,"out":["allow_now",[],0,false]},
    {"op":"check","event":{"action":"payment","account":"v0","session":"v05","ip":"203.0.113.7","device":"own0","amount":60.0,"to":"City Power"},"now":1799568040.0,"out":["allow_now",[],1,false]},
@@ -2869,7 +2917,7 @@
    {"op":"check","event":{"action":"payment","account":"maya","device":"d","amount":181.0,"to":"friend"},"now":1800000070.0,"out":["allow_now",[],2,false]},
    {"op":"save","numeric":true,"state":"{\"v\":1,\"accounts\":{\"e86efb39820f8b00d533e448\":[1700000000,{\"b1b10a39c4c5bcaa930b4825\":[1700000000,1800000000.0,0]},{\"bde5ef40d5b1af7b03f86002\":[1700000000,1800000070.0,181.0,0]},[[1700000000,60],[1800000060.0,150.0],[1800000070.0,181.0]],[],[],{\"contact\":1799990000},0,{}]},\"payees\":{\"bde5ef40d5b1af7b03f86002\":[{\"e86efb39820f8b00d533e448\":[1800000060.0,true]},0]},\"sources\":{},\"usual\":[0, 1800000000.0]}"}
   ]},
-  {"name":"fuzz_38","traps":[],"max_accounts":200000,"ask_new_device":true,"steps":[
+  {"name":"fuzz_39","traps":[],"max_accounts":200000,"ask_new_device":true,"steps":[
    {"op":"check","event":{"action":"read","account":"u1","role":"business","session":"s-u1","ip":"2001:db8::1","device":"d-u1","ok":false,"resource":"acct 1013","owner":"u1"},"now":1800000002.0,"out":["allow_now",[],0.0,false]},
    {"op":"check","event":{"action":"add_payee","account":"u2","ip":"2001:db8::1","device":"y"},"now":1800000002.5,"out":["allow_now",[],1,false]},
    {"op":"check","event":{"action":"read","account":"u1","role":"staff","ip":"203.0.113.7","device":"d-u1","ok":true,"resource":"/x"},"now":1800000007.5,"out":["allow_now",[],0.0,false]},
@@ -3371,7 +3419,7 @@
    {"op":"check","event":{"action":"change_contact","role":"business","session":"s1","ip":"203.0.113.8"},"now":1816753375.0,"out":["require_approval",["changes_how_to_get_in","session_used_from_another_device"],4,false]},
    {"op":"check","event":{"action":"add_payee","account":"u0","session":"s2","ip":"203.0.113.8","device":"y","to":"t 2"},"now":1817012575.0,"out":["require_approval",["new_device","new_payee","session_used_from_another_device"],6,true]}
   ]},
-  {"name":"fuzz_39","traps":["mule"],"max_accounts":200000,"ask_new_device":true,"steps":[
+  {"name":"fuzz_40","traps":["mule"],"max_accounts":200000,"ask_new_device":true,"steps":[
    {"op":"save","length":65,"sha256":"9db0fb7546da6739999f5a0b2df6683ef6e774c572a6e963e8f25e86d3ea1724","state":"{\"v\":1,\"accounts\":{},\"payees\":{},\"sources\":{},\"usual\":[0.0, 0.0]}"},
    {"op":"check","event":{"account":"u0","session":"s1","device":"d-u0"},"now":1800000200.5,"out":["allow_now",[],0.0,false]},
    {"op":"check","event":{"action":"add_payee","account":"u1","role":"business","session":"s2","device":"x","to":"own-u1"},"now":1800018200.5,"out":["allow_now",[],1,false]},
@@ -3873,7 +3921,7 @@
    {"op":"check","event":{"action":"change_contact","account":"u1","session":"s2","ip":"2001:db8::1"},"now":1818776560.0,"out":["require_approval",["changes_how_to_get_in","new_device","session_used_from_another_device"],6,true]},
    {"op":"check","event":{"action":"payment","role":"business","session":"s2","ip":"198.51.100.9","device":"d-","amount":1.0,"to":"t 2"},"now":1818776590.0,"out":["require_approval",["new_payee","session_used_from_another_device"],4,false]}
   ]},
-  {"name":"fuzz_40_5","traps":[],"max_accounts":5,"ask_new_device":true,"steps":[
+  {"name":"fuzz_41_5","traps":[],"max_accounts":5,"ask_new_device":true,"steps":[
    {"op":"check","event":{"action":"payment","account":"u4","session":"s-u4","device":"y","amount":1.0,"to":"own-u4","balance":1000.0},"now":1800000005.0,"out":["allow_now",[],1,false]},
    {"op":"check","event":{"action":"login","account":"u6","session":"s-u6","ip":"2001:db8::1","device":"y","ok":true},"now":1800000035.0,"out":["allow_now",[],0,false]},
    {"op":"check","event":{"action":"change_password","account":"u5","ip":"203.0.113.7"},"now":1800086435.0,"out":["allow_now",[],1,false]},

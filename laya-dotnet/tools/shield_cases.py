@@ -588,6 +588,18 @@ def exact_boundaries(r):
     r.save()
 
 
+def seven_points_after_a_changed_contact(r):
+    # Seven points are blocked outright once the contact was changed; six still get a second step.
+    life(r)
+    for k, balance in enumerate((70.0, None)):
+        at = T + k * DAY
+        r.check(at, "change_contact", account="maya", device="d-maya")
+        r.check(at + 59, "login", account="maya", device="d-maya", ip="203.0.113.7", ok=True)
+        r.check(
+            at + 60, "payment", account="maya", session=f"q{k}", device="y", to=f"Someone {k}", amount=60, balance=balance
+        )
+
+
 def one_source_many_accounts(r):
     for i in range(4):
         life(r, account=f"v{i}", device=f"own{i}", days=5)
@@ -881,6 +893,7 @@ STORIES = [
     (code_to_the_thiefs_number, {}),
     (confirm_times, {}),
     (exact_boundaries, {}),
+    (seven_points_after_a_changed_contact, {}),
     (one_source_many_accounts, {}),
     (wrong_passwords_then_right, {}),
     (no_second_step_for_new_devices, {"ask_new_device": False}),

@@ -30,10 +30,23 @@ see [Installing](README.md#installing).
   warns about `temperature_by_options` keys no question can ask for, in the checkpoint's table and
   in each `lang_temperatures` table. `AgentConfig.fromJson` and `fromReader` parse any layout.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
+- SHA-256 digest checks on `Agent.open` (Python's `verify_digests`): pass a map of path to hex
+  digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is
+  read; a mismatch or unsafe path throws `IllegalArgumentException` and a missing file
+  `FileNotFoundException`, with Python's texts. Recorded from Python in `fixtures/digests.json`.
+- Per-checkpoint digests on `Router`: `Router.Builder.sha256Digests`, and the nested
+  `{model: {path: digest}}` form of `LAYA_SHA256_DIGESTS`, as Python's `sha256_digests`. Both
+  factory interfaces gain a `create` overload that receives the map; its default refuses a
+  non-empty one. Recorded from Python in `fixtures/router_digests.json`.
 - `Usage` and truncation reporting, including which question is blamed for a truncation, and
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
   building, collation, answer decoding and calibration.
+- `MinConfidence`, Python's `min_confidence`: one threshold or one per option-count bucket, taken
+  by `predict` and `predictBatch` on `Agent` and `Router`. The verdicts are on the new
+  `Prediction.gate()`, end hooks see them, and a refused value fails before any hook or forward
+  pass. `Decisions.decide` hands its threshold to an `Agent` or `Router`, so their end hooks see
+  it too. A refused NaN or infinity is now spelled `nan` / `inf`, as Python spells it.
 - Question-level `option_order`: `Question.withOptionOrder` shows slot `s` the option
   `order[s]` on `predict`, `predictBatch` and `predictLong`, with probabilities returned in the
   order the question was defined. A non-permutation is refused with Python's message. The order
@@ -70,6 +83,9 @@ see [Installing](README.md#installing).
   the windows or the window count, and `truncated` is a flag rather than a count of windows.
   Answers the hooks leave untouched keep their window, and reliability reports they attach are
   on the new `LongPrediction.reliability()`. `windows` is 0 only when a start hook answered.
+- Per-call hooks on `Router`: `route`, `predict`, `predictLong` and `predictBatch` take a
+  `HookCall`, as Python's `hooks`, `on_predict_start`, `on_predict_end`, `hooks_raise` and
+  `hooks_timeout`. Its hooks run after the installed ones, `onRoute` included.
 - `sequence.WindowPlan`: how a scan over a state longer than one sequence is sized —
   `stateRoom`, `budget` and `batchCap`, ported from `laya.common`. The window is capped at the
   room the questions leave, and at the *smallest* room when several are asked, because a window
@@ -151,6 +167,17 @@ see [Installing](README.md#installing).
 - `Presets`: the five preset question sets, compared against the reference word for word.
 - `Router`: checkpoint selection with its reason strings, plus a load-and-evict lifecycle with
   leases, so a checkpoint in use is never closed under a caller.
+- `Router.register`, `unregister` and `registered`: checkpoints of the caller's own, served by name
+  beside the built-ins, with the reference's refusals. A name replaced or removed while it is
+  loading still answers the callers already waiting, is never cached, and its session is closed
+  after its last user. `RouteDecision.modelName`, `Lease.modelName`, `loadedNames`, `resolve`,
+  `Builder.register`, `defaultModel` and `registeredAgents` go with them.
+- `Router.routeBatch`: Python's `route_batch`, one decision per request with `onRoute` for each and
+  no checkpoint loaded. `route` and `routeBatch` take `explain`, which adds
+  `Analysis.diagnostic()` (also from `LanguageDetection.analyseExplained`): the rule that decided
+  and, for a line or field, where it was. `predictBatch` can report what `sortByLength` did through
+  `Router.BatchDiagnostics`, Python's `diagnostics`. Recorded from Python in
+  `fixtures/route_batch.json`.
 - `Shortlist`: cosine ranking over a caller's embedder, with an LRU cache and numpy's tie order.
 - `Shortlist.predictTournament`: elimination rounds over a large choice, a port of
   `predict_tournament`, with no embedder.

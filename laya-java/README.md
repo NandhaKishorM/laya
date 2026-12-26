@@ -220,6 +220,38 @@ shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
 `(s, q) -> router.predictBatch(s, q, options)` as the runner.
 
+`routeBatch` makes the same decisions without loading a checkpoint, running `onRoute` once per
+request. With `explain` set, on it or on `route`, a decision that came from detection says why:
+
+```java
+List<Router.RouteDecision> decided = router.routeBatch(requests, HookCall.none(), true);
+decided.get(0).detection().diagnostic();   // Diagnostic[stage=..., reason=..., source=...]
+```
+
+`stage` is `whole_state`, `segment` or `value`, and `source` names the leaf, path and line of the
+last two, never its text. To see whether `sortByLength` could reorder anything, pass a
+`Router.BatchDiagnostics` as the last argument of `predictBatch` and read `sortByLength()`: the
+forward-pass groups, how many were larger than `batchSize`, and the smallest and largest.
+
+### Checkpoints of your own
+
+```java
+router.register("papers", "/models/laya-papers", "fine-tuned on paper sections");
+router.predict(state, questions, Router.RouteOptions.none().model("papers"));
+router.registered();      // {papers=RegisteredCheckpoint[source=/models/laya-papers, description=...]}
+router.unregister("papers");
+```
+
+A registered name works wherever a built-in one does, and is never chosen automatically unless it
+is the router's default (`Builder.register` with `defaultModel`). It has no `Checkpoint` constant:
+read `RouteDecision.modelName`, `Lease.modelName` and `loadedNames()`; `loaded()` and `unload` report
+the built-ins only. By default the source is a local directory holding the checkpoint and its
+graphs; nothing is downloaded, so give `Builder.registeredAgents` a factory for anything else.
+
+Registering a name again with a different source unloads it. If that happens while it is loading,
+callers already waiting get the old agent and later ones build the new source. An agent `load`
+returned that way stays open until `unloadAll` or `close`.
+
 ## Detection on its own
 
 `lang.LanguageDetection` is the router's evidence, usable without one:
@@ -348,6 +380,21 @@ AgentConfig cfg = AgentConfig.fromModelDirectory(Path.of("./checkpoint"));
 ```
 
 ## Abstaining on a low-confidence answer
+
+Pass a `MinConfidence` to `predict` or `predictBatch`, on an `Agent` or a `Router`, and read the
+verdicts from `Prediction.gate()`. End hooks see the same report.
+
+```java
+var p = agent.predict(ticket, questions, null, MinConfidence.of(0.8));
+var p2 = router.predict(ticket, questions, Router.RouteOptions.none(),
+        MinConfidence.of(Map.of("choice:3-5", 0.6, "default", 0.8)));
+p.gate().ifPresent(report -> report.forEach((id, v) -> { /* v.abstention(), v.threshold() */ }));
+```
+
+A verdict belongs to the answer it judged. An end hook that rebuilds a `Prediction` passes
+`gate()` on to keep it; a replaced answer drops its own. `predictLong` takes no threshold.
+
+The gate can also be applied to answers you already have:
 
 ```java
 var gated = ConfidenceGate.apply(prediction.answers(), 0.8);   // null = no gate at all
@@ -527,7 +574,7 @@ events no agent can:
 | event | when |
 |---|---|
 | `onRoute` | after a checkpoint is chosen, from every branch of `route` |
-| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload`, or attached while that build ran — not on a cache hit |
+| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload` — not on a cache hit, nor when an `attach` during the build wins |
 | `onEvict` | after one is dropped, by `maxLoaded`, `unload` or `unloadAll` — before the `onLoad` that caused it, as in the reference |
 
 `Router.predict` also dispatches one `onPredictStart`/`onPredictEnd` pair for the answer. As in the
@@ -557,6 +604,17 @@ loading failure every request of that checkpoint, as `onError` and `onPredictEnd
 as on `predict`, where the reference's `predict_batch` reports neither. The agent's installed hooks fire once
 per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
 from a router-level start hook, since a request's own budget is seeded there.
+
+`route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
+hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
+override the router's for that call only. `onLoad` and `onEvict` go to the installed and
+process-wide hooks alone. It is the last argument of the longest form of each method, with a null
+`MinConfidence` for no gate.
+
+```java
+router.predict(ticket, questions, Router.RouteOptions.none(), null,
+        HookCall.of(tracer).timeout(Duration.ofSeconds(1)));
+```
 
 Hooks are dispatched outside the router's lock, so a hook may call back into the router —
 `loaded()`, `load`, `unload` — without deadlocking. Two consequences of that are yours to handle:
@@ -643,6 +701,63 @@ Question shuffled = q.withOptionOrder(2, 0, 1);    // ignore, refund, escalate
 The probabilities still come back as `refund, escalate, ignore`. It works on score and noul
 questions too. The order must be a permutation of the option indices, checked when the question is
 answered. `Shortlist` drops it, with a warning, from a choice it narrows.
+
+## Checking a checkpoint's files
+
+Pass the digests you reviewed, and `Agent.open` hashes those files before it reads the config, the
+tokenizer or the graph:
+
+```java
+Map<String, String> digests = new LinkedHashMap<>();
+digests.put("rl_agent_config.json", "<sha256 hex>");
+digests.put("tokenizer/tokenizer.json", "<sha256 hex>");
+digests.put("onnx", "<sha256 hex>");   // laya.onnx in the graph directory
+
+Agent agent = Agent.open(Path.of("./checkpoint"), Path.of("./model"), 0, digests);
+```
+
+Keys are paths relative to the model directory; absolute paths and `..` are refused. `onnx` (or
+`onnx_path`) is the one key that reaches the graph directory, and it names the fused `laya.onnx`
+only: its external data file, and a split export's two graphs, can be listed only when they sit
+under the model directory. A mismatch throws `IllegalArgumentException` and a missing file
+`FileNotFoundException`.
+
+Without a map, every `Agent.open` reads `LAYA_SHA256_DIGESTS`, a JSON object of the same shape;
+unset or blank checks nothing, and an empty map passed in code masks it.
+
+A router pins each checkpoint with its own map, keyed by name or alias:
+
+```java
+Router router = Router.builder()
+        .checkpointsRoot(Path.of("./checkpoints"))
+        .sha256Digests(Map.of("english", Map.of("tokenizer/tokenizer.json", "<sha256 hex>")))
+        .build();
+```
+
+The variable can do the same when it is nested, `{"english": {...}, "multilingual": {...}}`: the
+router then checks nothing for a checkpoint it does not name, and `Agent.open` on its own refuses
+the nested form. A map given in code replaces the variable's entry for that checkpoint, and an empty
+one checks nothing for it. A flat value applies to every checkpoint with no entry. A queued load
+keeps the digests it was queued with, and `unregister` removes a name's entry.
+
+`checkpointsRoot` and the default factory for registered checkpoints check these maps. A factory of
+your own has to override the `create` that takes one, or the router refuses a checkpoint with
+digests:
+
+```java
+.agents(new Router.AgentFactory() {
+    public Agent create(Router.Checkpoint checkpoint) throws IOException {
+        return create(checkpoint, null);
+    }
+
+    @Override
+    public Agent create(Router.Checkpoint checkpoint, Map<String, String> expectedSha256)
+            throws IOException {
+        Path directory = Path.of("./checkpoints", checkpoint.wireName());
+        return Agent.open(directory, directory, 4, expectedSha256);
+    }
+})
+```
 
 ## Threads
 

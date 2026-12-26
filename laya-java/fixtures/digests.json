@@ -1,0 +1,619 @@
+{
+  "files": {
+    "a.bin": [
+      "weights",
+      1
+    ],
+    "sub/b.bin": [
+      "tokenizer",
+      1
+    ],
+    "big.bin": [
+      "0123456789abcdef",
+      200000
+    ],
+    "empty.bin": [
+      "",
+      0
+    ]
+  },
+  "graph": {
+    "laya.onnx": [
+      "graph",
+      1
+    ]
+  },
+  "cases": [
+    {
+      "name": "empty-map",
+      "expected": {},
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "match",
+      "expected": {
+        "a.bin": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c",
+        "sub/b.bin": "5f97e3774c51edd1d63706c2ec3826c564a067794770cdab0f8c4797971cacf9",
+        "big.bin": "69cc92e41a3c392a040d45bd229a7e094995e7626c894611fc5864f2c4817c38",
+        "empty.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "match-uppercase-and-padded",
+      "expected": {
+        "a.bin": " \t9A129038D9A00AED0CF6A7EA059CA50A813449061AB87848CF1A13EAFDF33B2C　\n"
+      },
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "match-backslash",
+      "expected": {
+        "sub\\b.bin": "5f97e3774c51edd1d63706c2ec3826c564a067794770cdab0f8c4797971cacf9"
+      },
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "match-dot",
+      "expected": {
+        "./a.bin": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c"
+      },
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "trailing-slash",
+      "expected": {
+        "a.bin/": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'a.bin/': no such file under {model_dir}"
+    },
+    {
+      "name": "trailing-slashes",
+      "expected": {
+        "a.bin//": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'a.bin//': no such file under {model_dir}"
+    },
+    {
+      "name": "trailing-backslash",
+      "expected": {
+        "sub\\b.bin\\": "5f97e3774c51edd1d63706c2ec3826c564a067794770cdab0f8c4797971cacf9"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'sub\\\\b.bin\\\\': no such file under {model_dir}"
+    },
+    {
+      "name": "mismatch",
+      "expected": {
+        "a.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected 0000000000000000000000000000000000000000000000000000000000000000, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "mismatch-keeps-spelling",
+      "expected": {
+        "sub\\b.bin": "  ABC  "
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for sub\\b.bin: expected   ABC  , got 5f97e3774c51edd1d63706c2ec3826c564a067794770cdab0f8c4797971cacf9. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "mismatch-blank",
+      "expected": {
+        "a.bin": ""
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected , got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "mismatch-second",
+      "expected": {
+        "a.bin": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c",
+        "big.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for big.bin: expected 0000000000000000000000000000000000000000000000000000000000000000, got 69cc92e41a3c392a040d45bd229a7e094995e7626c894611fc5864f2c4817c38. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "first-failure-missing",
+      "expected": {
+        "gone.bin": "0000000000000000000000000000000000000000000000000000000000000000",
+        "a.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'gone.bin': no such file under {model_dir}"
+    },
+    {
+      "name": "first-failure-mismatch",
+      "expected": {
+        "a.bin": "0000000000000000000000000000000000000000000000000000000000000000",
+        "gone.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected 0000000000000000000000000000000000000000000000000000000000000000, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "missing",
+      "expected": {
+        "gone.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'gone.bin': no such file under {model_dir}"
+    },
+    {
+      "name": "missing-quote",
+      "expected": {
+        "it's.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify \"it's.bin\": no such file under {model_dir}"
+    },
+    {
+      "name": "missing-both-quotes",
+      "expected": {
+        "it's\".bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'it\\'s\".bin': no such file under {model_dir}"
+    },
+    {
+      "name": "missing-nonprintable",
+      "expected": {
+        "café \n😀.bin": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'café\\xa0\\n😀.bin': no such file under {model_dir}"
+    },
+    {
+      "name": "missing-unspellable",
+      "expected": {
+        "a?b*c": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'a?b*c': no such file under {model_dir}"
+    },
+    {
+      "name": "missing-nul",
+      "expected": {
+        "a\u0000b": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'a\\x00b': no such file under {model_dir}"
+    },
+    {
+      "name": "directory",
+      "expected": {
+        "sub": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'sub': no such file under {model_dir}"
+    },
+    {
+      "name": "directory-dot",
+      "expected": {
+        ".": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify '.': no such file under {model_dir}"
+    },
+    {
+      "name": "trailing-parent",
+      "expected": {
+        "sub/..": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'sub/..': no such file under {model_dir}"
+    },
+    {
+      "name": "absolute-posix",
+      "expected": {
+        "/etc/passwd": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe absolute path in expected digests: '/etc/passwd'"
+    },
+    {
+      "name": "absolute-backslash",
+      "expected": {
+        "\\windows\\x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe absolute path in expected digests: '\\\\windows\\\\x'"
+    },
+    {
+      "name": "absolute-unc",
+      "expected": {
+        "\\\\host\\share\\x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe absolute path in expected digests: '\\\\\\\\host\\\\share\\\\x'"
+    },
+    {
+      "name": "absolute-drive",
+      "expected": {
+        "C:/x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe absolute path in expected digests: 'C:/x'"
+    },
+    {
+      "name": "absolute-drive-backslash",
+      "expected": {
+        "c:\\x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe absolute path in expected digests: 'c:\\\\x'"
+    },
+    {
+      "name": "absolute-any-drive-letter",
+      "expected": {
+        "😀:/x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe absolute path in expected digests: '😀:/x'"
+    },
+    {
+      "name": "escape-empty",
+      "expected": {
+        "": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: ''"
+    },
+    {
+      "name": "escape-parent",
+      "expected": {
+        "..": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: '..'"
+    },
+    {
+      "name": "escape-leading",
+      "expected": {
+        "../x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: '../x'"
+    },
+    {
+      "name": "escape-backslash",
+      "expected": {
+        "..\\x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: '..\\\\x'"
+    },
+    {
+      "name": "escape-middle",
+      "expected": {
+        "sub/../../x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: 'sub/../../x'"
+    },
+    {
+      "name": "escape-even-when-inside",
+      "expected": {
+        "sub/../a.bin": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: 'sub/../a.bin'"
+    },
+    {
+      "name": "drive-only",
+      "expected": {
+        "C:x": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe drive-anchored path in expected digests: 'C:x'"
+    },
+    {
+      "name": "drive-anchored",
+      "expected": {
+        "a/b:c": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe drive-anchored path in expected digests: 'a/b:c'"
+    },
+    {
+      "name": "drive-anchored-backslash",
+      "expected": {
+        "a\\1:c": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe drive-anchored path in expected digests: 'a\\\\1:c'"
+    },
+    {
+      "name": "drive-anchored-astral",
+      "expected": {
+        "a/😀:c": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: unsafe drive-anchored path in expected digests: 'a/😀:c'"
+    },
+    {
+      "name": "colon-third",
+      "expected": {
+        "ab:c": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'ab:c': no such file under {model_dir}"
+    },
+    {
+      "name": "onnx",
+      "expected": {
+        "onnx": "eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d"
+      },
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "onnx-path",
+      "expected": {
+        "onnx_path": "eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d"
+      },
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "onnx-mismatch",
+      "expected": {
+        "onnx": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for onnx: expected 0000000000000000000000000000000000000000000000000000000000000000, got eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "onnx-exact-case",
+      "expected": {
+        "ONNX": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "env": null,
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'ONNX': no such file under {model_dir}"
+    },
+    {
+      "name": "env-unset",
+      "expected": null,
+      "env": null,
+      "error": null
+    },
+    {
+      "name": "env-empty",
+      "expected": null,
+      "env": "",
+      "error": null
+    },
+    {
+      "name": "env-blank",
+      "expected": null,
+      "env": " \t\r\n 　\u001c ",
+      "error": null
+    },
+    {
+      "name": "env-empty-object",
+      "expected": null,
+      "env": "{}",
+      "error": null
+    },
+    {
+      "name": "env-match",
+      "expected": null,
+      "env": "  {\"a.bin\": \"9A129038D9A00AED0CF6A7EA059CA50A813449061AB87848CF1A13EAFDF33B2C\", \"onnx\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"}\n",
+      "error": null
+    },
+    {
+      "name": "env-mismatch",
+      "expected": null,
+      "env": "{\"a.bin\": \"0000000000000000000000000000000000000000000000000000000000000000\"}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected 0000000000000000000000000000000000000000000000000000000000000000, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-duplicate-key-last-wins",
+      "expected": null,
+      "env": "{\"a.bin\": \"0000000000000000000000000000000000000000000000000000000000000000\", \"a.bin\": \"9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c\"}",
+      "error": null
+    },
+    {
+      "name": "env-duplicate-key-keeps-place",
+      "expected": null,
+      "env": "{\"gone.bin\": \"1\", \"a.bin\": \"2\", \"gone.bin\": \"3\"}",
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'gone.bin': no such file under {model_dir}"
+    },
+    {
+      "name": "env-unsafe",
+      "expected": null,
+      "env": "{\"../x\": \"00\"}",
+      "error": "ValueError",
+      "message": "laya: unsafe path in expected digests: '../x'"
+    },
+    {
+      "name": "env-value-int",
+      "expected": null,
+      "env": "{\"a.bin\": 7}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected 7, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-float",
+      "expected": null,
+      "env": "{\"a.bin\": 1.50}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected 1.5, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-exponent",
+      "expected": null,
+      "env": "{\"a.bin\": 1e400}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected inf, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-nan",
+      "expected": null,
+      "env": "{\"a.bin\": NaN}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected nan, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-true",
+      "expected": null,
+      "env": "{\"a.bin\": true}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected True, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-null",
+      "expected": null,
+      "env": "{\"a.bin\": null}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected None, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-list",
+      "expected": null,
+      "env": "{\"a.bin\": [\"x\", 1]}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected ['x', 1], got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-value-object",
+      "expected": null,
+      "env": "{\"english\": {\"a.bin\": \"9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c\"}, \"a.bin\": {\"k\": null}}",
+      "error": "FileNotFoundError",
+      "message": "laya: cannot verify 'english': no such file under {model_dir}"
+    },
+    {
+      "name": "env-value-object-mismatch",
+      "expected": null,
+      "env": "{\"a.bin\": {\"k\": null}}",
+      "error": "ValueError",
+      "message": "laya: SHA-256 mismatch for a.bin: expected {'k': None}, got 9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c. The artifact does not match the reviewed digest; refusing to load it."
+    },
+    {
+      "name": "env-not-a-mapping-list",
+      "expected": null,
+      "env": "[]",
+      "error": "ValueError",
+      "message": "expected_sha256 must be a mapping of artifact paths to digests"
+    },
+    {
+      "name": "env-not-a-mapping-string",
+      "expected": null,
+      "env": "\"a.bin\"",
+      "error": "ValueError",
+      "message": "expected_sha256 must be a mapping of artifact paths to digests"
+    },
+    {
+      "name": "env-not-a-mapping-number",
+      "expected": null,
+      "env": "5",
+      "error": "ValueError",
+      "message": "expected_sha256 must be a mapping of artifact paths to digests"
+    },
+    {
+      "name": "env-not-a-mapping-null",
+      "expected": null,
+      "env": "null",
+      "error": "ValueError",
+      "message": "expected_sha256 must be a mapping of artifact paths to digests"
+    },
+    {
+      "name": "env-unreadable",
+      "expected": null,
+      "env": "{bad",
+      "error": "ValueError",
+      "message": "LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256"
+    },
+    {
+      "name": "env-unreadable-trailing",
+      "expected": null,
+      "env": "{} x",
+      "error": "ValueError",
+      "message": "LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256"
+    },
+    {
+      "name": "env-unreadable-bom",
+      "expected": null,
+      "env": "﻿{}",
+      "error": "ValueError",
+      "message": "LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256"
+    },
+    {
+      "name": "env-unreadable-single-quotes",
+      "expected": null,
+      "env": "{'a.bin': '00'}",
+      "error": "ValueError",
+      "message": "LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256"
+    },
+    {
+      "name": "env-unreadable-too-deep",
+      "expected": null,
+      "env": "[",
+      "env_repeat": 30000,
+      "error": "ValueError",
+      "message": "LAYA_SHA256_DIGESTS must be a JSON object of artifact->sha256"
+    },
+    {
+      "name": "env-explicit-empty-masks-env",
+      "expected": {},
+      "env": "{bad",
+      "error": null
+    },
+    {
+      "name": "env-explicit-wins-over-env",
+      "expected": {
+        "a.bin": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c"
+      },
+      "env": "{\"a.bin\": \"0000000000000000000000000000000000000000000000000000000000000000\"}",
+      "error": null
+    }
+  ]
+}

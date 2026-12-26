@@ -509,10 +509,13 @@ const calibration = JSON.parse(readFileSync("calibration.json", "utf8"));
 const agent = await Agent.load("convaiinnovations/laya", { calibration }); // or new Agent({ ..., calibration })
 ```
 
-Its `temperature`, `temperature_by_options` and `binning_map` replace the checkpoint's, and a file
+`agent.loadCalibration(calibration)` applies one to an agent already built.
+
+Its `temperature`, `temperature_by_options` and `binning_map` replace the current ones, and a file
 with no `binning_map` clears the map. Language overrides keep the checkpoint's temperatures. A bad
-shape or binning value throws with Python's message, and an unusable temperature is clamped with
-Python's warning. The version-2 check that the file was fitted for this checkpoint is not made.
+shape or binning value throws with Python's message and changes nothing, and an unusable
+temperature is clamped with Python's warning. A version-2 file fitted for another checkpoint
+(model id or path, subfolder, config) warns and still loads.
 
 
 ## Example (repo root)

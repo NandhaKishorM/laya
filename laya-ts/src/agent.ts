@@ -29,6 +29,7 @@ import type { OptionStabilityReport } from "./option-stability.js";
 import { predictLong, recordLongResults, finishLongResults, isLongCall, type LongPredictOptions, type LongResult } from "./predict-long.js";
 import {
   checkBatchSize, pyRepr, readCalibrationPayload, refuseUnsupportedOptionLayout, temperatureRejected, type CalibrationPayload,
+  CALIBRATION_VERSION, warnCalibrationIdentityMismatch, type CalibrationIdentity,
 } from "./common.js";
 export type { LongPredictOptions, LongResult, LongUsage, LongAnswer, LongWindow } from "./predict-long.js";
 import { encodeWithData, parseTokenizerJson, type TokenizerLike } from "./tokenizer.js";
@@ -138,6 +139,8 @@ export interface AgentOptions {
    * `model_id_or_path` is. `Agent.load` sets it; a directly constructed Agent may leave it out.
    */
   modelIdOrPath?: string | null;
+  /** Subfolder of that repo or directory; with `modelIdOrPath`, what a calibration file is compared against. */
+  subfolder?: string | null;
   /** Commit SHA the artifacts were loaded from (pinned/requested or `x-repo-commit`); null for local dirs. */
   revision?: string | null;
   max_len?: number;
@@ -153,8 +156,9 @@ export interface AgentOptions {
    * `temperature`, `temperature_by_options` and `binning_map` replace the checkpoint's and any
    * given above, a file with no `binning_map` clears the map, and language overrides keep the
    * checkpoint's temperatures. A bad shape or binning value throws with Python's message; an
-   * unusable temperature is clamped with a warning. The version-2 checkpoint identity check is
-   * not made: this port is not given the model id it compares.
+   * unusable temperature is clamped with a warning. A version-2 file fitted for another
+   * checkpoint (`modelIdOrPath`, `subfolder`, `cfg`) warns and still loads.
+   * `Agent.loadCalibration` does the same to an agent already built.
    */
   calibration?: unknown;
   /**
@@ -487,6 +491,8 @@ export class Agent extends HookRegistry {
   tok: TokenizerLike;
   maxLen: number;
   headMaxLen: number;
+  /** Python's `(model_id_or_path, subfolder, _config_identity(cfg))`, fixed at construction. */
+  private readonly calibrationIdentity: CalibrationIdentity;
   temperatureRaw: unknown;
   temperatureByOptionsRaw: Record<string, unknown>;
   temperature: number[];
@@ -514,6 +520,11 @@ export class Agent extends HookRegistry {
     if (opts.binning_map !== undefined) cfg.binning_map = opts.binning_map;
     if (opts.binningMap !== undefined) cfg.binning_map = opts.binningMap;
     this.cfg = cfg;
+    // The checkpoint's own config, so option overrides above never read as another checkpoint.
+    const { temperature: _t, temperature_by_options: _b, ...config } = (opts.cfg ?? {}) as Record<string, unknown>;
+    this.calibrationIdentity = {
+      modelIdOrPath: opts.modelIdOrPath ?? null, subfolder: opts.subfolder ?? null, config,
+    };
     // Python's ONNX agent refuses the layout right after reading the config, before the
     // temperature shape; `Agent.load` already checked it in the loader, this covers a cfg passed in.
     refuseUnsupportedOptionLayout(cfg);
@@ -623,11 +634,22 @@ export class Agent extends HookRegistry {
       }
       this.langTemperatures[normL] = { temperature, temperatureByOptions };
     }
-    if (opts.calibration !== undefined) this.installCalibration(readCalibrationPayload(opts.calibration));
+    if (opts.calibration !== undefined) this.loadCalibration(opts.calibration);
+  }
+
+  /**
+   * Python `Agent.load_calibration`, taking the parsed file (`JSON.parse` it). It replaces
+   * `temperature`, `temperature_by_options` and `binningMap` as a whole, so a file with no
+   * `binning_map` clears the map; `lang_temperatures` overrides are kept. A refused payload
+   * throws and leaves the agent as it was.
+   */
+  loadCalibration(calibration: unknown): void {
+    this.installCalibration(readCalibrationPayload(calibration));
   }
 
   /** Python `calibrate._install_temperatures` plus the binning map, from a validated payload. */
   private installCalibration(cal: CalibrationPayload): void {
+    if (cal.version >= CALIBRATION_VERSION) warnCalibrationIdentityMismatch(cal.recorded, this.calibrationIdentity);
     this.temperatureRaw = cal.temperature;
     this.temperature = cal.temperature.map((t) => clampTemperature(t));
     this.temperatureByOptionsRaw = cal.temperatureByOptions;
@@ -1170,7 +1192,7 @@ export class Agent extends HookRegistry {
     }
     return new Agent({
       provider, tok, cfg, revision, lang_temperatures: opts?.lang_temperatures, calibration: opts?.calibration,
-      modelIdOrPath: modelDirOrRepo,
+      modelIdOrPath: modelDirOrRepo, subfolder: sub,
     });
   }
 }

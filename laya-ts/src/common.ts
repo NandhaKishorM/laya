@@ -1025,8 +1025,54 @@ export function checkBinningMap(m: unknown): BinningMap {
   return out;
 }
 
+/** Python `laya.calibrate.CALIBRATION_VERSION`: files from this version record their checkpoint. */
+export const CALIBRATION_VERSION = 2;
+
+/** The checkpoint a calibration belongs to: Python's `(model_id_or_path, subfolder, config)`. */
+export interface CalibrationIdentity {
+  modelIdOrPath: unknown;
+  subfolder: unknown;
+  config: unknown;
+}
+
+/** Python's `==` over values `JSON.parse` returns: `1 == True`, and dict key order is ignored. */
+function pyJsonEquals(a: unknown, b: unknown): boolean {
+  if (a === null || a === undefined || b === null || b === undefined) return (a ?? null) === (b ?? null);
+  if (typeof a === "boolean" || typeof a === "number") {
+    return (typeof b === "boolean" || typeof b === "number") && Number(a) === Number(b);
+  }
+  if (typeof a !== "object" || typeof b !== "object") return a === b;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => pyJsonEquals(v, b[i]));
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length &&
+    keys.every((k) => Object.hasOwn(right, k) && pyJsonEquals(left[k], right[k]));
+}
+
+/** Python `calibrate._warn_if_identity_mismatch`: the file still loads. */
+export function warnCalibrationIdentityMismatch(recorded: CalibrationIdentity, current: CalibrationIdentity): void {
+  const sameConfig = pyJsonEquals(recorded.config, current.config);
+  if (sameConfig && pyJsonEquals(recorded.modelIdOrPath, current.modelIdOrPath) &&
+      pyJsonEquals(recorded.subfolder, current.subfolder)) {
+    return;
+  }
+  console.warn(
+    `calibration was fitted for model_id_or_path=${pyRepr(recorded.modelIdOrPath)} ` +
+      `subfolder=${pyRepr(recorded.subfolder)} but this agent is model_id_or_path=${pyRepr(current.modelIdOrPath)} ` +
+      `subfolder=${pyRepr(current.subfolder)}.${sameConfig ? "" : " Checkpoint config identity differs."} ` +
+      "Loading the temperatures anyway.",
+  );
+}
+
 /** A calibration file `laya.Agent.save_calibration` writes, read by `readCalibrationPayload`. */
 export interface CalibrationPayload {
+  /** `int(payload.get("version", 1))`, an absent or null version being 1. */
+  version: number;
+  /** The checkpoint the map was fitted for; only compared from `CALIBRATION_VERSION` on. */
+  recorded: CalibrationIdentity;
   temperature: unknown[];
   temperatureByOptions: Record<string, unknown>;
   binningMap: BinningMap | null;
@@ -1109,7 +1155,13 @@ export function readCalibrationPayload(payload: unknown): CalibrationPayload {
       }
     }
   }
-  return { temperature: [...temps], temperatureByOptions: { ...byOptions }, binningMap: binning as BinningMap | null };
+  return {
+    version: typeof version === "string" ? floatFromText(version)! : ((version as number | null | undefined) ?? 1),
+    recorded: { modelIdOrPath: payload.model_id_or_path, subfolder: payload.subfolder, config: payload.config },
+    temperature: [...temps],
+    temperatureByOptions: { ...byOptions },
+    binningMap: binning as BinningMap | null,
+  };
 }
 
 /**

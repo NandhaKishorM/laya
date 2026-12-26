@@ -260,6 +260,32 @@ describe("cached embedder", () => {
     );
   });
 
+  it("keeps an in-flight batch independent of a new model after cacheClear()", async () => {
+    let finish!: (rows: number[][]) => void;
+    const embed = cached(([key]) =>
+      key === "slow" ? new Promise<number[][]>((resolve) => { finish = resolve; }) : [[1, 2, 3]],
+    );
+    const pending = embed(["slow"]);
+    embed.cacheClear();
+    await embed(["new"]);
+    finish([[1, 2]]);
+
+    await expect(pending).resolves.toEqual([[1, 2]]);
+    expect(embed.cacheInfo().size).toBe(1);
+    expect(await embed(["new"])).toEqual([[1, 2, 3]]);
+    expect(embed.cacheInfo().hits).toBe(1);
+  });
+
+  it("still checks a delayed miss against its own hits after cacheClear()", async () => {
+    const embed = cached(([key]) => key === "hit" ? [[1, 2]] : [[3]]);
+    await embed(["hit"]);
+    const pending = embed(["hit", "miss"]);
+    embed.cacheClear();
+
+    await expect(pending).rejects.toThrow(/dim 1/);
+    expect(embed.cacheInfo().size).toBe(0);
+  });
+
   it("prevents in-flight embeddings from restoring entries into a cleared cache", async () => {
     let resolveEmbed: ((val: number[][]) => void) | null = null;
     const delayed = cached(

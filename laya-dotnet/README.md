@@ -41,6 +41,7 @@ hallucinate.
 - [Built-in presets](#built-in-presets)
 - [Hosting: lifetime, threading, DI](#hosting-lifetime-threading-and-dependency-injection)
 - [Routing, language detection, email and shortlist](#routing-language-detection-email-and-shortlist)
+- [Shield](#shield)
 - [API reference](#api-reference)
 - [Errors](#errors)
 - [Performance](#performance)
@@ -1048,6 +1049,26 @@ call, pass a function: `PredictTournament((s, q) => engine.Predict(s, q, options
 reply that lacks a group's answer throws `KeyNotFoundException` with Python's `KeyError` text (`'1'`).
 
 ---
+
+## Shield
+
+`Shield` (Python `laya.shield`, 0.7.0) is a firewall against attacks by AI agents on your own logins, look-ups,
+changes and payments. It is fixed rules and memory: no model, no checkpoint, nothing to download.
+
+```csharp
+var shield = new Shield(statePath: "shield.json", traps: ["/old-admin"]);
+var answer = shield.Check(new ShieldEvent("payment")
+    { Account = "4471", Session = "s-81", Device = "d-19", Ip = "203.0.113.7", To = "5501928831", Amount = 480, Balance = 4960 });
+// answer.Verdict: allow_now, require_approval (ask for a second step, then shield.Confirm(answer.CheckId)) or block
+shield.Report(answer.CheckId, "attack");   // or "safe"
+shield.Save();
+```
+
+`ShieldEvent.FromJson` checks an event that came from outside, with Python's refusals. Do not show `Reasons` to the
+caller, and call `Confirm` only from your own code. A state file written by Python loads here and the other way round
+(`statePath` plus its `.key`); numbers Python held as integers are written back as `480.0`, which reads the same. One
+instance is safe to share between threads; run one per process. The `laya-serve` HTTP endpoints are not ported. What it
+watches for and what it cannot do: [docs/shield.md](../docs/shield.md).
 
 ## API reference
 

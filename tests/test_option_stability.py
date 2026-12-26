@@ -414,6 +414,39 @@ hook_forced = OptionStabilityHook(accept=0.77, escalate=0.61, probes="reorder", 
 hook_forced.on_predict_start(ctx_forced)
 check("override/plan probes_ran is reorder", hook_forced._plans[ctx_forced.run_id]["ask"]["probes_ran"], ["reorder"])
 
+# 3b. Real Agent / ONNXAgent attributes (agent.cfg and agent.parallel_options, no .config)
+class RealStyleCfgAgent:
+    def __init__(self, option_layout="parallel"):
+        self.cfg = {"option_layout": option_layout}
+
+
+class RealStyleFlagAgent:
+    def __init__(self, parallel_options=True):
+        self.cfg = {}
+        self.parallel_options = parallel_options
+
+
+ctx_real_cfg = PredictContext(states=["test real cfg"], questions={"ask": dict(q_choice["ask"])},
+                              agent=RealStyleCfgAgent("parallel"))
+hook_real_cfg = OptionStabilityHook(accept=0.77, escalate=0.61, seed="fixed-seed")
+hook_real_cfg.on_predict_start(ctx_real_cfg)
+check("real-cfg/detects parallel layout from agent.cfg", OptionStabilityHook._detect_layout(ctx_real_cfg), "parallel")
+check("real-cfg/plan probes_ran is rename only", hook_real_cfg._plans[ctx_real_cfg.run_id]["ask"]["probes_ran"], ["rename"])
+
+ctx_real_flag = PredictContext(states=["test real flag"], questions={"ask": dict(q_choice["ask"])},
+                               agent=RealStyleFlagAgent(True))
+hook_real_flag = OptionStabilityHook(accept=0.77, escalate=0.61, seed="fixed-seed")
+hook_real_flag.on_predict_start(ctx_real_flag)
+check("real-flag/detects parallel layout from agent.parallel_options",
+      OptionStabilityHook._detect_layout(ctx_real_flag), "parallel")
+check("real-flag/plan probes_ran is rename only",
+      hook_real_flag._plans[ctx_real_flag.run_id]["ask"]["probes_ran"], ["rename"])
+
+ctx_real_seq = PredictContext(states=["test real seq"], questions={"ask": dict(q_choice["ask"])},
+                              agent=RealStyleCfgAgent("sequential"))
+check("real-cfg/detects sequential layout from agent.cfg",
+      OptionStabilityHook._detect_layout(ctx_real_seq), "sequential")
+
 # 4. Unprobed single-option question: returns None signals and probes=[]
 single_q = {"single": {"type": "choice", "instructions": "only one", "criteria": {"a": "only"}}}
 ctx_single = PredictContext(states=["test single"], questions=single_q, agent=seq_agent)

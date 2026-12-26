@@ -51,6 +51,10 @@ Everything is environment variables, so one image serves a laptop dev run and a 
 | `LAYA_MAX_BATCH_TOKENS` | tokens one `/v1/systemone/batch` FORWARD PASS may collate (`states` x questions x row width); a larger batch is split into several passes, not refused | `131072` |
 | `LAYA_JEV_STRICT` | serve the strict Jev wire contract: no root `routing`, no per-answer `action` / `answer_confidence`, no abstention gate report (`abstention`, `abstention_threshold`, `low_confidence`), no `confidence` on noul answers, and `usage` reduced to `input_tokens` + `output_tokens`. For clients that validate the response against the Jev contract with no extra fields | `0` |
 | `LAYA_TOURNAMENT_GROUP` | answer a `choice` with more options than this by elimination, in groups of this size, on `/v1/systemone` and `/v1/systemone/batch`, and raise their option cap from 100 to 255. See [Large choices](#large-choices-laya_tournament_group). Unset, or outside 2 to 100, is off | `0` |
+| `LAYA_SHIELD` | `1` adds `/v1/shield/check`, `/confirm` and `/report`, the firewall for your own site and API. Needs `LAYA_API_KEY`; the server does not start without it. See [Shield](shield.md) | `0` |
+| `LAYA_SHIELD_REPORT_KEY` | a second key for `/v1/shield/report`, different from `LAYA_API_KEY`. Without it nobody can report over the network | none |
+| `LAYA_SHIELD_STATE` | file that keeps what the shield learned, written once a minute and when the server stops | none |
+| `LAYA_SHIELD_TRAPS` | comma list of decoy paths and account numbers; whoever touches one is stopped | none |
 
 For a deployment published under a prefix such as `/laya`, set `LAYA_ROOT_PATH=/laya`.
 FastAPI uses it when generating OpenAPI and Swagger UI URLs. Configure the reverse proxy to

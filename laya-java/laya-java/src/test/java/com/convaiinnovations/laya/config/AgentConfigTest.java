@@ -261,4 +261,57 @@ final class AgentConfigTest {
                     "expected refusal for truthy " + truthy);
         }
     }
+
+    @TestFactory
+    @DisplayName("clampTemperature follows Python's float() grammar on strings and wide integers")
+    List<DynamicTest> clampTemperatureMatchesPythonFloatGrammar() {
+        // Expectations recorded from Python via:
+        // PYTHONPATH="$PWD" .venv/bin/python -c 'from laya.common import clamp_temperature; ...'
+        record Case(String label, Object input, double expected) {}
+        List<Case> cases = List.of(
+                // Java Double.parseDouble accepts these; Python float() rejects them (-> 1.0)
+                new Case("float suffix f", "2.0f", 1.0),
+                new Case("float suffix d", "2.0d", 1.0),
+                new Case("float suffix D", "3.5D", 1.0),
+                new Case("hex float", "0x1.8p+0", 1.0),
+                // Python float() accepts these; Java Double.parseDouble rejects them
+                new Case("underscore int clamped", "1_2", 5.0),
+                new Case("underscore fraction", "2.5_0", 2.5),
+                new Case("underscore exponent", "2.5e0_1", 5.0),
+                new Case("NBSP padded", "\u00a02.5\u00a0", 2.5),
+                new Case("figure space padded", "\u20072.5", 2.5),
+                new Case("ideographic space padded", "\u3000 2.5", 2.5),
+                new Case("Arabic-Indic digits", "\u0662.\u0665", 2.5),
+                // Special floats, overflow, underflow
+                new Case("inf", "inf", 1.0),
+                new Case("-inf", "-inf", 1.0),
+                new Case("nan", "nan", 1.0),
+                new Case("Infinity", "Infinity", 1.0),
+                new Case("1e999 overflow", "1e999", 1.0),
+                new Case("1e-999 underflow", "1e-999", 0.5),
+                // Whitespace, signs, leading/trailing dot
+                new Case("ASCII spaces", " 2.5 ", 2.5),
+                new Case("tab and newline", "\t2.5\n", 2.5),
+                new Case("leading plus", "+2.5", 2.5),
+                new Case("leading dot", ".5", 0.5),
+                new Case("trailing dot", "5.", 5.0),
+                // Malformed strings rejected by Python float()
+                new Case("double underscore", "1__2", 1.0),
+                new Case("leading underscore", "_12", 1.0),
+                new Case("trailing underscore", "12_", 1.0),
+                new Case("empty", "", 1.0),
+                new Case("spaces only", "   ", 1.0),
+                new Case("Arabic decimal separator", "\u0661\u066b\u0665", 1.0),
+                new Case("ASCII FS control char", "\u001c2.5", 1.0),
+                // Numeric non-String inputs (BigInteger overflow -> OverflowError -> 1.0)
+                new Case("BigInteger in double range", BigInteger.TEN.pow(308), 5.0),
+                new Case("BigInteger overflow", BigInteger.TEN.pow(400), 1.0),
+                new Case("negative BigInteger overflow", BigInteger.TEN.pow(400).negate(), 1.0));
+        List<DynamicTest> tests = new ArrayList<>(cases.size());
+        for (Case c : cases) {
+            tests.add(DynamicTest.dynamicTest(c.label(), () ->
+                    assertEquals(c.expected(), AgentConfig.clampTemperature(c.input()), 0.0)));
+        }
+        return tests;
+    }
 }

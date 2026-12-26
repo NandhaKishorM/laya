@@ -55,6 +55,25 @@ describe("cached embedder", () => {
     expect(() => cached(emb, true as any)).toThrow(/maxsize must be a positive integer/);
   });
 
+  it("rounds cold and warm rows to float32 before breaking a shortlist tie", async () => {
+    const vectors: Record<string, number[]> = { query: [1, 0], earlier: [1, 1], later: [1, 0.99999998] };
+    const embed = (texts: string[]) => texts.map((text) => vectors[text]);
+    const labels = ["earlier", "later"];
+    const cache = cachedEmbedFn(embed);
+
+    expect(await shortlistChoice("query", labels, embed, 1)).toEqual(["later"]);
+    expect(await shortlistChoice("query", labels, cache, 1)).toEqual(["earlier"]);
+    expect(await shortlistChoice("query", labels, cache, 1)).toEqual(["earlier"]);
+    expect(cache.cacheInfo().hits).toBe(3);
+  });
+
+  it("zeros float32 overflow without changing the embedder's rows", async () => {
+    const row = [1 / 3, 1e40, -1e40, -0];
+    const cache = cached(() => [row]);
+    expect(await cache(["a"])).toEqual([[0.3333333432674408, 0, 0, -0]]);
+    expect(row).toEqual([1 / 3, 1e40, -1e40, -0]);
+  });
+
   it("records hits and misses and deduplicates cold lookups", async () => {
     const calls: string[][] = [];
     const countingEmbed = async (texts: string[]) => {
@@ -258,6 +277,32 @@ describe("cached embedder", () => {
     await expect(mixed(["good", "bad"])).rejects.toThrow(
       /embedder returned dim 3, but the cache holds dim 2; call cacheClear\(\)/,
     );
+  });
+
+  it("keeps an in-flight batch independent of a new model after cacheClear()", async () => {
+    let finish!: (rows: number[][]) => void;
+    const embed = cached(([key]) =>
+      key === "slow" ? new Promise<number[][]>((resolve) => { finish = resolve; }) : [[1, 2, 3]],
+    );
+    const pending = embed(["slow"]);
+    embed.cacheClear();
+    await embed(["new"]);
+    finish([[1, 2]]);
+
+    await expect(pending).resolves.toEqual([[1, 2]]);
+    expect(embed.cacheInfo().size).toBe(1);
+    expect(await embed(["new"])).toEqual([[1, 2, 3]]);
+    expect(embed.cacheInfo().hits).toBe(1);
+  });
+
+  it("still checks a delayed miss against its own hits after cacheClear()", async () => {
+    const embed = cached(([key]) => key === "hit" ? [[1, 2]] : [[3]]);
+    await embed(["hit"]);
+    const pending = embed(["hit", "miss"]);
+    embed.cacheClear();
+
+    await expect(pending).rejects.toThrow(/dim 1/);
+    expect(embed.cacheInfo().size).toBe(0);
   });
 
   it("prevents in-flight embeddings from restoring entries into a cleared cache", async () => {

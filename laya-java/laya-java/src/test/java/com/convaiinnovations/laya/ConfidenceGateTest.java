@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -253,6 +254,88 @@ final class ConfidenceGateTest {
         assertTrue(ConfidenceGate.gateConfidence(neither).isEmpty(),
                 "no usable number is empty, never zero -- zero would read as a real confidence "
                 + "that fails every threshold");
+    }
+
+    @Test
+    @DisplayName("null probabilities on Choice and Score have no bucket and fall back cleanly")
+    void nullProbabilities() {
+        // Verified against Python:
+        //   PYTHONPATH="$PWD" .venv/bin/python -c '
+        //     from laya.confidence import _option_bucket, resolve_min_confidence, apply_confidence_gate
+        //     for a in [
+        //       {"type": "choice", "probabilities": None, "choice": "0", "answer_confidence": 0.7, "confidence": 0.5},
+        //       {"type": "score", "probabilities": None, "score": 1.0, "answer_confidence": 0.7, "confidence": 0.5},
+        //     ]:
+        //       assert _option_bucket(a) is None
+        //       assert resolve_min_confidence(a, {"choice:2": 0.9, "score:6-10": 0.9, "default": 0.8}) == 0.8
+        //       assert resolve_min_confidence(a, {"choice:2": 0.9, "score:6-10": 0.9}) == 0.0
+        //   '
+        Answer nullChoice = new Answer.Choice("0", null, 0.5, 0.7, 0.5);
+        Answer nullScore = new Answer.Score(1.0, Map.of(), null, 0.5, 0.7, 0.5);
+
+        assertEquals(Optional.empty(), ConfidenceGate.optionBucket(nullChoice),
+                "Choice with null probabilities has no bucket");
+        assertEquals(Optional.empty(), ConfidenceGate.optionBucket(nullScore),
+                "Score with null probabilities has no bucket");
+        assertEquals(Optional.of("noul:2"),
+                ConfidenceGate.optionBucket(new Answer.Noul(0.6, 0.6, 0.6, 0.5)),
+                "Noul still falls back to k=2");
+
+        Map<String, Double> withDefault = Map.of("choice:2", 0.9, "score:6-10", 0.9, "default", 0.8);
+        Map<String, Double> withoutDefault = Map.of("choice:2", 0.9, "score:6-10", 0.9);
+
+        assertEquals(0.8, ConfidenceGate.resolve(nullChoice, withDefault), 1e-12);
+        assertEquals(0.8, ConfidenceGate.resolve(nullScore, withDefault), 1e-12);
+        assertEquals(0.0, ConfidenceGate.resolve(nullChoice, withoutDefault), 1e-12);
+        assertEquals(0.0, ConfidenceGate.resolve(nullScore, withoutDefault), 1e-12);
+
+        Map<String, Answer> answers = new LinkedHashMap<>();
+        answers.put("c", nullChoice);
+        answers.put("s", nullScore);
+
+        Map<String, ConfidenceGate.Gated> gatedDefault =
+                ConfidenceGate.apply(answers, withDefault).orElseThrow();
+        for (String id : List.of("c", "s")) {
+            ConfidenceGate.Gated v = gatedDefault.get(id);
+            assertEquals(ConfidenceGate.Abstention.ABSTAINED, v.abstention(), id);
+            assertTrue(v.lowConfidence(), id);
+            assertEquals(0.8, v.threshold(), 1e-12, id);
+        }
+
+        Map<String, ConfidenceGate.Gated> gatedNoDefault =
+                ConfidenceGate.apply(answers, withoutDefault).orElseThrow();
+        for (String id : List.of("c", "s")) {
+            ConfidenceGate.Gated v = gatedNoDefault.get(id);
+            assertEquals(ConfidenceGate.Abstention.PASSED, v.abstention(), id);
+            assertFalse(v.lowConfidence(), id);
+            assertEquals(0.0, v.threshold(), 1e-12, id);
+        }
+    }
+
+    @Test
+    @DisplayName("checkMinConfidenceMap and apply reject null threshold values with Python's message")
+    void nullThresholdInMapIsRefused() {
+        // Verified against Python:
+        //   PYTHONPATH="$PWD" .venv/bin/python -c '
+        //     from laya.confidence import check_min_confidence_map
+        //     check_min_confidence_map({"choice:2": None})
+        //   '
+        // -> ValueError: min_confidence must be a float in [0.0, 1.0], got None
+        String expectedMessage = "min_confidence must be a float in [0.0, 1.0], got None";
+
+        Map<String, Double> nullBucketValue = Collections.singletonMap("choice:2", null);
+        IllegalArgumentException fromCheck = assertThrows(IllegalArgumentException.class,
+                () -> ConfidenceGate.checkMinConfidenceMap(nullBucketValue));
+        assertEquals(expectedMessage, fromCheck.getMessage());
+
+        Map<String, Double> nullDefaultValue = Collections.singletonMap("default", null);
+        IllegalArgumentException fromDefault = assertThrows(IllegalArgumentException.class,
+                () -> ConfidenceGate.checkMinConfidenceMap(nullDefaultValue));
+        assertEquals(expectedMessage, fromDefault.getMessage());
+
+        IllegalArgumentException fromApply = assertThrows(IllegalArgumentException.class,
+                () -> ConfidenceGate.apply(Map.of("q", choice(2)), nullBucketValue));
+        assertEquals(expectedMessage, fromApply.getMessage());
     }
 
     private static Answer choice(int options) {

@@ -193,7 +193,9 @@ def test_what_it_learned_survives_a_restart(tmp_path):
     life(f)
     f.save()
     assert "maya" not in open(path).read() and "City Power" not in open(path).read()
-    assert (tmp_path / "state.json.key").stat().st_mode & 0o077 == 0
+    if os.name == "posix":  # Windows has no owner, group and others bits: access there follows the folder
+        for name in ("state.json", "state.json.key"):
+            assert (tmp_path / name).stat().st_mode & 0o077 == 0, name
     g = Shield(state_path=path)
     assert g.check(
         Event("payment", account="maya", session="s", device="d-maya", to="City Power", amount=70), now=T

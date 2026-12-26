@@ -179,7 +179,8 @@ shield.report(Event("other", ip="198.51.100.8"), "attack")
 
 `save()` writes what it learned to `state_path`; `laya-serve` does it once a minute and when it stops.
 Names, account numbers, devices and addresses are kept only as keyed fingerprints. The key lies next to
-the file, readable only by its owner.
+the file, readable only by its owner. On Windows, access follows the folder, so choose one that only the
+server can open.
 
 ## Before you rely on it
 

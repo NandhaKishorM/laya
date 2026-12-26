@@ -732,7 +732,7 @@ export class Agent extends HookRegistry {
     } catch (err) {
       ctx.error = err;
       try {
-        await dispatchAsync(active, "onError", ctx, { raiseErrors });
+        await dispatchAsync(active, "onError", ctx, { raiseErrors, timeoutMs });
       } catch {
         // A failing onError hook must not hide the failure that triggered it.
       }

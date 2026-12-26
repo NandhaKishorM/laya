@@ -206,6 +206,67 @@ impl LayaError {
         }
     }
 
+    /// A second copy of this error, for another caller of the same failed build (Python raises
+    /// the one exception in each). The variant and the message are kept; an operating system or
+    /// parser error keeps only its kind and text, and a hook error only its text.
+    pub(crate) fn duplicate(&self) -> LayaError {
+        use LayaError::*;
+        match self {
+            Io(e) => Io(std::io::Error::new(e.kind(), e.to_string())),
+            Json(e) => Json(serde::de::Error::custom(e)),
+            ArtifactsNotFound { tried } => ArtifactsNotFound {
+                tried: tried.clone(),
+            },
+            DirectoryNotFound {
+                requested,
+                resolved,
+            } => DirectoryNotFound {
+                requested: requested.clone(),
+                resolved: resolved.clone(),
+            },
+            MissingFile { path, hint } => MissingFile {
+                path: path.clone(),
+                hint: hint.clone(),
+            },
+            Download(m) => Download(m.clone()),
+            Tokenizer(m) => Tokenizer(m.clone()),
+            Onnx(m) => Onnx(m.clone()),
+            InvalidQuestion(m) => InvalidQuestion(m.clone()),
+            InvalidConfig(m) => InvalidConfig(m.clone()),
+            CheckpointMismatch(m) => CheckpointMismatch(m.clone()),
+            &NoMarkers {
+                ref id,
+                head_max_len,
+                actual_markers,
+                expected_markers,
+                max_len,
+            } => NoMarkers {
+                id: id.clone(),
+                head_max_len,
+                actual_markers,
+                expected_markers,
+                max_len,
+            },
+            InvalidState(m) => InvalidState(m.clone()),
+            UnsupportedAggregate(m) => UnsupportedAggregate(m.clone()),
+            InvalidWindow(m) => InvalidWindow(m.clone()),
+            NotSupported(m) => NotSupported(m.clone()),
+            InvalidMinConfidence(m) => InvalidMinConfidence(m.clone()),
+            SchemaError(m) => SchemaError(m.clone()),
+            InvalidHookArgument(m) => InvalidHookArgument(m.clone()),
+            InvalidRevision(m) => InvalidRevision(m.clone()),
+            InvalidDigests(m) => InvalidDigests(m.clone()),
+            DigestFileNotFound(m) => DigestFileNotFound(m.clone()),
+            HookFailed(e) => HookFailed(crate::hooks::HookError::new(e.to_string())),
+            HookTimeout(m) => HookTimeout(m.clone()),
+            InvalidHooksTimeout(m) => InvalidHooksTimeout(m.clone()),
+            HookErrorChained { error, hook_error } => HookErrorChained {
+                error: Box::new(error.duplicate()),
+                hook_error: Box::new(hook_error.duplicate()),
+            },
+        }
+    }
+
     /// `self` with `hook_error` as its context; a context already there is replaced, as assigning
     /// `__context__` again does.
     pub(crate) fn with_hook_error(self, hook_error: LayaError) -> LayaError {

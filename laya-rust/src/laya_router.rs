@@ -38,6 +38,11 @@
 //! resident), and `unregister`, a replaced source and `unload` wait for a build of their name
 //! instead of racing it.
 //!
+//! `unregister` and a replaced source also *retire* that build, as in Python: the resident engine
+//! is dropped under the same lock as the registry change, the retired build answers the callers
+//! already waiting for it but is never cached and fires no `on_load`/`on_evict`, and a later
+//! caller queues a build of its own from the registration as it is then.
+//!
 //! ## Registered checkpoints
 //!
 //! Names are strings inside the router, the canonical lowercase form Python keys everything by.
@@ -66,6 +71,7 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// Answers typed questions about a piece of state in one forward pass. Implemented by
@@ -941,31 +947,59 @@ pub struct RegisteredCheckpoint {
 /// [`LayaRouter::with_named_factory`].
 type Factory = Box<dyn Fn(&str, &LayaOptions) -> Result<Arc<dyn LayaPredictor>> + Send + Sync>;
 
-/// A checkpoint build that is running: Python's `_InFlightBuild`. Callers asking for the same
-/// name wait on it instead of building a second copy, and `unregister`, a replaced source and
-/// `unload` wait on it before they drop the name.
+/// A checkpoint build that is queued or running: Python's `_InFlightBuild`. Callers asking for
+/// the same name wait on it and share its engine or its failure instead of building a second
+/// copy, and `unregister`, a replaced source and `unload` wait on it before they return.
 struct InFlight {
-    done: Mutex<bool>,
+    /// `None` until the build has finished.
+    outcome: Mutex<Option<Result<Arc<dyn LayaPredictor>>>>,
     finished: Condvar,
+    /// Set when the name is re-pointed or removed: the build may no longer be cached or joined.
+    /// Only written and, to decide what to do with a build, read under the router's state lock.
+    retired: AtomicBool,
+    #[cfg(test)]
+    seam: inflight_tests::Seam,
 }
 
 impl InFlight {
     fn new() -> Self {
         Self {
-            done: Mutex::new(false),
+            outcome: Mutex::new(None),
             finished: Condvar::new(),
+            retired: AtomicBool::new(false),
+            #[cfg(test)]
+            seam: Default::default(),
         }
     }
 
-    fn wait(&self) {
-        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        while !*done {
-            done = self.finished.wait(done).unwrap_or_else(|e| e.into_inner());
-        }
+    fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::SeqCst)
     }
 
-    fn finish(&self) {
-        *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    fn wait(&self) -> Result<Arc<dyn LayaPredictor>> {
+        #[cfg(test)]
+        self.seam.arrive();
+        let mut outcome = self.outcome.lock().unwrap_or_else(|e| e.into_inner());
+        let shared = loop {
+            match outcome.as_ref() {
+                Some(Ok(engine)) => break Ok(Arc::clone(engine)),
+                Some(Err(error)) => break Err(error.duplicate()),
+                None => {
+                    outcome = self
+                        .finished
+                        .wait(outcome)
+                        .unwrap_or_else(|e| e.into_inner());
+                }
+            }
+        };
+        drop(outcome);
+        #[cfg(test)]
+        self.seam.resume();
+        shared
+    }
+
+    fn finish(&self, outcome: Result<Arc<dyn LayaPredictor>>) {
+        *self.outcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
         self.finished.notify_all();
     }
 }
@@ -985,16 +1019,19 @@ struct RouterState {
     /// Per-checkpoint digest entries (Python's `Router.sha256_digests`): a key present with `None`
     /// is an entry that names no files.
     sha256_digests: HashMap<String, Option<IndexMap<String, String>>>,
-    /// The builds in flight (Python's `_loading`).
+    /// The newest build in flight of each name (Python's `_loading`).
     loading: HashMap<String, Arc<InFlight>>,
 }
 
-/// Ends a build, however it ends: takes the name out of the in-flight registry and wakes every
-/// caller waiting on it, an unwinding factory included.
+/// Ends a build, however it ends: takes the name out of the in-flight registry, unless a newer
+/// build has taken its place, and wakes every caller waiting on it, an unwinding factory
+/// included.
 struct BuildGuard<'a> {
     router: &'a LayaRouter,
     key: &'a str,
     inflight: Arc<InFlight>,
+    /// What the waiting callers get; still `None` only if the build panicked.
+    outcome: Option<Result<Arc<dyn LayaPredictor>>>,
 }
 
 impl Drop for BuildGuard<'_> {
@@ -1009,7 +1046,13 @@ impl Drop for BuildGuard<'_> {
                 state.loading.remove(self.key);
             }
         }
-        self.inflight.finish();
+        let outcome = self.outcome.take().unwrap_or_else(|| {
+            Err(LayaError::Onnx(format!(
+                "laya: the build of checkpoint {} panicked",
+                python_repr_str(self.key)
+            )))
+        });
+        self.inflight.finish(outcome);
     }
 }
 
@@ -1347,7 +1390,7 @@ impl LayaRouter {
         description: Option<&str>,
         at: &std::panic::Location<'_>,
     ) -> Result<String> {
-        let (key, replaced) = {
+        let (key, retired) = {
             let mut state = self.lock_state();
             let (key, source, warning) = Self::validate_add(name, source)?;
             // Before the write, as in Python, so a refusal below leaves the name unregistered.
@@ -1371,11 +1414,16 @@ impl LayaRouter {
                     .descriptions
                     .insert(key.clone(), description.to_string());
             }
-            (key, replaced)
+            // Under the same lock as the change, so no later caller can reach the old source.
+            let retired = replaced.then(|| Self::retire(&mut state, &key));
+            (key, retired)
         };
-        if replaced {
+        if let Some((pending, freed)) = retired {
             // Outside the lock, waiting for a build of the old source.
-            let freed = self.unload_key(&key);
+            if let Some(build) = pending {
+                // Its failure belongs to the callers of the old source.
+                let _ = build.wait();
+            }
             if !freed.is_empty() {
                 self.dispatch_lifecycle(HookEvent::Evict, &freed, "LayaRouter::register")?;
             }
@@ -1392,30 +1440,30 @@ impl LayaRouter {
     /// finishes; a request that names it afterwards gets the usual unknown-model error. `on_evict`
     /// fires for what was freed.
     pub fn unregister(&self, name: &str) -> Result<()> {
-        let key = self.resolve(name)?;
-        if builtin(&key).is_some() {
-            return Err(LayaError::InvalidConfig(format!(
-                "{} is a built-in checkpoint and cannot be unregistered",
-                python_repr_str(&key)
-            )));
-        }
-        if key == self.default {
-            return Err(LayaError::InvalidConfig(format!(
-                "{} is this Router's default checkpoint; set another default before unregistering it",
-                python_repr_str(&key)
-            )));
-        }
-        // First, so no new load can start a build of it.
-        self.lock_state().models.shift_remove(&key);
-        // Waits for a build that had already read its source.
-        let freed = self.unload_key(&key);
-        {
+        let (pending, freed) = {
             let mut state = self.lock_state();
+            let key = Self::resolve_in(&state.models, name)?;
+            if builtin(&key).is_some() {
+                return Err(LayaError::InvalidConfig(format!(
+                    "{} is a built-in checkpoint and cannot be unregistered",
+                    python_repr_str(&key)
+                )));
+            }
+            if key == self.default {
+                return Err(LayaError::InvalidConfig(format!(
+                    "{} is this Router's default checkpoint; set another default before unregistering it",
+                    python_repr_str(&key)
+                )));
+            }
+            state.models.shift_remove(&key);
             state.descriptions.remove(&key);
             state.sha256_digests.remove(&key);
             state.revisions.remove(&key);
-            state.loaded.remove(&key);
-            state.order.retain(|k| *k != key);
+            Self::retire(&mut state, &key)
+        };
+        // A build that had already captured the source finishes for the callers waiting on it.
+        if let Some(build) = pending {
+            let _ = build.wait();
         }
         self.dispatch_lifecycle(HookEvent::Evict, &freed, "LayaRouter::unregister")
     }
@@ -1499,73 +1547,96 @@ impl LayaRouter {
     /// installed hooks only.
     ///
     /// The router's lock is not held while the engine is built. The name is entered in the
-    /// in-flight registry instead, so a second caller for it waits for this build, and an
-    /// `unregister`, a replaced source or an `unload` of it waits too.
+    /// in-flight registry instead, so a second caller for it waits for this build and shares its
+    /// engine or its failure. A build retired by `unregister` or a replaced source is not joined:
+    /// the next caller captures the registration as it is now, queues its own build and starts it
+    /// once the retired one has finished.
     fn load_checkpoint(&self, key: &str) -> Result<Arc<dyn LayaPredictor>> {
-        let inflight = loop {
-            let waiting = {
-                let mut state = self.lock_state();
-                if let Some(engine) = state.loaded.get(key) {
-                    let engine = Arc::clone(engine);
-                    Self::touch(&mut state, key);
-                    return Ok(engine);
+        let (inflight, previous, options) = {
+            let mut state = self.lock_state();
+            // Again under this lock: the name may have been unregistered since it was resolved.
+            Self::resolve_in(&state.models, key)?;
+            if let Some(engine) = state.loaded.get(key) {
+                let engine = Arc::clone(engine);
+                Self::touch(&mut state, key);
+                return Ok(engine);
+            }
+            match state.loading.get(key).cloned() {
+                Some(running) if !running.is_retired() => {
+                    drop(state);
+                    return running.wait();
                 }
-                match state.loading.get(key) {
-                    Some(running) => Arc::clone(running),
-                    None => {
-                        let mine = Arc::new(InFlight::new());
-                        state.loading.insert(key.to_string(), Arc::clone(&mine));
-                        break mine;
-                    }
+                previous => {
+                    // Captured before waiting: a later `register` must not change the source or
+                    // pins of a caller already queued. A refusal is raised when the build starts.
+                    let options = self.options_for(&state, key);
+                    let mine = Arc::new(InFlight::new());
+                    state.loading.insert(key.to_string(), Arc::clone(&mine));
+                    (mine, previous, options)
                 }
-            };
-            // Python re-raises the builder's error in every waiter; the error is not `Clone`
-            // here, so a waiter whose builder failed goes round again and builds for itself.
-            waiting.wait();
+            }
         };
-        let guard = BuildGuard {
+        let mut guard = BuildGuard {
             router: self,
             key,
             inflight,
+            outcome: None,
         };
-        let (engine, evicted) = {
-            let _build = self.build_lock.lock().unwrap_or_else(|e| e.into_inner());
-            {
-                // Built (or attached) while this caller waited for the build lock.
-                let mut state = self.lock_state();
-                if let Some(engine) = state.loaded.get(key) {
-                    let engine = Arc::clone(engine);
-                    Self::touch(&mut state, key);
-                    return Ok(engine);
-                }
-            }
-            let built = self.build(key)?;
-            let mut state = self.lock_state();
-            if let Some(engine) = state.loaded.get(key) {
-                // Attached while it was building: keep that one.
-                let engine = Arc::clone(engine);
-                Self::touch(&mut state, key);
-                (engine, Vec::new())
-            } else {
-                state.loaded.insert(key.to_string(), Arc::clone(&built));
-                state.order.push(key.to_string());
-                let evicted = Self::evict(&mut state);
-                (built, evicted)
-            }
-        };
+        let built = self.build(key, &guard.inflight, previous, options);
+        guard.outcome = Some(match &built {
+            Ok((engine, _)) => Ok(Arc::clone(engine)),
+            Err(error) => Err(error.duplicate()),
+        });
         drop(guard);
-        self.dispatch_lifecycle(HookEvent::Evict, &evicted, "LayaRouter::load")?;
-        self.dispatch_lifecycle(HookEvent::Load, &[key.to_string()], "LayaRouter::load")?;
+        let (engine, cached) = built?;
+        if let Some(evicted) = cached {
+            self.dispatch_lifecycle(HookEvent::Evict, &evicted, "LayaRouter::load")?;
+            self.dispatch_lifecycle(HookEvent::Load, &[key.to_string()], "LayaRouter::load")?;
+        }
         Ok(engine)
     }
 
-    /// Ports `Router._build`: the options are read under the lock, the engine is built outside it.
-    fn build(&self, key: &str) -> Result<Arc<dyn LayaPredictor>> {
-        let options = {
-            let state = self.lock_state();
-            self.options_for(&state, key)?
-        };
-        (self.factory)(key, &options)
+    /// The queued half of [`Self::load_checkpoint`]: waits for the retired build before this one,
+    /// then builds under the build lock. Returns the engine and, only when it was newly cached,
+    /// the names it pushed out.
+    #[allow(clippy::type_complexity)]
+    fn build(
+        &self,
+        key: &str,
+        inflight: &InFlight,
+        previous: Option<Arc<InFlight>>,
+        options: Result<LayaOptions>,
+    ) -> Result<(Arc<dyn LayaPredictor>, Option<Vec<String>>)> {
+        if let Some(previous) = previous {
+            // So that `unload`, waiting on the newest build, waits for the whole chain.
+            let _ = previous.wait();
+        }
+        let _build = self.build_lock.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            // Attached while this caller waited.
+            let mut state = self.lock_state();
+            if !inflight.is_retired()
+                && let Some(engine) = state.loaded.get(key)
+            {
+                let engine = Arc::clone(engine);
+                Self::touch(&mut state, key);
+                return Ok((engine, None));
+            }
+        }
+        let built = (self.factory)(key, &options?)?;
+        let mut state = self.lock_state();
+        if inflight.is_retired() {
+            return Ok((built, None));
+        }
+        if let Some(engine) = state.loaded.get(key) {
+            // Attached while it was building: keep that one.
+            let engine = Arc::clone(engine);
+            Self::touch(&mut state, key);
+            return Ok((engine, None));
+        }
+        state.loaded.insert(key.to_string(), built.clone());
+        state.order.push(key.to_string());
+        Ok((built, Some(Self::evict(&mut state))))
     }
 
     /// Ports `Router._dispatch_lifecycle`: one context per name (no states or questions, `model`
@@ -1591,9 +1662,10 @@ impl LayaRouter {
     }
 
     /// The options one checkpoint is built with: the shared template, with this checkpoint's
-    /// source, pin and merged digests. The source is the registry's, read here, per load, as
-    /// Python reads it: a built-in still on its stock source builds from the template's own
-    /// location (cache, `LAYA_ONNX_ROOT`, download), anything else from where the registry says.
+    /// source, pin and merged digests (Python's `_checkpoint_config` and `_build`). The source is
+    /// the registry's, read when the load is queued, as Python reads it: a built-in still on its
+    /// stock source builds from the template's own location (cache, `LAYA_ONNX_ROOT`, download),
+    /// anything else from where the registry says.
     /// A name with no source is [`LayaError::InvalidConfig`]. A blank or missing entry in
     /// `revisions` is "no pin of its own", so the checkpoint inherits the template's `revision`,
     /// and with neither `LAYA_REVISION` applies in the loader.
@@ -1736,26 +1808,48 @@ impl LayaRouter {
         Ok(())
     }
 
-    /// Ports `Router._unload_key`: frees one canonical name that may already be gone from the
-    /// registry, waiting for a build of it that is in flight, and returns what it freed.
+    /// Drops the resident engine of `key`, if any, and returns the name if there was one.
+    fn drop_resident(state: &mut RouterState, key: &str) -> Vec<String> {
+        let was_loaded = state.loaded.remove(key).is_some();
+        state.order.retain(|k| k != key);
+        if was_loaded {
+            vec![key.to_string()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Ports `Router._retire_locked`: detaches the resident engine before the name can be reused.
+    /// A pending build stays visible to `unload`, but can no longer be cached or joined; it is
+    /// returned for the caller to wait on once the lock is released.
+    fn retire(state: &mut RouterState, key: &str) -> (Option<Arc<InFlight>>, Vec<String>) {
+        let pending = state
+            .loading
+            .get(key)
+            .filter(|build| !build.is_retired())
+            .cloned();
+        if let Some(build) = &pending {
+            build.retired.store(true, Ordering::SeqCst);
+        }
+        (pending, Self::drop_resident(state, key))
+    }
+
+    /// Ports `Router._unload_key`: frees one canonical name, waiting for a build of it that is in
+    /// flight, and returns what it freed. A retired build is not waited for, and if the build
+    /// waited for was retired meanwhile, what is resident belongs to the new registration.
     fn unload_key(&self, key: &str) -> Vec<String> {
         loop {
             let running = {
                 let mut state = self.lock_state();
                 match state.loading.get(key) {
-                    None => {
-                        let was_loaded = state.loaded.remove(key).is_some();
-                        state.order.retain(|k| k != key);
-                        return if was_loaded {
-                            vec![key.to_string()]
-                        } else {
-                            Vec::new()
-                        };
-                    }
-                    Some(running) => Arc::clone(running),
+                    Some(running) if !running.is_retired() => Arc::clone(running),
+                    _ => return Self::drop_resident(&mut state, key),
                 }
             };
-            running.wait();
+            let _ = running.wait();
+            if running.is_retired() {
+                return Vec::new();
+            }
         }
     }
 
@@ -1780,7 +1874,7 @@ impl LayaRouter {
                     state.loading.values().cloned().collect()
                 };
                 for build in running {
-                    build.wait();
+                    let _ = build.wait();
                 }
             },
         };
@@ -3295,3 +3389,7 @@ fn python_is_printable(c: char) -> bool {
                 | G::SpaceSeparator
         )
 }
+
+#[cfg(test)]
+#[path = "laya_router_inflight_tests.rs"]
+mod inflight_tests;

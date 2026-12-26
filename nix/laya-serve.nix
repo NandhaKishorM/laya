@@ -14,6 +14,9 @@ let
     ${lib.optionalString (cfg.apiKeyFile != null) ''
       export LAYA_API_KEY="$(cat "$CREDENTIALS_DIRECTORY/apikey")"
     ''}
+    ${lib.optionalString (cfg.shieldReportKeyFile != null) ''
+      export LAYA_SHIELD_REPORT_KEY="$(cat "$CREDENTIALS_DIRECTORY/shieldreportkey")"
+    ''}
     exec ${cfg.package}/bin/laya-serve
   '';
 in
@@ -364,6 +367,50 @@ in
       '';
     };
 
+    shield = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Add `/v1/shield/check`, `/confirm` and `/report`, the firewall for your own
+        site and API (sets `LAYA_SHIELD`). Needs `apiKeyFile`: the server refuses to
+        start with the shield on and no key. It is unrelated to `openFirewall`.
+      '';
+    };
+
+    shieldReportKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = lib.literalExpression "config.age.secrets.laya-shield-report-key.path";
+      description = ''
+        Path to a file containing the second bearer token, which `/v1/shield/report`
+        asks for (sets `LAYA_SHIELD_REPORT_KEY`). It must differ from the one in
+        `apiKeyFile`. Read via systemd LoadCredential, like that one. null means
+        nobody can report over the network.
+      '';
+    };
+
+    shieldStateFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/var/lib/laya-serve/shield.json";
+      description = ''
+        File that keeps what the shield learned (sets `LAYA_SHIELD_STATE`), written
+        once a minute and when the service stops. The unit can only write under
+        `/var/lib/<stateDirectory>`. null keeps it in memory, so a restart forgets it.
+      '';
+    };
+
+    shieldTraps = lib.mkOption {
+      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+      default = null;
+      example = [ "/old-admin" "4400999001" ];
+      description = ''
+        Decoy paths and account numbers that no customer would ever open (sets
+        `LAYA_SHIELD_TRAPS`); whoever touches one is stopped. The list lands in the
+        Nix store, which every user of this host can read. null sets no decoy.
+      '';
+    };
+
     openFirewall = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -393,6 +440,7 @@ in
         LAYA_AUTO_TASK = if cfg.autoTaskDetection then "1" else "0";
         LAYA_VEGA_DEFAULT = if cfg.vegaDefault == null then "" else if cfg.vegaDefault then "1" else "0";
         LAYA_JEV_STRICT = if cfg.jevStrict then "1" else "0";
+        LAYA_SHIELD = if cfg.shield then "1" else "0";
       } // lib.optionalAttrs (cfg.threads != null) {
         LAYA_THREADS = toString cfg.threads;
         OMP_NUM_THREADS = toString cfg.threads;
@@ -426,6 +474,10 @@ in
         LAYA_EXTRA_MODELS = cfg.extraModels;
       } // lib.optionalAttrs (cfg.defaultModel != null) {
         LAYA_DEFAULT_MODEL = cfg.defaultModel;
+      } // lib.optionalAttrs (cfg.shieldStateFile != null) {
+        LAYA_SHIELD_STATE = cfg.shieldStateFile;
+      } // lib.optionalAttrs (cfg.shieldTraps != null) {
+        LAYA_SHIELD_TRAPS = lib.concatStringsSep "," cfg.shieldTraps;
       } // {
         HF_HOME = "/var/lib/${cfg.stateDirectory}/huggingface";
         # torch-bin bundles its own CUDA runtime but still needs the host
@@ -463,8 +515,9 @@ in
         RestrictNamespaces = true;
         RestrictSUIDSGID = true;
         LockPersonality = true;
-      } // lib.optionalAttrs (cfg.apiKeyFile != null) {
-        LoadCredential = [ "apikey:${cfg.apiKeyFile}" ];
+      } // lib.optionalAttrs (cfg.apiKeyFile != null || cfg.shieldReportKeyFile != null) {
+        LoadCredential = lib.optional (cfg.apiKeyFile != null) "apikey:${cfg.apiKeyFile}"
+          ++ lib.optional (cfg.shieldReportKeyFile != null) "shieldreportkey:${cfg.shieldReportKeyFile}";
       };
     };
 

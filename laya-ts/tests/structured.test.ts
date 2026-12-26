@@ -888,6 +888,56 @@ describe("structured/decideBatch Router hook forwarding", () => {
     expect("onPredictStart" in calls[0].requests[0]).toBe(false);
     expect(typeof calls[0].opts.onPredictStart).toBe("function");
   });
+
+  it("forwards sortByLength, diagnostics, hooksTimeout, hooks_timeout, and explain to Router.predictBatch", async () => {
+    const schema = {
+      type: "object",
+      properties: { flag: { type: "boolean" } },
+    };
+
+    // sortByLength + diagnostics must reach Router.predictBatch and populate diagnostics.
+    const diag: Record<string, unknown> = {};
+    const router = routerWithAgent();
+    const calls: any[] = [];
+    const realBatch = router.predictBatch.bind(router);
+    (router as any).predictBatch = (requests: any[], batchSize: any, opts: any) => {
+      calls.push({ requests, batchSize, opts });
+      return realBatch(requests, batchSize, opts);
+    };
+    const out = await router.decideBatch(
+      ["short", "a much longer text state with several tokens", "medium state"],
+      schema,
+      { batchSize: 2, sortByLength: true, diagnostics: diag, explain: true, returnDetails: true },
+    );
+    expect(out).toHaveLength(3);
+    expect(diag.sort_by_length).toEqual({ groups: 1, reordered: 1, smallest: 3, largest: 3 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].batchSize).toBe(2);
+    expect("batchSize" in calls[0].opts).toBe(false);
+    expect("sortByLength" in calls[0].requests[0]).toBe(false);
+    expect("diagnostics" in calls[0].requests[0]).toBe(false);
+    expect("explain" in calls[0].requests[0]).toBe(false);
+
+    // Invalid hooksTimeout / hooks_timeout and explain must be validated by Router.predictBatch.
+    await expect(
+      routerWithAgent().decideBatch(["s1"], schema, { hooksTimeout: -1 }),
+    ).rejects.toThrow(/hooks_timeout must be a positive finite number or None/);
+    await expect(
+      routerWithAgent().decideBatch(["s1"], schema, { hooks_timeout: -1 }),
+    ).rejects.toThrow(/hooks_timeout must be a positive finite number or None/);
+    await expect(
+      routerWithAgent().decideBatch(["s1"], schema, { explain: "bad" as any }),
+    ).rejects.toThrow(TypeError);
+
+    // A valid hooksTimeout must actually bound a slow per-call hook.
+    await expect(
+      routerWithAgent().decideBatch(["s1"], schema, {
+        hooksTimeout: 0.01,
+        hooksRaise: true,
+        onPredictStart: () => new Promise((resolve) => setTimeout(resolve, 200)),
+      }),
+    ).rejects.toThrow(/exceeded 0\.01s/);
+  });
 });
 
 // Pydantic renders every `Enum` field as `{"$ref": "#/$defs/<Name>"}` (v1 and draft-07 use

@@ -5177,3 +5177,125 @@ def test_non_loopback_bind_with_a_key_does_not_warn_and_never_logs_it(monkeypatc
         serve._warn_if_open_bind("0.0.0.0")
     assert _serve_logs(caplog) == []
     assert "test-key-value" not in caplog.text
+
+
+# ------------------------------------------------------------------ the shield (`/v1/shield/*`)
+
+_CHECKS = {"Authorization": "Bearer checks"}
+_REPORTS = {"Authorization": "Bearer reports"}
+
+
+def _shield_client(monkeypatch, **env):
+    values = {"LAYA_API_KEY": "checks", "LAYA_SHIELD": "1", "LAYA_SHIELD_REPORT_KEY": "reports", **env}
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    fake = FakeRouter()
+    return TestClient(create_app(router=fake)), fake
+
+
+def test_the_shield_is_off_unless_asked_for(monkeypatch):
+    monkeypatch.delenv("LAYA_SHIELD", raising=False)
+    client, _ = _client(monkeypatch)
+    for path in ("check", "confirm", "report"):
+        assert client.post("/v1/shield/" + path, json={"action": "login"}).status_code == 404
+
+
+@pytest.mark.parametrize("env", [{"LAYA_API_KEY": ""}, {"LAYA_SHIELD_REPORT_KEY": "checks"}])
+def test_the_shield_refuses_to_start_unlocked(monkeypatch, env):
+    with pytest.raises(SystemExit):
+        _shield_client(monkeypatch, **env)
+
+
+def test_the_shield_answers_without_touching_a_model(monkeypatch):
+    client, fake = _shield_client(monkeypatch)
+    event = {"action": "login", "account": "maya", "device": "x", "ip": "198.51.100.4", "ok": False}
+    answers = [client.post("/v1/shield/check", json=event, headers=_CHECKS).json() for _ in range(12)]
+    assert answers[0]["verdict"] == "allow_now" and answers[0]["allow"] is True
+    assert answers[-1]["verdict"] == "block" and answers[-1]["reasons"] == ["too_many_wrong_passwords"]
+    assert set(answers[0]) == {"check_id", "verdict", "allow", "reasons", "score", "use_old_contact"}
+    assert fake.calls == []
+
+
+def test_the_shield_keys(monkeypatch):
+    client, _ = _shield_client(monkeypatch)
+    pay = {"action": "payment", "account": "ana", "to": "mule 77", "amount": 20}
+    assert client.post("/v1/shield/check", json=pay).status_code == 401
+    assert client.post("/v1/shield/check", json=pay, headers=_REPORTS).status_code == 401
+    assert client.post("/v1/shield/confirm", json={"check_id": "chk_x"}).status_code == 401
+    first = client.post("/v1/shield/check", json=pay, headers=_CHECKS).json()
+    report = {"check_id": first["check_id"], "label": "attack"}
+    # The key that a web server holds must not be able to teach.
+    assert client.post("/v1/shield/report", json=report, headers=_CHECKS).status_code == 403
+    assert client.post("/v1/shield/report", json=report).status_code == 403
+    assert client.post("/v1/shield/report", json=report, headers=_REPORTS).json() == {"learned": True}
+    other = client.post("/v1/shield/check", json={**pay, "account": "ben"}, headers=_CHECKS).json()
+    assert other["verdict"] == "block" and other["reasons"] == ["payee_was_reported"]
+    late = {"event": {"action": "payment", "to": "mule 77"}, "label": "safe"}
+    assert client.post("/v1/shield/report", json=late, headers=_REPORTS).json() == {"learned": True}
+    assert client.post("/v1/shield/check", json={**pay, "account": "eva"}, headers=_CHECKS).json()["allow"]
+
+
+def test_nobody_reports_without_a_report_key(monkeypatch):
+    client, _ = _shield_client(monkeypatch, LAYA_SHIELD_REPORT_KEY="")
+    body = {"event": {"action": "payment", "to": "x"}, "label": "attack"}
+    for headers in ({}, _CHECKS, {"Authorization": "Bearer "}, {"Authorization": ""}):
+        assert client.post("/v1/shield/report", json=body, headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("path, body, headers", [
+    ("check", {"action": "steal"}, _CHECKS),
+    ("check", {"action": "payment", "payee": "5501"}, _CHECKS),
+    ("confirm", {"check_id": 7}, _CHECKS),
+    ("confirm", {}, _CHECKS),
+    ("report", {"check_id": "chk_x", "label": "maybe"}, _REPORTS),
+    ("report", {"label": "attack"}, _REPORTS),
+])
+def test_the_shield_says_what_is_wrong_with_a_request(monkeypatch, path, body, headers):
+    client, _ = _shield_client(monkeypatch)
+    answer = client.post("/v1/shield/" + path, json=body, headers=headers)
+    assert answer.status_code == 422 and answer.json()["detail"]
+    assert client.post("/v1/shield/" + path, content=b"[1", headers=headers).status_code == 400
+    assert client.post("/v1/shield/" + path, json=[1], headers=headers).status_code == 400
+
+
+def test_the_shield_answers_while_every_inference_slot_is_taken(monkeypatch):
+    """`_admit()` refuses work past `LAYA_MAX_CONCURRENT`. The shield does not queue behind it."""
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    class SlowRouter(FakeRouter):
+        def predict(self, state, questions, model=None):
+            started.set()
+            release.wait(10)
+            return super().predict(state, questions, model=model)
+
+    for name, value in {"LAYA_API_KEY": "checks", "LAYA_SHIELD": "1", "LAYA_MAX_CONCURRENT": "1"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("LAYA_SHIELD_REPORT_KEY", raising=False)
+    with TestClient(create_app(router=SlowRouter())) as client:
+        busy = threading.Thread(target=lambda: client.post("/v1/systemone", json=REQ, headers=_CHECKS))
+        busy.start()
+        try:
+            assert started.wait(10)
+            assert client.post("/v1/systemone", json=REQ, headers=_CHECKS).status_code == 503
+            answer = client.post("/v1/shield/check", json={"action": "login", "ok": True}, headers=_CHECKS)
+            assert answer.status_code == 200 and answer.json()["allow"]
+        finally:
+            release.set()
+            busy.join(10)
+
+
+def test_the_shield_remembers_after_a_restart(monkeypatch, tmp_path):
+    env = {"LAYA_SHIELD_STATE": str(tmp_path / "shield.json"), "LAYA_SHIELD_TRAPS": "/old-admin, 4400999001"}
+    client, _ = _shield_client(monkeypatch, **env)
+    with client:
+        trap = {"action": "other", "device": "agent", "text": "GET /old-admin"}
+        assert client.post("/v1/shield/check", json=trap, headers=_CHECKS).json()["reasons"] == ["touched_a_trap"]
+        body = {"event": {"action": "payment", "to": "mule 77"}, "label": "attack"}
+        assert client.post("/v1/shield/report", json=body, headers=_REPORTS).json()["learned"]
+    again, _ = _shield_client(monkeypatch, **env)
+    pay = {"action": "payment", "account": "ana", "to": "mule 77", "amount": 20}
+    assert again.post("/v1/shield/check", json=pay, headers=_CHECKS).json()["reasons"] == ["payee_was_reported"]
+    stopped = again.post("/v1/shield/check", json={"action": "login", "device": "agent", "ok": True}, headers=_CHECKS)
+    assert stopped.json()["reasons"] == ["source_was_stopped"]

@@ -185,6 +185,11 @@ see [Installing](README.md#installing).
   `_option_bucket`) and when a per-bucket threshold map in `checkMinConfidenceMap` contains a
   `null` value (throwing `IllegalArgumentException` with Python's exact message
   `"min_confidence must be a float in [0.0, 1.0], got None"`) (#1769).
+- `CalibrationFile.apply`: accept boxed `Integer`, `Short`, `Byte` (widened to `Long`) and `Float`
+  (widened to `Double` via `(double) f`) wherever `Long` and `Double` are accepted — across
+  `version`, `temperature`, `temperature_by_options`, `binning_map` `bins`/`values`, and
+  type-name error reporting — while keeping `Boolean` rejected and preserving all results and
+  error messages for `Json.parsePython` outputs (#1771).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

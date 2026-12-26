@@ -8,6 +8,12 @@ All notable changes to the `laya-onnx` crate are documented here. The format fol
 
 ### Added
 
+- `Shield` (Python `laya.shield`, 0.7.0): the firewall against AI agent attacks, with `ShieldOptions`,
+  `ShieldEvent` (`from_json` / `from_json_text` are `event_from_json`), `ShieldAnswer`, `SHIELD_ACTIONS`,
+  `check`, `confirm`, `report` / `report_event` and `save`. Fixed rules and memory, no model. State and
+  key files are Python's, in both directions, written and read a piece at a time. Recorded from Python
+  in `tests/golden/routing/shield_probe.json` (`tools/shield_cases.py`). Not ported: the `laya-serve`
+  endpoints. New dependency: `getrandom` 0.3, already in the tree.
 - `OptionStabilityHook`, ported from Python's `laya/hooks.py`: a reliability signal from reordered
   and renamed copies of each choice question that ride in the same batch. New
   `OptionStabilityHook`, `OptionStabilityOptions`, `OptionLayout`, `ProbesSpec`, `VariantsSpec`,

@@ -72,6 +72,8 @@ corpus from `laya-rust/tools/routing_cases.py` and writes one JSON file per prob
                                   _digests_from_env / _merge_expected_digests over the fixture files in
                                   tools/revision_fixtures/, with the inputs, env values and Python's
                                   result or exception type and text (corpus: tools/revision_cases.py).
+    shield_probe.json            laya.shield driven through the scripted stories of tools/shield_cases.py with a
+                                  fixed key and clock: every verdict, reason, score and state file. No model.
     register_probe.json          Router.register / unregister / registered / attach / load / preload / unload over a stub in
                                   place of laya.Agent, for every scenario of tools/router_register_cases.py: the result
                                   or exception of each step, the router's state after it (registered, loaded, default,
@@ -140,6 +142,7 @@ import lang_temperature_cases as ltc  # noqa: E402
 import structured_cases as sc  # noqa: E402
 import hashing_embedder  # noqa: E402
 import option_stability_cases as osc  # noqa: E402
+import shield_cases  # noqa: E402
 
 from laya import confidence, structured  # noqa: E402
 from laya.calibrate import CALIBRATION_VERSION, apply_binning_map, apply_calibration_payload  # noqa: E402
@@ -203,10 +206,10 @@ def _encode_floats(value):
     return value
 
 
-def dump(obj, path: str, force: bool) -> str:
+def dump(obj, path: str, force: bool, render=None) -> str:
     """Write `obj` as pretty JSON to `path`. Refuses to overwrite a file whose content would
     change unless `force` is set. Returns "written", "unchanged" or "refused"."""
-    new_text = json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False) + "\n"
+    new_text = render(obj) if render else json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False) + "\n"
     if os.path.exists(path):
         with open(path, encoding="utf-8", newline="\n") as f:
             old_text = f.read()
@@ -1102,6 +1105,7 @@ def main() -> int:
     route_batch_explain_probe = build_route_batch_explain_probe()
     predict_batch_diagnostics_probe = build_predict_batch_diagnostics_probe()
     option_stability_probe = osc.record()
+    shield_probe = shield_cases.record()
     sample_inputs = build_sample_inputs()
     tournament_probe = build_tournament_probe()
     cached_embed_probe = build_cached_embed_probe()
@@ -1153,6 +1157,10 @@ def main() -> int:
             "option_stability_probe_variants": len(option_stability_probe["variants"]),
             "option_stability_probe_constructor": len(option_stability_probe["constructor"]),
             "option_stability_probe_runs": len(option_stability_probe["runs"]),
+            "shield_probe_scenarios": len(shield_probe["scenarios"]),
+            "shield_probe_steps": sum(len(s["steps"]) for s in shield_probe["scenarios"]),
+            "shield_probe_holes": len(shield_probe["holes"]),
+            "shield_probe_from_json": len(shield_probe["from_json"]),
             "revision_probe_resolve": len(revision_probe["resolve"]),
             "revision_probe_verify": len(revision_probe["verify"]),
             "revision_probe_digests_from_env": len(revision_probe["digests_from_env"]),
@@ -1195,6 +1203,9 @@ def main() -> int:
         results[name] = dump(probe, os.path.join(out_dir, name), args.force)
     results["option_stability_probe.json"] = dump(
         option_stability_probe, os.path.join(out_dir, "option_stability_probe.json"), args.force
+    )
+    results["shield_probe.json"] = dump(
+        shield_probe, os.path.join(out_dir, "shield_probe.json"), args.force, render=shield_cases.render
     )
     results["revision_probe.json"] = dump(
         revision_probe, os.path.join(out_dir, "revision_probe.json"), args.force

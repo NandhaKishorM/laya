@@ -68,6 +68,7 @@ mod python_json_reader;
 pub mod questions;
 pub mod revisions;
 pub mod sequence_builder;
+pub mod shield;
 pub mod structured;
 pub mod tokenization;
 
@@ -123,6 +124,7 @@ pub use questions::{
     ChoiceQuestion, NoulQuestion, Question, QuestionSet, QuestionType, ScoreQuestion,
 };
 pub use sequence_builder::SequenceBuilder;
+pub use shield::{ACTIONS as SHIELD_ACTIONS, Shield, ShieldAnswer, ShieldEvent, ShieldOptions};
 pub use structured::{
     DecisionResult, MAX_OPTIONS, MAX_PROPERTIES, MAX_SCORE_LEVELS, answers_to_json,
     answers_to_json_text, questions_from_json_schema, questions_from_json_schema_text,

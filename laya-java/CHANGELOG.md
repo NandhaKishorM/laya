@@ -34,6 +34,12 @@ see [Installing](README.md#installing).
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
   building, collation, answer decoding and calibration.
+- Question-level `option_order`: `Question.withOptionOrder` shows slot `s` the option
+  `order[s]` on `predict`, `predictBatch` and `predictLong`, with probabilities returned in the
+  order the question was defined. A non-permutation is refused with Python's message. The order
+  is part of `Question.spec()`, so `Router` never shares a forward pass across two layouts;
+  `OptionStabilityHook` variants keep it, and a shortlist or tournament that narrows a choice
+  drops it with Python's warning. Pinned in `fixtures/option_order.json`.
 - `ConfidenceGate`: the opt-in abstention gate. Reports three states — `PASSED`, `ABSTAINED`
   and `UNEVALUATED` — because an answer that carried no usable confidence is not a pass, and a
   boolean cannot say so. Reads `answerConfidence` (what temperature scaling fits) and falls back

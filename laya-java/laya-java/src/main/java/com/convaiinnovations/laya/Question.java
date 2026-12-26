@@ -29,6 +29,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * probabilities are positional. That is why the criteria are held in a {@link LinkedHashMap} and
  * why {@link #choice} copies the caller's map in iteration order: accepting a {@code HashMap} and
  * keeping the reference would let the JVM's hash order decide what the model was asked.
+ *
+ * <p>{@link #withOptionOrder} asks the same question with its options laid out in another order,
+ * without changing what the answer is keyed by.
  */
 public final class Question {
 
@@ -67,15 +70,84 @@ public final class Question {
     private final List<Object> criteriaList;            // score
     private final String falseLabel;
     private final String trueLabel;
+    private final List<Integer> optionOrder;    // null when the options are shown as defined
 
     private Question(Type type, String instructions, Map<String, Object> criteriaMap,
                      List<Object> criteriaList, String falseLabel, String trueLabel) {
+        this(type, instructions, criteriaMap, criteriaList, falseLabel, trueLabel, null);
+    }
+
+    private Question(Type type, String instructions, Map<String, Object> criteriaMap,
+                     List<Object> criteriaList, String falseLabel, String trueLabel,
+                     List<Integer> optionOrder) {
         this.type = type;
         this.instructions = instructions;
         this.criteriaMap = criteriaMap;
         this.criteriaList = criteriaList;
         this.falseLabel = falseLabel;
         this.trueLabel = trueLabel;
+        this.optionOrder = optionOrder;
+    }
+
+    /**
+     * This question with its options shown to the model in another order: slot {@code s} shows
+     * option {@code order[s]}. The reference's {@code option_order} key.
+     *
+     * <p>Only the layout changes. The answer still comes back keyed and indexed in the order the
+     * question was defined: the labels for a choice, the level index for a score, false then true
+     * for a noul.
+     *
+     * <p>The order must be a permutation of the option indices. It is checked when the question is
+     * answered, where the error can name the question's id.
+     *
+     * @param order one option index per slot, or a null array to remove an order
+     * @return a new question; this one is unchanged
+     */
+    public Question withOptionOrder(int... order) {
+        List<Integer> copy = null;
+        if (order != null) {
+            List<Integer> slots = new ArrayList<>(order.length);
+            for (int index : order) {
+                slots.add(index);
+            }
+            copy = java.util.Collections.unmodifiableList(slots);
+        }
+        return new Question(type, instructions, criteriaMap, criteriaList, falseLabel, trueLabel,
+                copy);
+    }
+
+    /** The order set by {@link #withOptionOrder}, or null when none was. */
+    public List<Integer> optionOrder() {
+        return optionOrder;
+    }
+
+    /** {@link #optionOrder} as the array the sequence builder and the decoder take. */
+    int[] orderArray() {
+        return optionOrder == null ? null
+                : optionOrder.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    /**
+     * Refuses an {@code option_order} that is not a permutation of the option indices, with the
+     * reference's message. Anything else would drop an option or show one twice.
+     */
+    void checkOptionOrder(String id) {
+        if (optionOrder == null) {
+            return;
+        }
+        int n = labels().size();
+        boolean[] seen = new boolean[n];
+        boolean permutation = optionOrder.size() == n;
+        for (int index : optionOrder) {
+            if (!permutation || index < 0 || index >= n || seen[index]) {
+                permutation = false;
+                break;
+            }
+            seen[index] = true;
+        }
+        require(permutation, "question " + PythonJson.repr(id) + ": 'option_order' must be a "
+                + "permutation of range(" + n + ") -- one slot per option, each option once -- got "
+                + optionOrder);
     }
 
     /**
@@ -233,7 +305,7 @@ public final class Question {
 
     /**
      * The question as the reference's own mapping: {@code type}, {@code instructions}, and the
-     * {@code criteria} it has.
+     * {@code criteria}, {@code labels} and {@code option_order} it has.
      *
      * <p>What a schema signature serialises. Two details are not decoration. A {@code noul} holds
      * a criteria map internally even when neither side was described, and the reference's mapping
@@ -272,6 +344,11 @@ public final class Question {
                 labels.put("true", trueLabel);
                 out.put("labels", labels);
             }
+        }
+        if (optionOrder != null) {
+            // Last, where the reference's callers add the key. It has to be in the signature: two
+            // states may share a forward pass only if their options are laid out alike.
+            out.put("option_order", optionOrder);
         }
         return java.util.Collections.unmodifiableMap(out);
     }

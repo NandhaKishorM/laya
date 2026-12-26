@@ -618,6 +618,17 @@ Question q = Question.choiceOf("What does the customer want?",
 Two options sharing a label are refused there too: a map would have kept only the last, asking a
 question with fewer options than were written.
 
+To show the model the same options in another layout, without changing how the answer is keyed,
+give the question an order (Python's `option_order`). Slot `s` shows option `order[s]`:
+
+```java
+Question shuffled = q.withOptionOrder(2, 0, 1);    // ignore, refund, escalate
+```
+
+The probabilities still come back as `refund, escalate, ignore`. It works on score and noul
+questions too. The order must be a permutation of the option indices, checked when the question is
+answered. `Shortlist` drops it, with a warning, from a choice it narrows.
+
 ## Threads
 
 `Agent.open(model, graph)` leaves the thread count to ONNX Runtime, which is what the Python

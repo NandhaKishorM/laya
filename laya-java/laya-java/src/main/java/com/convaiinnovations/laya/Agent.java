@@ -338,6 +338,8 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             if (entry.getValue() == null) {
                 throw new IllegalArgumentException("question " + entry.getKey() + " is null");
             }
+            // After the start hooks and before any tokenizing, where the reference checks it.
+            entry.getValue().checkOptionOrder(entry.getKey());
         }
         AgentConfig activeConfig = this.config;
         int tokenBudget = maxLen == null ? activeConfig.maxLen() : maxLen;
@@ -464,6 +466,13 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
         if (questions == null) {
             throw new IllegalArgumentException("questions must not be null");
         }
+
+        // Before the scan is sized, as the reference validates.
+        questions.forEach((id, question) -> {
+            if (question != null) {
+                question.checkOptionOrder(id);
+            }
+        });
 
         AgentConfig activeConfig = this.config;
         int maxLen = activeConfig.maxLen();
@@ -636,7 +645,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             // byte-identical, so nothing a caller can read revealed it.
             boolean truncateLeft = state instanceof List;
             SequenceBuilder.Sequence sequence = SequenceBuilder.build(tokenizer, state, question,
-                    maxLen, headMaxLen, null, truncateLeft, stateIds);
+                    maxLen, headMaxLen, question.orderArray(), truncateLeft, stateIds);
             int defined = question.renderOptions().size();
             if (sequence.markers().length != defined) {
                 // Markers sit at absolute positions and the sequence is then cut to `max_len`, so
@@ -673,7 +682,7 @@ public final class Agent implements AutoCloseable, Predictor, BatchPredictor {
             int optionCount = sequence.markers().length;
             float[] actionProbabilities = Decoder.actionProbabilities(output.actLogits()[row]);
             answers.put(id, Decoder.decode(questions.get(id), output.logits()[row], optionCount,
-                    actionProbabilities, null, language, activeConfig));
+                    actionProbabilities, questions.get(id).orderArray(), language, activeConfig));
 
             // Every row carries the state, so the state's tokens are counted once per question --
             // which is what the forward pass actually costs.

@@ -1,6 +1,6 @@
 # laya-ts
 
-TypeScript inference for Laya (`Agent.predict`, `Router`, `lang`, `email`, `presets`, `shortlist`, `hooks`) on Node and the browser via split ONNX (`encoder.onnx` + `head.onnx`). ESM-only (`"type": "module"`); no CJS build — import from ESM or bundle.
+TypeScript inference for Laya (`Agent.predict`, `Router`, `lang`, `email`, `presets`, `shortlist`, `hooks`, `Shield`) on Node and the browser via split ONNX (`encoder.onnx` + `head.onnx`). ESM-only (`"type": "module"`); no CJS build — import from ESM or bundle.
 
 ## Export weights (once per checkpoint)
 
@@ -514,6 +514,29 @@ with no `binning_map` clears the map. Language overrides keep the checkpoint's t
 shape or binning value throws with Python's message, and an unusable temperature is clamped with
 Python's warning. The version-2 check that the file was fitted for this checkpoint is not made.
 
+
+## Shield (agent firewall)
+
+Port of Python `laya.shield`: it stands in front of logins, look-ups, changes and payments and
+remembers what every account, device, address and payee did before. Fixed rules and memory, no
+model and no checkpoint.
+
+```ts
+import { Shield, eventFromJson } from "laya-ts";
+
+const shield = new Shield({ statePath: "shield.json", traps: ["/internal/export-all"] });
+const answer = shield.check({ action: "payment", account: "4471", device: "d-19", to: "5501928831", amount: 480 });
+// answer.verdict: "allow_now", "require_approval" (ask for a second step) or "block"
+shield.confirm(answer.checkId); // only after the second step worked
+shield.report(answer.checkId, "attack"); // or "safe"
+await shield.save();
+shield.check(eventFromJson({ action: "login", account: "4471", ok: false })); // an event from outside
+```
+
+Send only what your own server knows, and do not show `reasons` to the caller. Keep one instance
+per process and send an account always to the same one. The state file (and `<path>.key`) is the
+same as Python's, so either runtime loads it. `check`, `confirm` and `report` also run in a
+browser; a state file needs Node 20.16 or later.
 
 ## Example (repo root)
 

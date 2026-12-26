@@ -100,5 +100,7 @@ export type {
   BinningMap,
 } from "./common.js";
 export { q, best, topK, isConfident } from "./dx.js";
+export { Shield, ACTIONS, eventFromJson } from "./shield.js";
+export type { ShieldEvent, ShieldAnswer, ShieldOptions } from "./shield.js";
 export { bpeEncode, metaspaceEncode, encodeWithData, parseTokenizerJson, loadTokenizerJson, CHECKPOINT_IDS, SPECIAL_ALIASES, METASPACE_REPLACEMENT } from "./tokenizer.js";
 export type { TokenizerLike, TokenizerData, TokenizerIds, PreTokenizerKind } from "./tokenizer.js";

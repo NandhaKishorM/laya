@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.convaiinnovations.laya.Answer;
 import com.convaiinnovations.laya.Fixtures;
 import com.convaiinnovations.laya.Question;
+import com.convaiinnovations.laya.TinyCheckpoint;
 import com.convaiinnovations.laya.config.AgentConfig;
 import com.convaiinnovations.laya.json.PythonJson;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,6 +19,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Answer decoding against expectations recorded from laya's own {@code Agent._decode_answers}.
@@ -31,7 +35,7 @@ final class DecoderParityTest {
     @TestFactory
     @DisplayName("decoded answers match Python, field by field")
     @SuppressWarnings("unchecked")
-    List<DynamicTest> matchesPython() {
+    List<DynamicTest> matchesPython(@TempDir Path root) throws IOException {
         Map<String, Object> fixture = Fixtures.load("decode.json");
         List<DynamicTest> tests = new ArrayList<>();
         for (String model : List.of("english", "multilingual")) {
@@ -39,7 +43,7 @@ final class DecoderParityTest {
             if (side == null || side.containsKey("skipped")) {
                 continue;
             }
-            AgentConfig config = configOf((Map<String, Object>) side.get("config"));
+            AgentConfig config = configOf(root, (Map<String, Object>) side.get("config"));
             Map<String, Object> cases = (Map<String, Object>) side.get("cases");
             for (Map.Entry<String, Object> entry : cases.entrySet()) {
                 Map<String, Object> c = (Map<String, Object>) entry.getValue();
@@ -111,12 +115,12 @@ final class DecoderParityTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static AgentConfig configOf(Map<String, Object> node) {
+    private static AgentConfig configOf(Path root, Map<String, Object> node) throws IOException {
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("temperature", node.get("temperature"));
         document.put("temperature_by_options", node.get("temperature_by_options"));
-        document.put("lang_temperatures", node.get("lang_temperatures_raw"));
-        return AgentConfig.fromJson(PythonJson.dumps(document));
+        return TinyCheckpoint.config(root, PythonJson.dumps(document),
+                (Map<String, Object>) node.get("lang_temperatures_raw"));
     }
 
     @SuppressWarnings("unchecked")

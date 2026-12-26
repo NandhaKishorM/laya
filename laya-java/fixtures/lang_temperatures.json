@@ -22,7 +22,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-empty-dict",
@@ -46,7 +47,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-empty-list",
@@ -70,7 +72,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-zero-int",
@@ -94,7 +97,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-zero-float",
@@ -118,7 +122,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-neg-zero-float",
@@ -142,7 +147,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-empty-string",
@@ -166,7 +172,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-false",
@@ -190,7 +197,8 @@
           "temperature_by_options": {}
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-mapping",
@@ -223,7 +231,8 @@
           }
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": []
     },
     {
       "id": "tbo-nonempty-list",
@@ -240,7 +249,8 @@
         }
       },
       "accepted": false,
-      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got list"
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got list",
+      "warnings": []
     },
     {
       "id": "tbo-nonempty-string",
@@ -255,7 +265,8 @@
         }
       },
       "accepted": false,
-      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got str"
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got str",
+      "warnings": []
     },
     {
       "id": "tbo-nonzero-int",
@@ -270,7 +281,8 @@
         }
       },
       "accepted": false,
-      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got int"
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got int",
+      "warnings": []
     },
     {
       "id": "tbo-nonzero-float",
@@ -285,7 +297,8 @@
         }
       },
       "accepted": false,
-      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got float"
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got float",
+      "warnings": []
     },
     {
       "id": "tbo-true",
@@ -300,7 +313,8 @@
         }
       },
       "accepted": false,
-      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got bool"
+      "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got bool",
+      "warnings": []
     },
     {
       "id": "str-java-only-rejected",
@@ -335,7 +349,10 @@
           }
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de' ships invalid temperatures or values outside [0.5, 5]; using temperature[0]='2.0f' -> 1, temperature[1]='2.0d' -> 1, temperature[2]='3.5D' -> 1, choice:2='0x1.8p+0' -> 1, choice:3-5='2.0F' -> 1. Treat confidence from the affected entries as uncalibrated."
+      ]
     },
     {
       "id": "str-python-underscores-and-unicode",
@@ -374,7 +391,10 @@
           }
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de' ships invalid temperatures or values outside [0.5, 5]; using temperature[0]='1_2' -> 5, choice:11+='2.5e0_1' -> 5. Treat confidence from the affected entries as uncalibrated."
+      ]
     },
     {
       "id": "str-special-floats-and-overflow",
@@ -413,7 +433,10 @@
           }
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de' ships invalid temperatures or values outside [0.5, 5]; using temperature[0]='inf' -> 1, temperature[1]='-inf' -> 1, temperature[2]='nan' -> 1, choice:2='Infinity' -> 1, choice:3-5='1e999' -> 1, choice:6-10='1e-999' -> 0.5, choice:11+=10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 -> 1. Treat confidence from the affected entries as uncalibrated."
+      ]
     },
     {
       "id": "str-whitespace-signs-dots",
@@ -450,7 +473,10 @@
           }
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de' ships invalid temperatures or values outside [0.5, 5]; using choice:6-10='-2.5' -> 0.5. Treat confidence from the affected entries as uncalibrated."
+      ]
     },
     {
       "id": "str-malformed-rejected",
@@ -489,7 +515,317 @@
           }
         }
       },
-      "accepted": true
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de' ships invalid temperatures or values outside [0.5, 5]; using temperature[0]='1__2' -> 1, temperature[1]='_12' -> 1, temperature[2]='12_' -> 1, choice:2='' -> 1, choice:3-5='   ' -> 1, choice:6-10='١٫٥' -> 1, choice:11+='\\x1c2.5' -> 1. Treat confidence from the affected entries as uncalibrated."
+      ]
+    },
+    {
+      "id": "entry-list",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": [
+          1.0
+        ]
+      },
+      "accepted": false,
+      "error": "Language override 'de' must be a mapping, got list",
+      "warnings": []
+    },
+    {
+      "id": "entry-string",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "zh-Hans": "nope"
+      },
+      "accepted": false,
+      "error": "Language override 'zh-Hans' must be a mapping, got str",
+      "warnings": []
+    },
+    {
+      "id": "entry-int",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": 1
+      },
+      "accepted": false,
+      "error": "Language override 'de' must be a mapping, got int",
+      "warnings": []
+    },
+    {
+      "id": "entry-float",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "it's": 1.5
+      },
+      "accepted": false,
+      "error": "Language override \"it's\" must be a mapping, got float",
+      "warnings": []
+    },
+    {
+      "id": "entry-bool",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": true
+      },
+      "accepted": false,
+      "error": "Language override 'de' must be a mapping, got bool",
+      "warnings": []
+    },
+    {
+      "id": "temperature-int",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": 2
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature must be a list of 3 floats, got 2",
+      "warnings": []
+    },
+    {
+      "id": "temperature-string",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": "123"
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature must be a list of 3 floats, got '123'",
+      "warnings": []
+    },
+    {
+      "id": "temperature-short",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": [
+            1.0,
+            2.5
+          ]
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature must be a list of 3 floats, got [1.0, 2.5]",
+      "warnings": []
+    },
+    {
+      "id": "temperature-mapping",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": {
+            "a": null,
+            "b": true
+          }
+        }
+      },
+      "accepted": false,
+      "error": "Language override 'de' temperature must be a list of 3 floats, got {'a': None, 'b': True}",
+      "warnings": []
+    },
+    {
+      "id": "rejected-values",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de-AT": {
+          "temperature": [
+            true,
+            99,
+            0.01
+          ],
+          "temperature_by_options": {
+            "choice:2": null,
+            "noul:2": [
+              2
+            ],
+            "score:2": 1.25,
+            "x:2": 7.5
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.0,
+            5.0,
+            0.5
+          ],
+          "temperature_by_options": {
+            "choice:2": 1.0,
+            "noul:2": 1.0,
+            "score:2": 1.25,
+            "x:2": 5.0
+          }
+        }
+      },
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de-AT' has temperature_by_options key(s) no question can ask for: 'x:2'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
+        "laya: language override 'de-AT' ships invalid temperatures or values outside [0.5, 5]; using temperature[0]=True -> 1, temperature[1]=99 -> 5, temperature[2]=0.01 -> 0.5, choice:2=None -> 1, noul:2=[2] -> 1, x:2=7.5 -> 5. Treat confidence from the affected entries as uncalibrated."
+      ]
+    },
+    {
+      "id": "rejected-inherited",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature_by_options": {
+            "choice:2": false
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {
+            "choice:2": 1.0
+          }
+        }
+      },
+      "accepted": true,
+      "warnings": [
+        "laya: language override 'de' ships invalid temperatures or values outside [0.5, 5]; using choice:2=False -> 1. Treat confidence from the affected entries as uncalibrated."
+      ]
+    }
+  ],
+  "at_open": [
+    {
+      "id": "replaces",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": [3.0, 3.0, 3.0]}}}",
+      "argument": {
+        "fr-CA": {
+          "temperature": [
+            2.0,
+            2.0,
+            2.0
+          ]
+        }
+      },
+      "resolved": {
+        "fr": {
+          "temperature": [
+            2.0,
+            2.0,
+            2.0
+          ],
+          "temperature_by_options": {}
+        }
+      }
+    },
+    {
+      "id": "empty-clears",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": [3.0, 3.0, 3.0]}}}",
+      "argument": {},
+      "resolved": {}
+    },
+    {
+      "id": "inherits",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5]}",
+      "argument": {
+        "de": null
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      }
+    },
+    {
+      "id": "broken-table-unread",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": 2}}}",
+      "argument": {
+        "fr": {}
+      },
+      "resolved": {
+        "fr": {
+          "temperature": [
+            1.5,
+            2.0,
+            2.5
+          ],
+          "temperature_by_options": {}
+        }
+      }
+    },
+    {
+      "id": "refused",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5]}",
+      "argument": {
+        "fr": {
+          "temperature": [
+            1.0
+          ]
+        }
+      },
+      "error": "Language override 'fr' temperature must be a list of 3 floats, got [1.0]"
+    },
+    {
+      "id": "key-ignored",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": [3.0, 3.0, 3.0]}}}",
+      "argument": null,
+      "resolved": {}
+    },
+    {
+      "id": "broken-key-ignored",
+      "config": "{\"temperature\": [1.5, 2.0, 2.5], \"lang_temperatures\": {\"de\": {\"temperature\": 2}}}",
+      "argument": null,
+      "resolved": {}
     }
   ]
 }

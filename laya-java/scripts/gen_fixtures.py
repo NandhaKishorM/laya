@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import threading
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -861,6 +862,161 @@ def router():
         "question_schema": [[schema, mod._question_schema(schema)] for schema in schemas],
         "routes": [dict(route_case(options), name=name) for name, options in cases],
     }
+def _route_batch_state(state):
+    """`_state_repr`, plus a `pairs` form for a mapping whose keys JSON cannot spell."""
+    if isinstance(state, dict) and any(type(key) is not str for key in state):
+        return {"kind": "pairs", "value": [[type(k).__name__, str(k), v] for k, v in state.items()]}
+    return _state_repr(state)
+
+
+def route_batch():
+    """`Router.route_batch`, `explain` and `predict_batch(diagnostics=...)`, from a real Router.
+
+    `explain` adds `detection["diagnostic"]`, which names the rule that decided and, for a segment
+    or value verdict, the leaf it came from. Every reason has a case, and the generator refuses to
+    write a fixture that has lost one.
+    """
+    from laya import router as mod
+
+    long_english = ("Our production API has been returning 503 errors since this morning and "
+                    "every request from our integration is failing, so please restore the "
+                    "service as soon as you can because we are losing orders.")
+    portuguese = "Nao consigo entrar na minha conta e a senha nao funciona"
+    explained = [
+        ("no-letters", "12345 !!! ---"),
+        ("non-latin", "\u0915\u0943\u092a\u092f\u093e \u092e\u0947\u0930\u0940 "
+                      "\u092e\u0926\u0926 \u0915\u0930\u0947\u0902"),
+        ("insufficient-words", "Quero cancelar"),
+        ("short-swedish", "glomt losenord"),
+        ("language-evidence", "I cannot log in to my account and the password reset email never "
+                              "arrives."),
+        ("no-language-evidence", "zorp blatt quux frobnicate wibble"),
+        ("caps-veto", "MON DES EST LA"),
+        ("caps-filtered", "please check MON DES EST LA today"),
+        ("non-english-markers", "Nie mog\u0119 si\u0119 zalogowa\u0107 na swoje konto, "
+                                "has\u0142o nie dzia\u0142a"),
+        ("segment", long_english + "\n" + portuguese),
+        ("segment-nested", {"subject": long_english,
+                            "items": [1, {"body": long_english + "\r\n\n  " + portuguese}]}),
+        ("segment-list", [long_english, portuguese]),
+        ("segment-bytes", {"a": long_english, "raw": portuguese.encode("utf-8")}),
+        ("value-named", {"a": (long_english + " ") * 30, "b": portuguese}),
+        ("value-non-latin", {"a": (long_english + " ") * 30,
+                             "b": "\u043f\u043e\u043c\u043e\u0433\u0438\u0442\u0435 "
+                                  "\u043c\u043d\u0435 \u0441\u0440\u043e\u0447\u043d\u043e"}),
+        ("value-diacritic", {"a": long_english,
+                             "b": "ok\nWIE SP\u00c4T IST ES IN K\u00d6LN"}),
+        ("value-larger-wins", {"a": (long_english + " ") * 30, "b": portuguese,
+                               "c": portuguese + " de jeito nenhum hoje"}),
+        ("path-key-at-limit", {"a": long_english, "k" * 128: portuguese}),
+        ("path-key-too-long", {"a": long_english, "k" * 129: portuguese}),
+        ("path-key-astral-at-limit", {"a": long_english, "\U0001d400" * 128: portuguese}),
+        ("path-key-int", {1: long_english, 2 ** 63 - 1: portuguese}),
+        ("path-key-int-negative", {1: long_english, -(2 ** 63) + 1: portuguese}),
+        ("path-key-int-too-wide", {1: long_english, 2 ** 63: portuguese}),
+        ("path-key-int-min", {1: long_english, -(2 ** 63): portuguese}),
+        ("path-key-bool", {1: long_english, False: portuguese}),
+        ("english-structured", {"a": long_english, "b": "thanks"}),
+    ]
+
+    def route_explained(name, state):
+        decision = mod.Router().route(state, explain=True)
+        encoded = state
+        if name == "segment-bytes":
+            encoded = dict(state, raw={"bytes": list(state["raw"])})
+        return {"name": name, "state": _route_batch_state(encoded),
+                "model": decision["model"], "reason": decision["reason"],
+                "detection": decision["detection"]}
+
+    cases = [route_explained(name, state) for name, state in explained]
+    reasons = {case["detection"]["diagnostic"]["reason"] for case in cases}
+    wanted = {"no_letters", "non_latin_script", "insufficient_words", "short_swedish",
+              "language_evidence", "no_language_evidence", "caps_veto", "caps_filtered",
+              "non_english_markers", "named_segment", "named_value", "non_latin_value",
+              "diacritic_value"}
+    if reasons != wanted:
+        raise ValueError("gen_fixtures: diagnostic reasons missing %s, unexpected %s"
+                         % (sorted(wanted - reasons), sorted(reasons - wanted)))
+
+    workflow = _noul_set(_WORKFLOW_IDS["customer_service"])
+    plain = _noul_set(["urgent"])
+    requests = [
+        {"state": "I cannot log in to my account and the reset email never arrives.",
+         "questions": plain},
+        {"state": "I cannot log in to my account and the reset email never arrives.",
+         "questions": plain, "model": "ml"},
+        {"state": "plain english", "questions": plain, "task": "typed_decisions"},
+        {"state": "plain english words here now", "questions": plain, "lang": "fr"},
+        {"state": "plain english words here now", "questions": plain, "lang_guess": "pt"},
+        {"state": long_english + "\n" + portuguese, "questions": workflow},
+        {"state": "12345", "questions": plain},
+        {"state": "Quero cancelar", "questions": workflow, "lang": " "},
+    ]
+
+    def batch_case(name, batch, explain, **router_kwargs):
+        events = []
+
+        class Trace:
+            def on_route(self, ctx):
+                events.append(ctx.decision["model"])
+
+        decisions = mod.Router(hooks=[Trace()], **router_kwargs).route_batch(batch, explain=explain)
+        return {"name": name, "explain": explain, "options": router_kwargs, "requests": batch,
+                "on_route": events,
+                "decisions": [{"model": d["model"], "repo": d["repo"], "reason": d["reason"],
+                               "workflow": d.get("workflow"), "detection": d.get("detection")}
+                              for d in decisions]}
+
+    batches = [
+        batch_case("mixed", requests, False),
+        batch_case("mixed-explained", requests, True),
+        batch_case("workflow-and-default", requests, True,
+                   auto_task_detection=True, default="english", lang_guess="C"),
+        batch_case("empty", [], True),
+    ]
+
+    class Agent:
+        def predict_batch(self, states, questions, batch_size=None, sort_by_length=False):
+            return [{"answers": {}, "usage": {"input_tokens": 1, "output_tokens": 0}}
+                    for _ in states]
+
+    def diagnostics_case(name, groups, batch_size=None, sort_by_length=True):
+        # `groups` is [model, question id, count, how many of them a start hook answers].
+        batch, skips = [], []
+        for model, qid, count, skipped in groups:
+            for n in range(count):
+                batch.append({"state": "state %d" % len(batch), "model": model,
+                              "questions": _noul_set([qid])})
+                skips.append(n < skipped)
+        def on_start(ctx):
+            # Starts run per checkpoint group, so look the request up by its state.
+            if skips[int(ctx.states[0].split()[1])]:
+                ctx.skip([{"answers": {}, "usage": {"input_tokens": 1, "output_tokens": 0}}])
+
+        instance = mod.Router(max_loaded=3)
+        for model in ("english", "multilingual"):
+            instance.attach(model, Agent())
+        diagnostics = {}
+        instance.predict_batch(batch, batch_size=batch_size, sort_by_length=sort_by_length,
+                               on_predict_start=on_start, diagnostics=diagnostics)
+        return {"name": name, "groups": groups, "batch_size": batch_size,
+                "sort_by_length": sort_by_length, "report": diagnostics.get("sort_by_length")}
+
+    mixed = [["english", "a", 3, 0], ["english", "b", 2, 0], ["multilingual", "a", 5, 0]]
+    diagnostics = [
+        diagnostics_case("two-per-pass", mixed, batch_size=2),
+        diagnostics_case("size-equals-group", mixed, batch_size=3),
+        diagnostics_case("no-batch-size", mixed),
+        diagnostics_case("batch-size-one", mixed, batch_size=1),
+        diagnostics_case("not-sorting", mixed, batch_size=2, sort_by_length=False),
+        diagnostics_case("some-skipped", [["english", "a", 4, 2], ["multilingual", "a", 3, 3]],
+                         batch_size=2),
+        diagnostics_case("all-skipped", [["english", "a", 3, 3]], batch_size=2),
+        diagnostics_case("empty", [], batch_size=2),
+    ]
+    return {"explain": cases, "batches": batches, "diagnostics": diagnostics}
+
+
 # A deterministic stand-in for a real embedder, so the ranking can be gated across languages.
 # FNV-1a over the UTF-8 bytes of "text:component", mapped into [-1, 1). Chosen because it is
 # exactly reproducible in any language with 64-bit integer arithmetic -- no floating point, no
@@ -2110,6 +2266,8 @@ def lang_temperatures():
     (`None`, `False`, `0`, `0.0`, `-0.0`, `""`, `[]`, `{}`) resolves to an empty map while any
     truthy non-mapping (`[1]`, `"x"`, `1`, `1.5`, `True`) is refused with `ValueError`.
     """
+    import warnings
+
     from laya.common import resolve_lang_temperatures
 
     base_temperature = [1.5, 2.0, 2.5]
@@ -2169,19 +2327,77 @@ def lang_temperatures():
                 "choice:11+": "\u001c2.5",
             },
         }}),
+        ("entry-list", {"de": [1.0]}),
+        ("entry-string", {"zh-Hans": "nope"}),
+        ("entry-int", {"de": 1}),
+        ("entry-float", {"it's": 1.5}),
+        ("entry-bool", {"de": True}),
+        ("temperature-int", {"de": {"temperature": 2}}),
+        ("temperature-string", {"de": {"temperature": "123"}}),
+        ("temperature-short", {"de": {"temperature": [1.0, 2.5]}}),
+        ("temperature-mapping", {"de": {"temperature": {"a": None, "b": True}}}),
+        ("rejected-values", {"de-AT": {"temperature": [True, 99, 0.01],
+                                       "temperature_by_options": {"choice:2": None, "noul:2": [2],
+                                                                  "score:2": 1.25, "x:2": 7.5}}}),
+        ("rejected-inherited", {"de": {"temperature_by_options": {"choice:2": False}}}),
     ]
 
     cases = []
     for cid, raw in inputs:
         entry = {"id": cid, "base_temperature": base_temperature, "raw": raw}
-        try:
-            entry["resolved"] = resolve_lang_temperatures(raw, base_temperature)
-            entry["accepted"] = True
-        except ValueError as exc:
-            entry["accepted"] = False
-            entry["error"] = str(exc)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                entry["resolved"] = resolve_lang_temperatures(raw, base_temperature)
+                entry["accepted"] = True
+            except ValueError as exc:
+                entry["accepted"] = False
+                entry["error"] = str(exc)
+        entry["warnings"] = [str(w.message) for w in caught]
         cases.append(entry)
-    return {"cases": cases}
+    return {"cases": cases, "at_open": _lang_temperatures_at_open()}
+
+
+def _lang_temperatures_at_open():
+    """`ONNXAgent(lang_temperatures=...)`: the argument is the only source of overrides, so a
+    `lang_temperatures` key in the checkpoint's config is not read at all."""
+    import tempfile
+    from unittest import mock
+
+    import onnxruntime
+    from transformers import AutoTokenizer
+
+    from laya.onnx_agent import ONNXAgent
+
+    base = {"temperature": [1.5, 2.0, 2.5]}
+    with_table = dict(base, lang_temperatures={"de": {"temperature": [3.0, 3.0, 3.0]}})
+    broken_table = dict(base, lang_temperatures={"de": {"temperature": 2}})
+    inputs = [
+        ("replaces", with_table, {"fr-CA": {"temperature": [2.0, 2.0, 2.0]}}),
+        ("empty-clears", with_table, {}),
+        ("inherits", base, {"de": None}),
+        ("broken-table-unread", broken_table, {"fr": {}}),
+        ("refused", base, {"fr": {"temperature": [1.0]}}),
+        ("key-ignored", with_table, None),
+        ("broken-key-ignored", broken_table, None),
+    ]
+    cases = []
+    with tempfile.TemporaryDirectory() as root:
+        graph = os.path.join(root, "laya.onnx")
+        open(graph, "wb").close()
+        for cid, config, argument in inputs:
+            with open(os.path.join(root, "rl_agent_config.json"), "w", encoding="utf-8") as handle:
+                json.dump(config, handle)
+            entry = {"id": cid, "config": json.dumps(config), "argument": argument}
+            with mock.patch.object(onnxruntime, "InferenceSession"), \
+                    mock.patch.object(AutoTokenizer, "from_pretrained"):
+                try:
+                    agent = ONNXAgent(root, onnx_path=graph, lang_temperatures=argument)
+                    entry["resolved"] = agent.lang_temperatures
+                except ValueError as exc:
+                    entry["error"] = str(exc)
+            cases.append(entry)
+    return cases
 
 
 # Strings `repr` is asked for, chosen for the rule each one exercises rather than for realism:
@@ -2232,7 +2448,8 @@ def load_checks():
 
     The real constructor runs over a config-only directory, with the graph session and the
     tokenizer stubbed out, so the texts and their order are the constructor's own. Only the
-    unreachable-bucket warnings are recorded: the ports print no clamp warning at load.
+    unreachable-bucket and language-override warnings are recorded: the ports print no warning
+    for the checkpoint's own clamped temperatures.
     """
     import tempfile
     import warnings
@@ -2292,7 +2509,8 @@ def load_checks():
                 except ValueError as exc:
                     entry["error"] = str(exc)
             entry["warnings"] = [str(w.message) for w in caught
-                                 if "no question can ask for" in str(w.message)]
+                                 if "no question can ask for" in str(w.message)
+                                 or "language override" in str(w.message)]
             cases.append(entry)
     return {"cases": cases}
 
@@ -5965,6 +6183,282 @@ def _hook_predict_cases():
     return cases
 
 
+def digests():
+    """`verify_digests` outcomes and texts: what an Agent refuses before it loads a checkpoint.
+
+    Needs no checkpoint. Each case lays `files` out in a model directory and `graph` in a separate
+    graph directory, then runs the reference with the graph's `laya.onnx` as `onnx_path`. A file
+    is `[unit, times]`, its content the unit repeated. The model directory is recorded as
+    `{model_dir}`.
+    """
+    import hashlib
+    import tempfile
+
+    from laya.revisions import verify_digests
+
+    files = {
+        "a.bin": ["weights", 1],
+        "sub/b.bin": ["tokenizer", 1],
+        "big.bin": ["0123456789abcdef", 200000],
+        "empty.bin": ["", 0],
+    }
+    graph = {"laya.onnx": ["graph", 1]}
+
+    def sha(spec):
+        return hashlib.sha256((spec[0] * spec[1]).encode("utf-8")).hexdigest()
+
+    a, b, big, empty, g = (sha(spec) for spec in (
+        files["a.bin"], files["sub/b.bin"], files["big.bin"], files["empty.bin"],
+        graph["laya.onnx"]))
+    zero = "0" * 64
+
+    explicit = [
+        ("empty-map", {}),
+        ("match", {"a.bin": a, "sub/b.bin": b, "big.bin": big, "empty.bin": empty}),
+        ("match-uppercase-and-padded", {"a.bin": "\u00a0\t" + a.upper() + "\u3000\n"}),
+        ("match-backslash", {"sub\\b.bin": b}),
+        ("match-dot", {"./a.bin": a}),
+        ("trailing-slash", {"a.bin/": a}),
+        ("trailing-slashes", {"a.bin//": a}),
+        ("trailing-backslash", {"sub\\b.bin\\": b}),
+        ("mismatch", {"a.bin": zero}),
+        ("mismatch-keeps-spelling", {"sub\\b.bin": "  ABC  "}),
+        ("mismatch-blank", {"a.bin": ""}),
+        ("mismatch-second", {"a.bin": a, "big.bin": zero}),
+        ("first-failure-missing", {"gone.bin": zero, "a.bin": zero}),
+        ("first-failure-mismatch", {"a.bin": zero, "gone.bin": zero}),
+        ("missing", {"gone.bin": zero}),
+        ("missing-quote", {"it's.bin": zero}),
+        ("missing-both-quotes", {"it's\".bin": zero}),
+        ("missing-nonprintable", {"caf\u00e9\u00a0\n\U0001f600.bin": zero}),
+        ("missing-unspellable", {"a?b*c": zero}),
+        ("missing-nul", {"a\u0000b": zero}),
+        ("directory", {"sub": zero}),
+        ("directory-dot", {".": zero}),
+        ("trailing-parent", {"sub/..": zero}),
+        ("absolute-posix", {"/etc/passwd": zero}),
+        ("absolute-backslash", {"\\windows\\x": zero}),
+        ("absolute-unc", {"\\\\host\\share\\x": zero}),
+        ("absolute-drive", {"C:/x": zero}),
+        ("absolute-drive-backslash", {"c:\\x": zero}),
+        ("absolute-any-drive-letter", {"\U0001f600:/x": zero}),
+        ("escape-empty", {"": zero}),
+        ("escape-parent", {"..": zero}),
+        ("escape-leading", {"../x": zero}),
+        ("escape-backslash", {"..\\x": zero}),
+        ("escape-middle", {"sub/../../x": zero}),
+        ("escape-even-when-inside", {"sub/../a.bin": a}),
+        ("drive-only", {"C:x": zero}),
+        ("drive-anchored", {"a/b:c": zero}),
+        ("drive-anchored-backslash", {"a\\1:c": zero}),
+        ("drive-anchored-astral", {"a/\U0001f600:c": zero}),
+        ("colon-third", {"ab:c": zero}),
+        ("onnx", {"onnx": g}),
+        ("onnx-path", {"onnx_path": g}),
+        ("onnx-mismatch", {"onnx": zero}),
+        ("onnx-exact-case", {"ONNX": zero}),
+    ]
+    environment = [
+        ("unset", None, None),
+        ("empty", "", None),
+        ("blank", " \t\r\n\u00a0\u3000\x1c ", None),
+        ("empty-object", "{}", None),
+        ("match", ' \u00a0{"a.bin": "%s", "onnx": "%s"}\n' % (a.upper(), g), None),
+        ("mismatch", '{"a.bin": "%s"}' % zero, None),
+        ("duplicate-key-last-wins", '{"a.bin": "%s", "a.bin": "%s"}' % (zero, a), None),
+        ("duplicate-key-keeps-place",
+         '{"gone.bin": "1", "a.bin": "2", "gone.bin": "3"}', None),
+        ("unsafe", '{"../x": "00"}', None),
+        ("value-int", '{"a.bin": 7}', None),
+        ("value-float", '{"a.bin": 1.50}', None),
+        ("value-exponent", '{"a.bin": 1e400}', None),
+        ("value-nan", '{"a.bin": NaN}', None),
+        ("value-true", '{"a.bin": true}', None),
+        ("value-null", '{"a.bin": null}', None),
+        ("value-list", '{"a.bin": ["x", 1]}', None),
+        ("value-object", '{"english": {"a.bin": "%s"}, "a.bin": {"k": null}}' % a, None),
+        ("value-object-mismatch", '{"a.bin": {"k": null}}', None),
+        ("not-a-mapping-list", "[]", None),
+        ("not-a-mapping-string", '"a.bin"', None),
+        ("not-a-mapping-number", "5", None),
+        ("not-a-mapping-null", "null", None),
+        ("unreadable", "{bad", None),
+        ("unreadable-trailing", "{} x", None),
+        ("unreadable-bom", "\ufeff{}", None),
+        ("unreadable-single-quotes", "{'a.bin': '00'}", None),
+        ("unreadable-too-deep", "[", 30000),
+        ("explicit-empty-masks-env", "{bad", {}),
+        ("explicit-wins-over-env", '{"a.bin": "%s"}' % zero, {"a.bin": a}),
+    ]
+    cases = [{"name": name, "expected": expected, "env": None} for name, expected in explicit]
+    for name, raw, extra in environment:
+        case = {"name": "env-" + name, "expected": None, "env": raw}
+        if isinstance(extra, int):
+            case["env_repeat"] = extra
+        elif extra is not None:
+            case["expected"] = extra
+        cases.append(case)
+
+    def write(root, tree):
+        for name, (unit, times) in tree.items():
+            path = os.path.join(root, *name.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write((unit * times).encode("utf-8"))
+
+    saved = os.environ.pop("LAYA_SHA256_DIGESTS", None)
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            model_dir = os.path.join(root, "model")
+            graph_dir = os.path.join(root, "graph")
+            write(model_dir, files)
+            write(graph_dir, graph)
+            for case in cases:
+                os.environ.pop("LAYA_SHA256_DIGESTS", None)
+                if case["env"] is not None:
+                    os.environ["LAYA_SHA256_DIGESTS"] = case["env"] * case.get("env_repeat", 1)
+                try:
+                    verify_digests(model_dir, case["expected"],
+                                   onnx_path=os.path.join(graph_dir, "laya.onnx"))
+                except (ValueError, FileNotFoundError) as exc:
+                    case["error"] = type(exc).__name__
+                    case["message"] = str(exc).replace(model_dir, "{model_dir}")
+                else:
+                    case["error"] = None
+    finally:
+        os.environ.pop("LAYA_SHA256_DIGESTS", None)
+        if saved is not None:
+            os.environ["LAYA_SHA256_DIGESTS"] = saved
+    return {"files": files, "graph": graph, "cases": cases}
+
+
+def router_digests():
+    """Which `expected_sha256` a `Router` builds each checkpoint with.
+
+    Needs no checkpoint: `laya.agent` is replaced by a stub that records the keyword. Each case
+    gives the environment value, the constructor's `models` and `sha256_digests`, and a list of
+    steps run on the router; a `load` step records the map its build received, null for none.
+    """
+    import types
+    from unittest import mock
+
+    from laya.router import Router
+
+    built = []
+
+    class Recorder:
+        def __init__(self, repo, **kwargs):
+            expected = kwargs.get("expected_sha256")
+            # Java holds each digest as Python reads it, `str(want)`.
+            built.append(None if expected is None else {k: str(v) for k, v in expected.items()})
+
+    stub = types.ModuleType("laya.agent")
+    stub.Agent = Recorder
+
+    a, b, c = "a" * 64, "b" * 64, "c" * 64
+    flat = json.dumps({"model.safetensors": a})
+    nested = json.dumps({"english": {"model.safetensors": a},
+                         "multilingual": {"model.safetensors": b, "tokenizer.json": c}})
+    every = [["load", "english"], ["load", "multilingual"], ["load", "typed-decisions"]]
+    papers = [["register", "papers", "/p"], ["load", "papers"]]
+
+    cases = []
+
+    def case(name, env=None, models=None, digests=None, steps=()):
+        cases.append({"name": name, "env": env, "models": models or {}, "digests": digests,
+                      "steps": [{"step": list(step)} for step in steps]})
+
+    case("unconfigured", steps=every)
+    for name, env in [("unset-empty", ""), ("blank", " \t\n\u00a0\u3000 "), ("unparseable", "{not json"),
+                      ("list", "[]"), ("string", '"digests"'), ("number", "7"), ("empty-object", "{}"),
+                      ("flat", flat)]:
+        case("env-" + name, env=env, steps=every + papers)
+    case("env-nested", env=nested, models={"papers": "/p"}, steps=every + [["load", "papers"]])
+    case("env-nested-padded", env="\u00a0" + nested + "\u3000", steps=every)
+    case("env-nested-aliases", env=json.dumps({" EN ": {"x": a}, "ml": {"y": b}}), steps=every)
+    case("env-nested-alias-collision", env=json.dumps({"en": {"x": a}, "english": {"y": b}}), steps=every)
+    case("env-nested-duplicate-key", env='{"english": {"x": "1"}, "english": {"y": "2"}}', steps=every)
+    case("env-nested-empty-entry", env=json.dumps({"english": {}}), steps=every)
+    case("env-nested-values", env=json.dumps({"english": {"i": 5, "f": 1.5, "n": None, "t": True,
+                                                          "l": ["x"], "o": {"k": "v"}}}),
+         steps=[["load", "english"]])
+    case("env-nested-registered-name", env=json.dumps({"Papers": {"x": a}}), models={"papers": "/p"},
+         steps=[["load", "papers"]])
+    case("env-mixed", env=json.dumps({"model.safetensors": a, "english": {"x": a}}))
+    case("env-neither", env=json.dumps({"b": 1, "a": 2}))
+    case("env-neither-list", env=json.dumps({"english": ["x"]}))
+    case("env-mixed-code-point-order", env=json.dumps({"\uffff": "x", "\U0001f600": {}, "B": 1, "a": 1}))
+    case("env-unknown-name", env=json.dumps({"engligh": {"x": a}}))
+    case("env-unknown-before-argument", env=json.dumps({"engligh": {"x": a}}), digests={"nope": {}})
+    case("argument-only", digests={"english": {"x": a}, "multilingual": None, "typed": {}}, steps=every)
+    case("argument-aliases-last-wins", digests={"en": {"x": a}, "english": {"y": b}}, steps=every)
+    case("argument-registered", models={"papers": "/p"}, digests={" PAPERS ": {"x": a}},
+         steps=[["load", "papers"]])
+    case("argument-unknown", digests={"papers": {"x": a}})
+    case("argument-replaces-env-entry", env=nested, digests={"multilingual": {"z": c}}, steps=every)
+    case("argument-none-masks-env-entry", env=nested, digests={"english": None}, steps=every)
+    case("argument-over-flat-env", env=flat, digests={"english": {"x": b}, "multilingual": None},
+         steps=every)
+    case("register-nested-unnamed", env=nested, steps=papers)
+    case("register-nested-later", steps=[["env", nested], ["register", "papers", "/p"], ["load", "papers"],
+                                         ["load", "english"]])
+    case("register-keeps-entry", models={"papers": "/p"}, digests={"papers": {"x": a}},
+         steps=[["env", nested], ["register", "papers", "/q"], ["load", "papers"]])
+    case("register-keeps-env-entry", env=json.dumps({"papers": {"x": a}}), models={"papers": "/p"},
+         steps=[["env", ""], ["register", "papers", "/q"], ["load", "papers"]])
+    case("unregister-drops-argument", models={"papers": "/p"}, digests={"papers": {"x": a}},
+         steps=[["unregister", "papers"]] + papers)
+    case("unregister-rereads-env", env=json.dumps({"english": {}}), models={"papers": "/p"},
+         digests={"papers": {"x": a}}, steps=[["unregister", "papers"]] + papers)
+    case("register-refused-mixed", models={"papers": "/p"},
+         steps=[["env", '{"a": "x", "b": {}}'], ["register", "tone", "/t"], ["load", "tone"],
+                ["register", "papers", "/q"], ["env", ""], ["load", "papers"]])
+    case("register-unknown-env-name", steps=[["env", json.dumps({"engligh": {}})],
+                                             ["register", "papers", "/p"], ["load", "papers"]])
+
+    saved = os.environ.get("LAYA_SHA256_DIGESTS")
+
+    def set_env(value):
+        if value is None:
+            os.environ.pop("LAYA_SHA256_DIGESTS", None)
+        else:
+            os.environ["LAYA_SHA256_DIGESTS"] = value
+
+    def attempt(record, action):
+        try:
+            action()
+        except ValueError as exc:
+            record["message"] = str(exc)
+
+    try:
+        with mock.patch.dict(sys.modules, {"laya.agent": stub}):
+            for entry in cases:
+                set_env(entry["env"])
+                made = {}
+                attempt(entry, lambda: made.setdefault("router", Router(
+                    models=entry["models"], sha256_digests=entry["digests"], max_loaded=8,
+                    vega=False)))
+                if "router" not in made:
+                    continue
+                router = made["router"]
+                for record in entry["steps"]:
+                    step = record["step"]
+                    if step[0] == "env":
+                        set_env(step[1])
+                    elif step[0] == "register":
+                        attempt(record, lambda: router.register(step[1], step[2]))
+                    elif step[0] == "unregister":
+                        router.unregister(step[1])
+                    else:
+                        del built[:]
+                        attempt(record, lambda: router.load(step[1]))
+                        if "message" not in record:
+                            record["expected"] = built[0]
+    finally:
+        set_env(saved)
+    return {"cases": cases}
+
+
 def calibration_file():
     """`laya.calibrate.apply_calibration_payload` and `apply_binning_map` over the shared
     synthetic corpus in `laya-dotnet/tools/calibration_cases.py`.
@@ -6137,8 +6631,223 @@ def option_stability():
     }
 
 
+class _ByteTokenizer(object):
+    """The Java tests' `TinyCheckpoint` tokenizer: one id per UTF-8 byte, no merges."""
+
+    mask_token = "[MASK]"
+    cls_token_id, sep_token_id, mask_token_id, pad_token_id = 243, 244, 245, 246
+
+    def __init__(self):
+        reachable = [b for b in range(256) if b not in (0xC0, 0xC1) and b < 0xF5]
+        self.ids = {b: i for i, b in enumerate(reachable)}
+
+    def __call__(self, text, add_special_tokens=False, truncation=False, max_length=None):
+        ids = [self.ids[b] for b in text.encode("utf-8")]
+        return {"input_ids": ids[:max_length] if truncation else ids}
+
+
+def token_budgets():
+    """`ONNXAgent.system_one(max_len=, head_max_len=)`: the rows the graph is handed, the usage
+    and the refusals, over a byte tokenizer and a session that returns zeros."""
+    import numpy as np
+
+    from laya.onnx_agent import ONNXAgent
+
+    rows = []
+
+    class Session(object):
+        def run(self, names, feeds):
+            for ids, mask, marks, live in zip(feeds["input_ids"], feeds["attention_mask"],
+                                              feeds["marker_pos"], feeds["marker_mask"]):
+                rows.append({"ids": [int(i) for i, m in zip(ids, mask) if m],
+                             "markers": [int(p) for p, m in zip(marks, live) if m]})
+            count, width = feeds["marker_pos"].shape
+            return [np.zeros((count, width), dtype=np.float32),
+                    np.zeros((count, 2), dtype=np.float32)]
+
+    agent = ONNXAgent.__new__(ONNXAgent)
+    agent.tok = _ByteTokenizer()
+    agent.cfg = {"max_len": 160, "head_max_len": 96}
+    agent.session = Session()
+    agent.temperature = [1.0, 1.0, 1.0]
+    agent.temperature_by_options = {}
+    agent.lang_temperatures = {}
+    agent.hooks = []
+    agent._hooks_mutex = threading.Lock()
+
+    questions = {
+        "route": {"type": "choice", "instructions": "Which team should take this?",
+                  "criteria": {"billing": "refunds and invoices", "support": "login problems"}},
+        "urgent": {"type": "noul", "instructions": "Is this urgent?"},
+    }
+    states = {
+        "text": " ".join("word%02d" % i for i in range(40)),
+        "turns": [{"role": "user", "content": "turn %02d of the conversation" % i}
+                  for i in range(8)],
+    }
+    budgets = [(None, None), (96, None), (512, None), (None, 40), (96, 24), (None, 16),
+               (None, 1), (None, 0), (None, -5), (60, None), (30, None), (1, None), (0, None),
+               (-3, None)]
+    cases = []
+    for name, state in states.items():
+        for max_len, head_max_len in budgets:
+            del rows[:]
+            case = {"state": name, "max_len": max_len, "head_max_len": head_max_len}
+            try:
+                result = agent.system_one(state, questions, max_len=max_len,
+                                          head_max_len=head_max_len)
+                case["rows"] = list(rows)
+                case["usage"] = result["usage"]
+            except ValueError as exc:
+                case["error"] = str(exc)
+            cases.append(case)
+    return {"config": agent.cfg, "questions": questions, "states": states, "cases": cases}
+
+
+_OWN_ROUTING = {"model": "own"}
+
+
+def routed_results():
+    """Which `routing` block a `Router` result carries, and what `Router.decide` forwards."""
+    from laya.router import Router
+
+    received = []
+
+    class Agent(object):
+        """Returns its own `routing` when told to."""
+
+        own = False
+
+        def _result(self, questions):
+            result = {"model": "stub", "answers": {q: {"type": "noul", "noul": 0.75,
+                                                       "confidence": 0.5,
+                                                       "answer_confidence": 0.75}
+                                                   for q in questions},
+                      "usage": {"input_tokens": 1, "output_tokens": 0}}
+            if self.own:
+                result["routing"] = dict(_OWN_ROUTING)
+            return result
+
+        def system_one(self, state, questions, lang=None, **kwargs):
+            received.append(dict(kwargs, call="system_one", lang=lang))
+            return self._result(questions)
+
+        def predict_long(self, state, questions, **kwargs):
+            return self._result(questions)
+
+        def predict_batch(self, states, questions, batch_size=None, lang=None, **kwargs):
+            received.append(dict(kwargs, call="predict_batch", lang=lang, states=len(states)))
+            return [self._result(questions) for _ in states]
+
+    agent = Agent()
+    router = Router()
+    router.attach("english", agent)
+    questions = {"urgent": {"type": "noul", "instructions": "Is this urgent?"}}
+
+    def kept(result):
+        routing = result["routing"]
+        if routing == _OWN_ROUTING:
+            return "own"
+        return {key: routing[key] for key in ("model", "repo", "reason")}
+
+    def skip(own):
+        def hook(ctx):
+            result = agent._result(ctx.questions)
+            result.pop("routing", None)
+            if own:
+                result["routing"] = dict(_OWN_ROUTING)
+            ctx.skip([result])
+        return hook
+
+    scenarios = {}
+    for own in (False, True):
+        suffix = "-own" if own else ""
+        agent.own = own
+        seen = []
+        scenarios["predict" + suffix] = kept(router.predict(
+            "hello", questions, model="english",
+            on_predict_end=lambda ctx: seen.append(kept(ctx.results[0]))))
+        scenarios["predict-end-hook" + suffix] = seen[0]
+        scenarios["long" + suffix] = kept(router.predict_long("hello", questions, model="english"))
+        scenarios["batch" + suffix] = kept(router.predict_batch(
+            [{"state": "hello", "questions": questions, "model": "english"}])[0])
+        agent.own = False
+        scenarios["skip" + suffix] = kept(router.predict(
+            "hello", questions, model="english", on_predict_start=skip(own)))
+        scenarios["long-skip" + suffix] = kept(router.predict_long(
+            "hello", questions, model="english", on_predict_start=skip(own)))
+        scenarios["batch-skip" + suffix] = kept(router.predict_batch(
+            [{"state": "hello", "questions": questions, "model": "english"}],
+            on_predict_start=skip(own))[0])
+
+    schema = {"type": "object", "properties": {"urgent": {"type": "boolean"}}}
+    del received[:]
+    details = router.decide("hello", schema, model="english", max_len=300, head_max_len=100,
+                            return_details=True)
+    decide = {"received": list(received), "routing": kept({"routing": details.routing}),
+              "values": details.values}
+    del received[:]
+    batch = router.decide_batch(["one", "two"], schema, model="english", max_len=300,
+                                head_max_len=100, return_details=True)
+    decide_batch = {"received": list(received),
+                    "routing": [kept({"routing": item.routing}) for item in batch],
+                    "values": [item.values for item in batch]}
+    return {"scenarios": scenarios, "decide": decide, "decide_batch": decide_batch}
+
+
+def metrics():
+    """`ece_score`, `confidence_from_probs` and `QTYPES`."""
+    import numpy as np
+
+    from laya.common import QTYPES, confidence_from_probs, ece_score
+
+    rng = np.random.RandomState(7)
+
+    def number(value):
+        return "nan" if value != value else value
+
+    ece = []
+
+    def record(conf, correct, bins):
+        case = {"confidence": [number(float(v)) for v in conf],
+                "correct": [float(v) for v in correct], "bins": bins}
+        try:
+            case["value"] = number(ece_score(np.array(conf, dtype=float),
+                                             np.array(correct, dtype=float), bins))
+        except (ValueError, IndexError) as exc:
+            case["error"] = str(exc)
+        ece.append(case)
+
+    for size in (0, 1, 5, 9, 17, 130, 300):
+        conf = rng.random_sample(size)
+        correct = (rng.random_sample(size) < conf).astype(float)
+        for bins in (1, 3, 15):
+            record(conf.tolist(), correct.tolist(), bins)
+    edges = [0.0, 1.0, 1.0 / 3.0, 2.0 / 3.0, 0.2, 0.4, 0.6, 1.0 / 15.0, -0.5, 1.5, float("nan")]
+    for bins in (3, 5, 10, 15):
+        record(edges, [1.0, 0.0] * 5 + [1.0], bins)
+    record([0.5, 0.6], [1.0], 0)
+    record([0.5, 0.6], [1.0], -1)
+    record([0.5, 0.6, 0.7], [1.0, 0.0], 15)
+    record([], [1.0], 15)
+
+    probs = []
+    inputs = [([], 0), ([0.3], 1), ([0.9, 0.9], 1), ([0.5, 0.5], 2), ([1.0, 0.0], 2),
+              ([0.7, 0.2, 0.1], 3), ([0.7, 0.2, 0.1], 2), ([0.7, 0.2], 4), ([2.0, -1.0], 2),
+              ([0.0, 0.0], 2)]
+    for size in (7, 11, 40, 200):
+        p = rng.random_sample(size)
+        inputs.append(((p / p.sum()).tolist(), size))
+    for p, k in inputs:
+        probs.append({"p": p, "k": k,
+                      "value": confidence_from_probs(np.array(p, dtype=float), k)})
+    return {"qtypes": QTYPES, "ece": ece, "confidence_from_probs": probs}
+
+
 FAMILIES = {
     "calibration_file.json": calibration_file,
+    "digests.json": digests,
+    "router_digests.json": router_digests,
     "structured.json": structured,
     "confidence_gate.json": confidence_gate,
     "jev_confidence.json": jev_confidence,
@@ -6148,6 +6857,7 @@ FAMILIES = {
     "lang_detect.json": lang_detect,
     "presets.json": presets,
     "router.json": router,
+    "route_batch.json": route_batch,
     "shortlist.json": shortlist,
     "tournament.json": tournament,
     "tournament_golden.json": tournament_golden,
@@ -6165,6 +6875,9 @@ FAMILIES = {
     "typed_decisions.json": typed_decisions_golden,
     "hooks.json": hook_dispatch,
     "option_stability.json": option_stability,
+    "token_budgets.json": token_budgets,
+    "routed_results.json": routed_results,
+    "metrics.json": metrics,
 }
 
 

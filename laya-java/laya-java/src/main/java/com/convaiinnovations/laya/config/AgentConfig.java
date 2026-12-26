@@ -12,6 +12,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -23,6 +24,10 @@ import java.util.Set;
 
 /**
  * A checkpoint's {@code rl_agent_config.json}: sequence budgets and the fitted temperatures.
+ *
+ * <p>A {@code lang_temperatures} key in the file is ignored, as in the reference: per-language
+ * overrides come only from the {@code langTemperatures} argument of
+ * {@link #fromModelDirectory(Path, Map)} and {@code Agent.open}.
  *
  * <p>These must be read from the checkpoint and never defaulted. The three shipped checkpoints
  * disagree on every one of them: english is {@code max_len 512 / head_max_len 192} with fitted
@@ -100,17 +105,30 @@ public final class AgentConfig {
      *     {@code "sequential"}
      */
     public static AgentConfig fromModelDirectory(Path modelDirectory) throws IOException {
+        return fromModelDirectory(modelDirectory, null);
+    }
+
+    /**
+     * {@link #fromModelDirectory(Path)} with the reference's {@code lang_temperatures} argument.
+     * The argument is the only source of overrides: the file's own {@code lang_temperatures} is
+     * never read. See {@link #resolveLangTemperatures}.
+     *
+     * @param langTemperatures the overrides, or null for none
+     * @throws IllegalArgumentException also for a malformed override
+     */
+    public static AgentConfig fromModelDirectory(Path modelDirectory,
+            Map<String, ?> langTemperatures) throws IOException {
         try (Reader reader = new BufferedReader(Files.newBufferedReader(
                 modelDirectory.resolve("rl_agent_config.json"), StandardCharsets.UTF_8))) {
             Map<String, Object> document = document(reader);
             refuseUnsupportedLayout(document);
-            return of(document);
+            return of(document, langTemperatures);
         }
     }
 
     /** Loads a config document from a reader. */
     public static AgentConfig fromReader(Reader reader) throws IOException {
-        return of(document(reader));
+        return of(document(reader), null);
     }
 
     private static Map<String, Object> document(Reader reader) throws IOException {
@@ -154,7 +172,7 @@ public final class AgentConfig {
         }
     }
 
-    private static AgentConfig of(Map<String, Object> document) {
+    private static AgentConfig of(Map<String, Object> document, Map<String, ?> langTemperatures) {
         double[] temperature = {1.0, 1.0, 1.0};
         Object raw = document.get("temperature");
         if (raw != null && !(raw instanceof List)) {
@@ -198,7 +216,7 @@ public final class AgentConfig {
         }
         warnUnreachableBuckets(byOptions.keySet(), "this checkpoint");
         Map<String, LangTemperatures> languages =
-                resolveLangTemperatures(document.get("lang_temperatures"), temperature);
+                resolveLangTemperatures(langTemperatures, temperature);
         Object rawLayout = document.get("option_layout");
         String optionLayout = rawLayout instanceof String ? (String) rawLayout : null;
         return new AgentConfig(
@@ -226,7 +244,8 @@ public final class AgentConfig {
         for (Map.Entry<?, ?> entry : ((Map<?, ?>) raw).entrySet()) {
             if (!(entry.getKey() instanceof String)) {
                 throw new IllegalArgumentException(
-                        "language override keys must be strings, got " + entry.getKey());
+                        "Language override keys must be strings, got "
+                        + PythonJson.repr((Object) entry.getKey()));
             }
             String language = normaliseLanguage((String) entry.getKey());
             Object value = entry.getValue();
@@ -234,12 +253,14 @@ public final class AgentConfig {
                     : value instanceof Map ? (Map<?, ?>) value : null;
             if (table == null) {
                 throw new IllegalArgumentException(
-                        "language override " + entry.getKey() + " must be a mapping, got "
-                        + value.getClass().getSimpleName());
+                        "Language override " + PythonJson.repr((String) entry.getKey())
+                        + " must be a mapping, got " + pythonType(value));
             }
             Object temperatureRaw = table.get("temperature");
+            String name = PythonJson.repr((String) entry.getKey());
+            boolean inherited = temperatureRaw == null;
             double[] temperature = new double[3];
-            if (temperatureRaw == null) {
+            if (inherited) {
                 System.arraycopy(baseTemperature, 0, temperature, 0, 3);
             } else if (temperatureRaw instanceof List && ((List<?>) temperatureRaw).size() == 3) {
                 List<?> values = (List<?>) temperatureRaw;
@@ -247,27 +268,83 @@ public final class AgentConfig {
                     temperature[i] = clampTemperature(values.get(i));
                 }
             } else {
-                throw new IllegalArgumentException(
-                        "language override " + entry.getKey()
-                        + " temperature must be a list of 3 values, got " + temperatureRaw);
+                throw new IllegalArgumentException("Language override " + name
+                        + " temperature must be a list of 3 floats, got "
+                        + PythonJson.repr(temperatureRaw));
             }
             Map<String, Double> byOptions = new LinkedHashMap<>();
+            Map<?, ?> rawByOptions = Map.of();
             Object tbo = table.get("temperature_by_options");
             if (tbo instanceof Map) {
-                for (Map.Entry<?, ?> option : ((Map<?, ?>) tbo).entrySet()) {
+                rawByOptions = (Map<?, ?>) tbo;
+                for (Map.Entry<?, ?> option : rawByOptions.entrySet()) {
                     byOptions.put(String.valueOf(option.getKey()),
                             clampTemperature(option.getValue()));
                 }
             } else if (truthy(tbo)) {
-                throw new IllegalArgumentException(
-                        "language override " + entry.getKey()
-                        + " temperature_by_options must be a mapping");
+                throw new IllegalArgumentException("Language override " + name
+                        + " temperature_by_options must be a mapping of bucket -> float, got "
+                        + pythonType(tbo));
             }
-            warnUnreachableBuckets(byOptions.keySet(),
-                    "language override " + PythonJson.repr((String) entry.getKey()));
+            warnUnreachableBuckets(byOptions.keySet(), "language override " + name);
+            List<String> rejected = new ArrayList<>();
+            if (!inherited) {
+                List<?> values = (List<?>) temperatureRaw;
+                for (int i = 0; i < 3; i++) {
+                    reject(rejected, "temperature[" + i + "]", values.get(i), temperature[i]);
+                }
+            }
+            for (Map.Entry<?, ?> option : rawByOptions.entrySet()) {
+                String bucket = String.valueOf(option.getKey());
+                reject(rejected, bucket, option.getValue(), byOptions.get(bucket));
+            }
+            if (!rejected.isEmpty()) {
+                System.getLogger(AgentConfig.class.getName()).log(System.Logger.Level.WARNING,
+                        "laya: language override " + name + " ships invalid temperatures or "
+                        + "values outside [0.5, 5]; using " + String.join(", ", rejected)
+                        + ". Treat confidence from the affected entries as uncalibrated.");
+            }
             resolved.put(language, new LangTemperatures(temperature, Map.copyOf(byOptions)));
         }
         return Map.copyOf(resolved);
+    }
+
+    /** The reference's {@code temperature_rejected}, and its spelling of a replaced entry. */
+    private static void reject(List<String> rejected, String name, Object raw, double applied) {
+        Double value = raw instanceof Boolean ? null
+                : raw instanceof Number ? Double.valueOf(((Number) raw).doubleValue())
+                : raw instanceof String ? CalibrationFile.tryParsePythonFloat((String) raw)
+                : null;
+        if (value != null && value == applied) {
+            return;
+        }
+        // A replaced entry is applied as 0.5, 1 or 5, which this spells as Python's %g does.
+        String shown = applied == Math.rint(applied)
+                ? Long.toString((long) applied) : Double.toString(applied);
+        rejected.add(name + "=" + PythonJson.repr(raw) + " -> " + shown);
+    }
+
+    /** {@code type(value).__name__} for a parsed-JSON value. */
+    private static String pythonType(Object value) {
+        if (value == null) {
+            return "NoneType";
+        }
+        if (value instanceof Boolean) {
+            return "bool";
+        }
+        if (value instanceof String) {
+            return "str";
+        }
+        if (value instanceof Double || value instanceof Float || value instanceof BigDecimal) {
+            return "float";
+        }
+        if (value instanceof Number) {
+            return "int";
+        }
+        if (value instanceof Collection) {
+            return "list";
+        }
+        return value instanceof Map ? "dict" : value.getClass().getSimpleName();
     }
 
     private static void warnUnreachableBuckets(Set<String> keys, String where) {

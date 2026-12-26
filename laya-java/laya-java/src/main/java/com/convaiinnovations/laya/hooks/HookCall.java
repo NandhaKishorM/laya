@@ -38,7 +38,7 @@ public record HookCall(List<Hook> hooks, List<Consumer<PredictContext>> onPredic
         hooks = Hooks.normalise(hooks, null, null);
         onPredictStart = List.copyOf(onPredictStart);
         onPredictEnd = List.copyOf(onPredictEnd);
-        timeout = Hooks.validateTimeout(timeout);
+        // The timeout is validated by the call that uses it, as the reference validates it.
     }
 
     /** No per-call hooks and no overrides: the agent's own configuration, unchanged. */
@@ -84,7 +84,10 @@ public record HookCall(List<Hook> hooks, List<Consumer<PredictContext>> onPredic
         return new HookCall(hooks, onPredictStart, onPredictEnd, value, timeout);
     }
 
-    /** This call overriding the agent's per-hook timeout. Null means "no override", not "no limit". */
+    /**
+     * This call overriding the agent's per-hook timeout. Null means "no override", not "no limit".
+     * A zero or negative value is refused by the call this is passed to, not here.
+     */
     public HookCall timeout(Duration value) {
         return new HookCall(hooks, onPredictStart, onPredictEnd, raiseErrors, value);
     }

@@ -93,7 +93,7 @@ public final class SequenceBuilder {
 
         // `room` already reserves the closing [SEP], so every state token it admits survives the
         // final clamp to `maxLen`.
-        int room = Math.max(0, maxLen - ids.size() - 1);
+        int room = (int) Math.max(0L, (long) maxLen - ids.size() - 1);
         int[] stateTokens = stateIds;
         if (stateTokens == null) {
             stateTokens = tok.encode(scrub(serializeState(state), tok), -1);
@@ -105,7 +105,8 @@ public final class SequenceBuilder {
         }
         ids.add(sep);
 
-        int size = Math.min(ids.size(), maxLen);
+        // A budget below 1 keeps no marker, so the caller's marker check refuses the question.
+        int size = Math.max(0, Math.min(ids.size(), maxLen));
         int[] finalIds = new int[size];
         for (int i = 0; i < size; i++) {
             finalIds[i] = ids.get(i);

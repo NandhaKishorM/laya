@@ -55,8 +55,21 @@ public final class TinyCheckpoint {
 
     /** Opens an agent over a synthetic checkpoint and the given session. */
     public static Agent agent(Path root, InferenceSession session) throws IOException {
+        return agent(root, session, null);
+    }
+
+    /** {@link #agent(Path, InferenceSession)} with per-language temperature overrides. */
+    public static Agent agent(Path root, InferenceSession session,
+            Map<String, ?> langTemperatures) throws IOException {
         return Agent.using(Tokenizer.fromModelDirectory(root),
-                AgentConfig.fromModelDirectory(root), session);
+                AgentConfig.fromModelDirectory(root, langTemperatures), session);
+    }
+
+    /** Writes {@code json} as {@code root}'s config and loads it with the overrides. */
+    public static AgentConfig config(Path root, String json, Map<String, ?> langTemperatures)
+            throws IOException {
+        Files.writeString(root.resolve("rl_agent_config.json"), json, StandardCharsets.UTF_8);
+        return AgentConfig.fromModelDirectory(root, langTemperatures);
     }
 
     /**

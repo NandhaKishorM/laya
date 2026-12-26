@@ -605,13 +605,13 @@ final class DecisionsTest {
 
         IllegalArgumentException nanDecide = assertThrows(IllegalArgumentException.class,
                 () -> Decisions.decide(runner, "s", validSchema, null, Double.NaN));
-        assertEquals("min_confidence must be a float in [0.0, 1.0], got NaN",
+        assertEquals("min_confidence must be a float in [0.0, 1.0], got nan",
                 nanDecide.getMessage());
 
         IllegalArgumentException nanBatch = assertThrows(IllegalArgumentException.class,
                 () -> Decisions.decideBatch(batchRunner, List.of("s"), validSchema, null,
                         Double.NaN));
-        assertEquals("min_confidence must be a float in [0.0, 1.0], got NaN",
+        assertEquals("min_confidence must be a float in [0.0, 1.0], got nan",
                 nanBatch.getMessage());
 
         // (b) Invalid map key ("bogus").

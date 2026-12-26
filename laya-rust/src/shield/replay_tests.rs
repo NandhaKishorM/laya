@@ -445,6 +445,28 @@ fn reports_can_come_late_and_be_taken_back() {
 }
 
 #[test]
+fn a_safe_report_of_an_event_drops_no_live_check() {
+    let shield = Shield::new(ShieldOptions::default()).expect("a shield");
+    let login = |account: &str| ShieldEvent {
+        account: account.into(),
+        ok: Some(true),
+        ..ShieldEvent::new("login")
+    };
+    let first = shield.check(&login("first"), Some(T)).expect("a check");
+    for i in 1..CHECKS {
+        shield
+            .check(&login(&format!("u{i}")), Some(T))
+            .expect("a check");
+    }
+    assert!(
+        shield
+            .report_event(&login("a"), "safe", Some(T))
+            .expect("a label")
+    );
+    assert!(shield.confirm(&first.check_id, Some(T)));
+}
+
+#[test]
 fn memory_stays_bounded_under_concurrent_checks() {
     let folder = tempfile::tempdir().expect("a folder");
     let shield = Shield::new(ShieldOptions {

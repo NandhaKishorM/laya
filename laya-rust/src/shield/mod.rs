@@ -1139,7 +1139,9 @@ impl Shield {
                 inner.sessions.at_mut(at).blocked = false;
             }
             if !e.account.is_empty() {
-                inner.checks.set(
+                // Not `set`: Python assigns without trimming and `confirm` removes it at once, so no
+                // live check is pushed out.
+                inner.checks.put(
                     check_id,
                     Checked {
                         event: e.clone(),

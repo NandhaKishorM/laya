@@ -1344,6 +1344,9 @@ Rust port groups the corresponding functions into a unit struct with associated 
   `480.0` where a Python caller that passed an integer has `480`; a lone surrogate, which Python
   refuses when it fingerprints a name, cannot be held at all; an integer too large for a float is
   refused by `from_json` as not a number (Python raises `OverflowError`).
+- **The shield after a clock went back.** If an account already knows 20 devices and the new one is
+  the oldest of them by time, Python's `confirm` and `report(..., "safe")` raise `KeyError`; here
+  `confirm` returns `false` and `report` / `report_event` return `Ok(true)`.
 - **Revision reporting.** Python's `snapshot_revision` (the commit a Hub snapshot directory points at) has no equivalent; the reported revision is the `X-Repo-Commit` the Hub sent, else the pin, else `None`. A pinned download is cached per revision, and the `onnx` digest key means the fused `model.onnx` and is refused on a split checkpoint.
 - **Lone surrogate escapes in config JSON are refused.** `"\ud800"` loads in Python and is an error
   here, because a Rust `String` cannot hold a lone surrogate.

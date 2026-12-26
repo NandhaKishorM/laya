@@ -555,6 +555,8 @@ describe("shield state file is streamed", () => {
   });
 
   it.each([
+    '{"accounts":{},"payees":{},"sources":{},"accounts":[],"usual":[0,0]}',
+    '{"accounts":{"a":[1]},"payees":{},"sources":{},"usual":[0,0],"v":{,}}',
     "", "[]", '{"v":1}', '{"accounts":{},"payees":{},"sources":{},"usual":[0,0]} x', '{"accounts":{,},"payees":{},"sources":{},"usual":[0,0]}',
     '{"accounts":{"a":[1,2]},"payees":{},"sources":{},"usual":[0,0]}', '{"accounts":{},"payees":{},"sources":{},"usual":[0,0]',
   ])("refuses a broken state file (%#)", (text) => {

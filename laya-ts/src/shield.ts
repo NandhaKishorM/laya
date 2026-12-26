@@ -1020,50 +1020,80 @@ export class Shield {
     }
   }
 
+  // One row at a time, keeping what `json.load` would have made of the whole: a repeated key has its first place
+  // and its last value, a repeated section replaces the earlier one, only what remains has to be a row, and the
+  // limits are applied to what is left.
   private readState(json: JsonPieces): void {
-    const seen = new Set<string>();
-    json.members((section) => {
-      seen.add(section);
-      if (section === "accounts") {
-        json.members((name) => this.readAccount(name, parse(json.value())));
-      } else if (section === "payees") {
-        json.members((name) => {
-          const [payers, reported] = asRow(parse(json.value()), 2);
-          const p = this.payees.map.get(name) ?? this.payees.of(name, () => new Payee());
-          p.payers = table(payers, (v) => asRow(v) as [number, boolean]);
-          p.reported = reported;
-        });
-      } else if (section === "sources") {
-        json.members((name) => {
-          const [blocked, reported] = asRow(parse(json.value()), 2);
-          const s = this.sources.map.get(name) ?? this.sources.of(name, () => new Source());
-          s.blockedUntil = blocked;
-          s.reported = reported;
-        });
-      } else if (section === "usual") {
-        const text = json.value();
-        [this.usual, this.usualAt] = asRow(parse(text), 2);
-        this.usualIsWhole = /^\[\s*-?\d+\s*,/.test(text);
-      } else {
+    const sections = new Map<string, Map<string, object> | null>(); // null: not an object
+    let usual: string | undefined;
+    const rows = <V extends object>(section: string, read: (row: unknown) => V): void => {
+      if (json.peek() !== 123) {
         parse(json.value());
+        sections.set(section, null);
+        return;
       }
+      const found = new Map<string, V | Error>();
+      json.members((name) => {
+        const row = parse(json.value());
+        try {
+          found.set(name, read(row));
+        } catch (error) {
+          found.set(name, error as Error); // raised only if no later value replaces it
+        }
+      });
+      sections.set(section, found);
+    };
+    json.members((section) => {
+      if (section === "accounts") rows(section, readAccount);
+      else if (section === "payees") rows(section, readPayee);
+      else if (section === "sources") rows(section, readSource);
+      else if (section === "usual") usual = json.value();
+      else parse(json.value());
     });
-    if (json.peek() !== -1 || !["accounts", "payees", "sources", "usual"].every((s) => seen.has(s))) throw notAState();
+    if (json.peek() !== -1 || usual === undefined) throw notAState();
+    const apply = <V extends object>(section: string, box: Box<V>): void => {
+      const found = sections.get(section);
+      if (!found) throw notAState();
+      for (const [name, value] of found) {
+        if (value instanceof Error) throw value;
+        box.set(name, value as V);
+      }
+    };
+    apply("accounts", this.accounts);
+    apply("payees", this.payees);
+    apply("sources", this.sources);
+    [this.usual, this.usualAt] = asRow(parse(usual), 2);
+    this.usualIsWhole = /^\[\s*-?\d+\s*,/.test(usual);
   }
+}
 
-  private readAccount(name: string, row: unknown): void {
-    const [since, devices, payees, amounts, fresh, fails, marks, busiest, records] = asRow(row, 9);
-    const a = this.accounts.map.get(name) ?? this.accounts.of(name, () => new Account());
-    a.since = since;
-    a.devices = table(devices, (v) => asRow(v, 3));
-    a.payees = table(payees, (v) => asRow(v, 4));
-    a.marks = table(marks, (v) => v as number);
-    a.busiest = busiest;
-    a.records = table(records, (v) => v as number);
-    a.amounts = asRow(amounts).map((v) => asRow(v, 2) as [number, number]);
-    a.fresh = asRow(fresh).map((v) => asRow(v, 3) as [number, number, string]);
-    a.fails = asRow(fails);
-  }
+function readAccount(row: unknown): Account {
+  const [since, devices, payees, amounts, fresh, fails, marks, busiest, records] = asRow(row, 9);
+  const a = new Account();
+  a.since = since;
+  a.devices = table(devices, (v) => asRow(v, 3));
+  a.payees = table(payees, (v) => asRow(v, 4));
+  a.marks = table(marks, (v) => v as number);
+  a.busiest = busiest;
+  a.records = table(records, (v) => v as number);
+  a.amounts = asRow(amounts).map((v) => asRow(v, 2) as [number, number]);
+  a.fresh = asRow(fresh).map((v) => asRow(v, 3) as [number, number, string]);
+  a.fails = asRow(fails);
+  return a;
+}
+
+function readPayee(row: unknown): Payee {
+  const [payers, reported] = asRow(row, 2);
+  const p = new Payee();
+  p.payers = table(payers, (v) => asRow(v) as [number, boolean]);
+  p.reported = reported;
+  return p;
+}
+
+function readSource(row: unknown): Source {
+  const s = new Source();
+  [s.blockedUntil, s.reported] = asRow(row, 2);
+  return s;
 }
 
 // Python's sum() of the points, which are whole numbers.

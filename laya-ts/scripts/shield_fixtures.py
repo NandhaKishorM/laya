@@ -828,6 +828,26 @@ def state_from_elsewhere(r):
     r.save(numeric=True)
 
 
+def _account(since):
+    return f'[{since},{{}},{{}},[],[],[],{{}},0.0,{{}}]'
+
+
+# Not as `save` writes it: keys and a section twice (the last value counts, at the first place), sections in
+# another order, a key the shield does not know, CRLF, NaN and Infinity.
+REPEATS = (
+    '{"usual" : [ 1.5 , 2.0 ],\r\n "sources": {"s1":[1.0,2.0]},\r\n'
+    ' "payees": {"p1":[{"x":[1.0,true]},NaN], "p2":[{},0.0], "p1":[{"y":[2.0,false],"z":[3.0,true],"y":[4.0,true]},Infinity]},\r\n'
+    ' "extra": [1, {"a": "}]\\""}],\r\n "sources": {"s2":[-Infinity,0.0],"s3":[0.0,0.0],"s4":"not a row","s4":[5.0,0.0]},\r\n'
+    ' "accounts": {"a1":' + _account(1.0) + ',"a2":' + _account(2.0) + ',"a3":' + _account(3.0)
+    + ',"a1":' + _account(4.0) + '},\r\n "v": 1}\r\n'
+)
+
+
+def state_with_repeats(r):
+    r.load(REPEATS)
+    r.save()
+
+
 def fuzz(seed, steps, **pools):
     def story(r):
         rng = random.Random(seed)
@@ -911,6 +931,8 @@ STORIES = [
     (caps_of_checks, {}),
     (strange_queue, {}),
     (state_from_elsewhere, {}),
+    (state_with_repeats, {}),
+    (state_with_repeats, {"max_accounts": 2}),
     (fuzz(1, 500), {}),
     (fuzz(2, 500, accounts=2), {"traps": ["mule"]}),
     (fuzz(3, 500, accounts=8), {"max_accounts": 5}),

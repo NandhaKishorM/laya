@@ -83,6 +83,13 @@ services:
       # on `/v1/systemone`, raising the option cap from 100 to 255 (#302). Empty keeps the server
       # default (0, off: one pass up to 100 options).
       LAYA_TOURNAMENT_GROUP: "${LAYA_TOURNAMENT_GROUP:-}"
+      # 1 adds `/v1/shield/*`, the firewall for your own site and API (docs/shield.md). Needs an API
+      # key. LAYA_SHIELD_STATE is a path inside the container: put it on a volume, or what the
+      # shield learned goes away with the container. Empty keeps the server default (0, off).
+      LAYA_SHIELD: "${LAYA_SHIELD:-}"
+      LAYA_SHIELD_REPORT_KEY: "${LAYA_SHIELD_REPORT_KEY:-}"
+      LAYA_SHIELD_STATE: "${LAYA_SHIELD_STATE:-}"
+      LAYA_SHIELD_TRAPS: "${LAYA_SHIELD_TRAPS:-}"
       LAYA_LOG_LEVEL: "${LAYA_LOG_LEVEL:-info}"
       # The supply-chain pair: LAYA_REVISION says which Hub commit a checkpoint may load from (a
       # commit, branch, tag, or `reviewed` for the SHAs in laya/revisions.py) and

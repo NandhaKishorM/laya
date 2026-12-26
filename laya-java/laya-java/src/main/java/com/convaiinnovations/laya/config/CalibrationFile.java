@@ -1,6 +1,5 @@
 package com.convaiinnovations.laya.config;
 
-import com.convaiinnovations.laya.Question;
 import com.convaiinnovations.laya.json.Json;
 import com.convaiinnovations.laya.json.PythonJson;
 import com.convaiinnovations.laya.lang.UnicodeTables;
@@ -13,14 +12,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -52,8 +49,6 @@ public final class CalibrationFile {
     private static final Pattern FLOAT_SHAPE = Pattern.compile(
             "^[+-]?(?:(?:[0-9]+(?:_[0-9]+)*)(?:\\.(?:[0-9]+(?:_[0-9]+)*)?)?"
             + "|\\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?$");
-
-    private static final Set<String> TEMP_BUCKETS = buildTempBuckets();
 
     private CalibrationFile() {
     }
@@ -173,7 +168,11 @@ public final class CalibrationFile {
                     clampTemperature(entry.getValue()));
         }
 
-        warnUnreachableBuckets(appliedByOptions.keySet(), warnings);
+        String unreachable = TemperatureBuckets.unreachableWarning(
+                appliedByOptions.keySet(), "this calibration JSON");
+        if (unreachable != null) {
+            warnings.add(unreachable);
+        }
 
         List<String> rejected = new ArrayList<>();
         for (int i = 0; i < temperature.size(); i++) {
@@ -245,7 +244,7 @@ public final class CalibrationFile {
     // ------------------------------------------------------------------ version
 
     private static BigInteger readVersion(Map<?, ?> root) {
-        Object raw = root.get("version");
+        Object raw = widen(root.get("version"));
         if (raw == null) {
             return BigInteger.ONE;
         }
@@ -329,7 +328,7 @@ public final class CalibrationFile {
                         at + " must be an object with \"bins\" and \"values\", got "
                         + typeName(entryRaw));
             }
-            Object binsRaw = entry.get("bins");
+            Object binsRaw = widen(entry.get("bins"));
             Object valuesRaw = entry.get("values");
             BigInteger bins = binsRaw instanceof Long l ? BigInteger.valueOf(l)
                     : binsRaw instanceof BigInteger b ? b : null;
@@ -357,8 +356,9 @@ public final class CalibrationFile {
                 parsed.add(converted);
             }
             for (Object v : values) {
-                if (v instanceof Boolean
-                        || !(v instanceof Long || v instanceof BigInteger || v instanceof Double)) {
+                Object w = widen(v);
+                if (w instanceof Boolean
+                        || !(w instanceof Long || w instanceof BigInteger || w instanceof Double)) {
                     throw new IllegalArgumentException(numbersMsg);
                 }
             }
@@ -401,65 +401,48 @@ public final class CalibrationFile {
         return value == null || value != applied;
     }
 
-    private static void warnUnreachableBuckets(Set<String> keys, List<String> warnings) {
-        TreeSet<String> unknown = new TreeSet<>();
-        for (String key : keys) {
-            if (!TEMP_BUCKETS.contains(key)) {
-                unknown.add(key);
-            }
-        }
-        if (!unknown.isEmpty()) {
-            StringBuilder joined = new StringBuilder();
-            boolean first = true;
-            for (String key : unknown) {
-                if (!first) {
-                    joined.append(", ");
-                }
-                first = false;
-                joined.append(PythonJson.repr(key));
-            }
-            warnings.add("laya: this calibration JSON has temperature_by_options key(s) no "
-                    + "question can ask for: " + joined + "; these entries never apply. A bucket "
-                    + "is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).");
-        }
-    }
-
-    private static Set<String> buildTempBuckets() {
-        Set<String> buckets = new HashSet<>();
-        int[] counts = {2, 3, 6, 11};
-        for (Question.Type type : Question.Type.values()) {
-            for (int count : counts) {
-                buckets.add(AgentConfig.temperatureBucket(type, count));
-            }
-        }
-        return Set.copyOf(buckets);
-    }
-
     // ------------------------------------------------------------------ Python conversions & repr
 
+    /**
+     * Normalises boxed Java numeric types into the types {@link Json#parsePython} produces:
+     * {@link Integer}, {@link Short} and {@link Byte} widen to {@link Long}, and {@link Float}
+     * widens to {@link Double} via {@code (double) f} (matching Python {@code float(np.float32)}).
+     * {@link Boolean} and all other types pass through unchanged.
+     */
+    private static Object widen(Object value) {
+        if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
+            return ((Number) value).longValue();
+        }
+        if (value instanceof Float f) {
+            return (double) f;
+        }
+        return value;
+    }
+
     private static Double tryConvertPythonFloat(Object raw) {
-        if (raw instanceof Boolean b) {
+        Object v = widen(raw);
+        if (v instanceof Boolean b) {
             return b ? 1.0 : 0.0;
         }
-        if (raw instanceof Double d) {
+        if (v instanceof Double d) {
             return d;
         }
-        if (raw instanceof Long l) {
+        if (v instanceof Long l) {
             return l.doubleValue();
         }
-        if (raw instanceof BigInteger big) {
+        if (v instanceof BigInteger big) {
             return big.doubleValue();
         }
-        if (raw instanceof Number n) {
+        if (v instanceof Number n) {
             return n.doubleValue();
         }
-        if (raw instanceof String s) {
+        if (v instanceof String s) {
             return tryParsePythonFloat(s);
         }
         return null;
     }
 
-    private static Double tryParsePythonFloat(String text) {
+    static Double tryParsePythonFloat(String text) {
         StringBuilder ascii = new StringBuilder(text.length());
         int i = 0;
         while (i < text.length()) {
@@ -518,22 +501,23 @@ public final class CalibrationFile {
     }
 
     private static String typeName(Object value) {
-        if (value == null) {
+        Object v = widen(value);
+        if (v == null) {
             return "NoneType";
         }
-        if (value instanceof Boolean) {
+        if (v instanceof Boolean) {
             return "bool";
         }
-        if (value instanceof Long || value instanceof BigInteger) {
+        if (v instanceof Long || v instanceof BigInteger) {
             return "int";
         }
-        if (value instanceof Double) {
+        if (v instanceof Double) {
             return "float";
         }
-        if (value instanceof String) {
+        if (v instanceof String) {
             return "str";
         }
-        if (value instanceof List<?>) {
+        if (v instanceof List<?>) {
             return "list";
         }
         return "dict";

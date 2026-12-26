@@ -243,7 +243,9 @@ public sealed class LayaRouterOptions
 /// however, hands back a bare reference with no such protection — if you keep using it after the
 /// router has evicted it (e.g. by loading more checkpoints than <c>MaxLoaded</c> allows), it may
 /// already be disposed. Route requests through <see cref="Predict(object, QuestionSet)"/>, or use
-/// <see cref="Attach"/> to hand the router an instance you own and will dispose yourself.
+/// <see cref="Attach"/> to hand the router an instance you own and will dispose yourself. A <see cref="Load"/> whose checkpoint
+/// name was re-registered or unregistered while it was building still returns the predictor it asked for; the router does not
+/// cache it, and holds it only weakly: <c>Unload()</c> with no name, or <see cref="Dispose"/>, disposes it if it is still referenced.
 /// </para>
 /// </remarks>
 public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
@@ -296,12 +298,18 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         public required bool OwnsDisposal { get; init; }
     }
 
-    // Python's _InFlightBuild (router.py:580): `Done` is signalled when a build ends, and `Error` carries its failure to the
-    // callers that waited for it.
+    // Python's _InFlightBuild (router.py:580): `Done` is signalled when a build ends, and `Result` or `Error` is what the
+    // callers that joined it get. A `Retired` build still answers them but is never cached. Written under _lock, and frozen
+    // once the build has left _loading.
     private sealed class InFlightBuild
     {
         public readonly ManualResetEventSlim Done = new(false);
         public Exception? Error;
+        public Slot? Result;
+        public bool Retired;
+        // Joined callers that want a lease, and whether any joined through Load, which holds none.
+        public int Leasers;
+        public bool Unleased;
     }
 
     /// <summary>What one build reads under the router's lock (Python's <c>_build</c>, router.py:1171): the source, the revision and the digests.</summary>
@@ -324,6 +332,13 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     private readonly Dictionary<string, InFlightBuild> _loading = new(StringComparer.Ordinal);
     private int _maxLoaded;
     private bool _disposed;
+    // Predictors of retired builds that Load handed out. No lease says when the caller is done, so Unload() and Dispose
+    // dispose those still alive. Held weakly: one the caller has dropped is collected, and the finalizers of its ONNX sessions
+    // and tokenizers free the native memory.
+    private readonly ConditionalWeakTable<ILayaPredictor, Slot> _handedOut = [];
+
+    // Every wait for a build goes through here, so the tests can order threads without sleeping.
+    internal Action<ManualResetEventSlim> AwaitBuild { get; set; } = static done => done.Wait();
 
     /// <summary>
     /// Checkpoint used when a state has no letters at all, when it is one of the built-in three. Read
@@ -876,7 +891,7 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     /// </exception>
     public ILayaPredictor Load(string name)
     {
-        var (slot, built, evicted) = Acquire(Resolve(name), lease: false);
+        var (slot, built, evicted) = Acquire(name, lease: false);
         Announce(slot, built, evicted);
         return slot.Predictor;
     }
@@ -892,50 +907,65 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     // The build runs outside _lock (a registry change or a request for another checkpoint is not held up), and `_loading` is what
     // Unregister, a changed source and Unload wait on. With `lease` the slot comes back leased, so eviction cannot dispose it
     // mid-call. Returns what was built and what that pushed out, for the caller to announce once every lock is released.
-    private (Slot Slot, bool Built, List<string> Evicted) Acquire(string key, bool lease)
+    private (Slot Slot, bool Built, List<string> Evicted) Acquire(string name, bool lease)
     {
+        string key;
+        InFlightBuild? previous;
         InFlightBuild inflight;
-        while (true)
+        BuildSpec spec;
+        var join = false;
+        // Resolved, joined and queued under one lock, so a registry change cannot fall between them.
+        lock (_lock)
         {
-            InFlightBuild? waitFor;
-            lock (_lock)
+            key = Resolve(name);
+            ThrowIfDisposed();
+            if (_slots.TryGetValue(key, out var existing))
             {
-                ThrowIfDisposed();
-                if (_slots.TryGetValue(key, out var existing))
-                {
-                    Touch(key);
-                    if (lease) existing.Leases++;
-                    return (existing, false, []);
-                }
-                if (!_loading.TryGetValue(key, out waitFor))
-                {
-                    inflight = new InFlightBuild();
-                    _loading[key] = inflight;
-                    break;
-                }
+                Touch(key);
+                if (lease) existing.Leases++;
+                return (existing, false, []);
             }
-            waitFor.Done.Wait();
-            if (waitFor.Error is { } error) ExceptionDispatchInfo.Capture(error).Throw();
+            if (_loading.TryGetValue(key, out previous) && !previous.Retired)
+            {
+                join = true;
+                if (lease) previous.Leasers++;
+                else previous.Unleased = true;
+                inflight = previous;
+                spec = null!;
+            }
+            else
+            {
+                // Read when the load is queued (router.py:1135-1141): a later registration does not change what it builds.
+                spec = SpecFor(key);
+                inflight = new InFlightBuild();
+                _loading[key] = inflight;
+            }
+        }
+
+        if (join)
+        {
+            AwaitBuild(inflight.Done);
+            if (inflight.Error is { } error) ExceptionDispatchInfo.Capture(error).Throw();
+            return (inflight.Result!, false, []);   // its lease was counted when the build finished
         }
 
         try
         {
+            // The retired build ahead of this one finishes first, so Unload() waiting for this one waits for the whole chain.
+            if (previous is not null) AwaitBuild(previous.Done);
             lock (_buildLock)
             {
-                BuildSpec spec;
                 lock (_lock)
                 {
-                    // Built (or attached) while this caller waited for the build lock.
-                    if (_slots.TryGetValue(key, out var attached))
+                    ThrowIfDisposed();
+                    // Attached while this caller waited for the build lock.
+                    if (!inflight.Retired && _slots.TryGetValue(key, out var attached))
                     {
                         Touch(key);
-                        if (lease) attached.Leases++;
-                        EndBuild(key, inflight);
+                        Finish(key, inflight, attached, lease);
                         return (attached, false, []);
                     }
-                    // The source is read under the lock, as router.py:1171 reads it: a name unregistered since has none.
-                    if (!_models.TryGetValue(key, out var source) || source is null) throw NoSource(key);
-                    spec = SpecFor(key);
+                    if (spec.Source is null) throw NoSource(key);
                 }
                 var predictor = _build(key, spec);
                 lock (_lock)
@@ -945,22 +975,39 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
                         (predictor as IDisposable)?.Dispose();
                         throw new ObjectDisposedException(GetType().FullName);
                     }
+                    var slot = new Slot { Key = key, Predictor = predictor, OwnsDisposal = true };
+                    if (inflight.Retired)
+                    {
+                        // Its callers get it; it is not cached, evicts nothing and announces nothing (router.py:1155).
+                        // Disposed by the last lease, unless Load handed it out.
+                        if (!lease || inflight.Unleased) _handedOut.AddOrUpdate(slot.Predictor, slot);
+                        else slot.Retired = true;
+                        Finish(key, inflight, slot, lease);
+                        return (slot, false, []);
+                    }
                     if (_slots.TryGetValue(key, out var attached))
                     {
                         // Attached while it was building: keep that one.
                         (predictor as IDisposable)?.Dispose();
                         Touch(key);
-                        if (lease) attached.Leases++;
-                        EndBuild(key, inflight);
+                        Finish(key, inflight, attached, lease);
                         return (attached, false, []);
                     }
-                    var slot = new Slot { Key = key, Predictor = predictor, OwnsDisposal = true };
                     _slots[key] = slot;
                     _order.Add(key);
-                    if (lease) slot.Leases++;
-                    var evicted = Evict();
-                    EndBuild(key, inflight);
-                    return (slot, true, evicted);
+                    // Leases are counted before evicting, so MaxLoaded cannot dispose what these callers are about to use.
+                    Finish(key, inflight, slot, lease);
+                    try
+                    {
+                        return (slot, true, Evict());
+                    }
+                    catch
+                    {
+                        // A victim's Dispose failed. The build is published and its joiners keep it; only this caller fails,
+                        // so only its lease is given back.
+                        if (lease) slot.Leases--;
+                        throw;
+                    }
                 }
             }
         }
@@ -968,17 +1015,24 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
         {
             lock (_lock)
             {
-                if (_loading.TryGetValue(key, out var current) && ReferenceEquals(current, inflight)) _loading.Remove(key);
-                inflight.Error = exc;
-                inflight.Done.Set();
+                // A published build stays as its joiners see it.
+                if (inflight.Result is null)
+                {
+                    if (_loading.TryGetValue(key, out var current) && ReferenceEquals(current, inflight)) _loading.Remove(key);
+                    inflight.Error = exc;
+                    inflight.Done.Set();
+                }
             }
             throw;
         }
     }
 
-    // Must be called with _lock held.
-    private void EndBuild(string key, InFlightBuild inflight)
+    // Must be called with _lock held. Every lease is counted before any caller can give one back, so a retired predictor is
+    // not disposed while a joined caller has yet to wake.
+    private void Finish(string key, InFlightBuild inflight, Slot slot, bool lease)
     {
+        slot.Leases += inflight.Leasers + (lease ? 1 : 0);
+        inflight.Result = slot;
         if (_loading.TryGetValue(key, out var current) && ReferenceEquals(current, inflight)) _loading.Remove(key);
         inflight.Done.Set();
     }
@@ -1076,14 +1130,27 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
                 ThrowIfDisposed();
                 if (_slots.ContainsKey(key)) continue; // an attached predictor is already built
             }
-            var (slot, built, evicted) = Acquire(key, lease: false);
-            Announce(slot, built, evicted);
+            // Preload hands nothing out, so it gives its lease straight back: a build replaced meanwhile is then disposed.
+            Release(Lease(key));
         }
         return this;
     }
 
-    // `Unload` for a canonical key that may already be gone from the registry; returns what it freed. Waits for a build of
-    // that key that is in flight (router.py:1290), so the checkpoint it finishes is freed too.
+    // Must be called with _lock held. Removes the resident checkpoint; returns what it freed.
+    private List<string> Drop(string key)
+    {
+        var freed = new List<string>();
+        if (_slots.Remove(key, out var slot))
+        {
+            RetireOrDispose(slot);
+            freed.Add(key);
+        }
+        _order.Remove(key);
+        return freed;
+    }
+
+    // `Unload` for a canonical key; returns what it freed. Waits for a build of that key that is in flight (router.py:1332),
+    // so the checkpoint it finishes is freed too, unless the name is replaced meanwhile: that build is then not ours to free.
     private List<string> UnloadKey(string key)
     {
         while (true)
@@ -1091,26 +1158,18 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
             InFlightBuild? inflight;
             lock (_lock)
             {
-                if (!_loading.TryGetValue(key, out inflight))
-                {
-                    var freed = new List<string>();
-                    if (_slots.Remove(key, out var slot))
-                    {
-                        RetireOrDispose(slot);
-                        freed.Add(key);
-                    }
-                    _order.Remove(key);
-                    return freed;
-                }
+                if (!_loading.TryGetValue(key, out inflight) || inflight.Retired) return Drop(key);
             }
-            inflight.Done.Wait();
+            AwaitBuild(inflight.Done);
+            if (inflight.Retired) return [];
         }
     }
 
     /// <summary>Free one checkpoint, or all of them when <paramref name="name"/> is omitted.</summary>
     /// <remarks>
     /// Fires <see cref="ILayaHook.OnEvict"/> for each checkpoint it freed (router.py:1258), after the lock is released. A build of
-    /// the checkpoint that is in flight (of every checkpoint, with no name) is waited for first.
+    /// the checkpoint that is in flight (of every checkpoint, with no name) is waited for first. With a name, a build that a
+    /// re-registration or <see cref="Unregister"/> has already replaced is not waited for; with no name it is.
     /// </remarks>
     public void Unload(string? name = null)
     {
@@ -1135,10 +1194,11 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
                         foreach (var slot in _slots.Values) RetireOrDispose(slot);
                         _slots.Clear();
                         _order.Clear();
+                        ReleaseHandedOut();
                         break;
                     }
                 }
-                foreach (var inflight in inflights) inflight.Done.Wait();
+                foreach (var inflight in inflights) AwaitBuild(inflight.Done);
             }
         }
         DispatchLifecycle(HookEvent.Evict, freed);
@@ -1482,7 +1542,7 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
     // fire once the lock is released; a failing hook gives the lease back.
     private Slot Lease(string name)
     {
-        var (slot, built, evicted) = Acquire(Resolve(name), lease: true);
+        var (slot, built, evicted) = Acquire(name, lease: true);
         try
         {
             Announce(slot, built, evicted);
@@ -1863,7 +1923,15 @@ public sealed partial class LayaRouter : ILayaLongPredictor, IDisposable
             }
             _slots.Clear();
             _order.Clear();
+            ReleaseHandedOut();
         }
         DispatchLifecycle(HookEvent.Evict, freed);
+    }
+
+    // Must be called with _lock held.
+    private void ReleaseHandedOut()
+    {
+        foreach (var (_, slot) in _handedOut) RetireOrDispose(slot);
+        _handedOut.Clear();
     }
 }

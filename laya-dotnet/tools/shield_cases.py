@@ -802,6 +802,13 @@ def caps_of_checks(r):
     r.report(big, "attack", T + 60, index=2)
 
 
+def report_safe_at_the_cap(r):
+    # "safe" for an older event holds a check of its own only while it confirms it: no live check is dropped.
+    big = r.bulk(50000, T, 0.001, "login", ok=True)
+    r.report(Event("login", account="a"), "safe", T + 60)
+    r.confirm(big, T + 60, index=0)
+
+
 def strange_queue(r):
     r.bulk(2100, T, 0.25, "login", account="c{i}", device="x{i}", ok=False)
     r.save()
@@ -929,6 +936,7 @@ STORIES = [
     (caps_of_memory, {"max_accounts": 1}),
     (caps_of_memory, {"max_accounts": 0}),
     (caps_of_checks, {}),
+    (report_safe_at_the_cap, {}),
     (strange_queue, {}),
     (state_from_elsewhere, {}),
     (state_with_repeats, {}),

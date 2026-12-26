@@ -582,7 +582,7 @@ public sealed partial class Shield
             if (e.Account.Length > 0)
             {
                 checkId ??= CheckIdOf();
-                _checks.Set(checkId, new Checked(e, now, false, ""));
+                _checks.Put(checkId, new Checked(e, now, false, ""));   // not Set: confirm takes it out again, so no live check makes room
                 Confirm(checkId, now);
             }
             return true;

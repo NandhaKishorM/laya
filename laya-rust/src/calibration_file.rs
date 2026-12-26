@@ -2,9 +2,10 @@
 //! `calibrate.apply_calibration_payload` and `calibrate.apply_binning_map`.
 //!
 //! A calibration file is the JSON map Python's `Agent.save_calibration` writes: per-type
-//! `temperature`, per-bucket `temperature_by_options` and an optional `binning_map`. It is an engine
-//! construction option ([`crate::LayaOptions::calibration`]), read after the checkpoint's own
-//! temperatures and the `lang_temperatures` table, so its temperatures replace the checkpoint's
+//! `temperature`, per-bucket `temperature_by_options` and an optional `binning_map`. It is read at
+//! construction ([`crate::LayaOptions::calibration`]), after the checkpoint's own temperatures and
+//! the `lang_temperatures` table, or by [`crate::LayaEngine::load_calibration`], and its
+//! temperatures replace the ones in force
 //! (both maps, wholesale) and its binning map recalibrates `answer_confidence`. This crate only
 //! reads and applies the file; fitting and saving one is Python's job.
 //!
@@ -15,14 +16,14 @@
 //! (`OverflowError: ...`). A temperature that is an integer too wide for a double is not an error:
 //! it is replaced by 1.0 and named in the clamp warning, as Python 0.4.20 does.
 //!
-//! ## Not ported: the checkpoint-identity warning
+//! ## Checkpoint identity
 //!
-//! Python warns when a version 2 file records a `model_id_or_path`, `subfolder` or `config` that
-//! differs from the agent's. An ONNX agent's `model_id_or_path` is the string its caller passed to
-//! name the PyTorch checkpoint (a Hub id or a path); this crate loads an exported artifact
-//! directory and has no such string, so there is nothing faithful to compare. A version 2 file
-//! therefore loads exactly as Python loads it, with the same temperatures, binning, errors and
-//! clamp warning, but never emits that warning.
+//! A version 2 file records the `model_id_or_path`, `subfolder` and `config` it was fitted for. An
+//! engine warns (and still loads) when they differ from its own, as Python does, at construction and
+//! at [`crate::LayaEngine::load_calibration`]. Its `model_id_or_path` is the artifact directory the
+//! caller named (`model_directory`, else `LAYA_ONNX_DIR`); else the Hub repo, with the checkpoint's
+//! subfolder. Under a router it is the registered source. [`CalibrationFile::load`] and
+//! [`CalibrationFile::parse`] have no engine to compare with and never emit that warning.
 
 use crate::calibration::Calibration;
 use crate::error::{LayaError, Result};
@@ -138,27 +139,126 @@ pub struct CalibrationFile {
     pub binning_map: Option<BinningMap>,
 }
 
+/// `CALIBRATION_VERSION`: files from this version record their checkpoint.
+const CALIBRATION_VERSION: u32 = 2;
+
 /// `calibration JSON version must be an integer`: a missing or `null` version is 1; an integer, a
-/// whole float or a string `int()` reads is accepted (its value only matters to the identity
-/// check, which this crate does not port); anything else is refused.
-fn check_version(version: Option<&PyJson>) -> Result<()> {
+/// whole float or a string `int()` reads is accepted; anything else is refused. Returns whether the
+/// version is at least [`CALIBRATION_VERSION`], so whether the file's checkpoint is compared.
+fn check_version(version: Option<&PyJson>) -> Result<bool> {
     let version = match version {
-        None | Some(PyJson::Null) => return Ok(()),
+        None | Some(PyJson::Null) => return Ok(false),
         Some(version) => version,
     };
-    let accepted = match version {
-        PyJson::Int(_) => true,
-        PyJson::Float(f) => f.is_finite() && f.fract() == 0.0,
-        PyJson::Str(text) => python_int_accepts(text),
-        _ => false,
+    let records_checkpoint = match version {
+        PyJson::Int(literal) => Some(int_at_least_version(literal)),
+        PyJson::Float(f) if f.is_finite() && f.fract() == 0.0 => {
+            Some(*f >= f64::from(CALIBRATION_VERSION))
+        }
+        PyJson::Str(text) if python_int_accepts(text) => Some(int_at_least_version(text)),
+        _ => None,
     };
-    if accepted {
-        Ok(())
-    } else {
-        Err(value_error(format!(
+    records_checkpoint.ok_or_else(|| {
+        value_error(format!(
             "calibration JSON version must be an integer, got {}",
             py_repr(version)
-        )))
+        ))
+    })
+}
+
+/// `int(text) >= CALIBRATION_VERSION` for a text `int()` accepts, however many digits it has.
+fn int_at_least_version(text: &str) -> bool {
+    let text = py_strip(text);
+    if text.starts_with('-') {
+        return false;
+    }
+    let mut value = 0u32;
+    for digit in text.chars().filter_map(decimal_digit_value) {
+        value = value.saturating_mul(10).saturating_add(digit);
+    }
+    value >= CALIBRATION_VERSION
+}
+
+/// The checkpoint an engine holds, as a version 2 file records it: Python's `model_id_or_path`,
+/// `subfolder` and `_config_identity(cfg)`.
+#[derive(Debug, Clone)]
+pub(crate) struct CheckpointIdentity {
+    model_id_or_path: PyJson,
+    subfolder: PyJson,
+    config: PyJson,
+}
+
+impl CheckpointIdentity {
+    /// `config` is the whole parsed `rl_agent_config.json`; its temperatures are not part of the
+    /// identity.
+    pub(crate) fn new(model_id_or_path: PyJson, subfolder: PyJson, mut config: PyJson) -> Self {
+        if let PyJson::Object(entries) = &mut config {
+            entries.retain(|(k, _)| k != "temperature" && k != "temperature_by_options");
+        }
+        CheckpointIdentity {
+            model_id_or_path,
+            subfolder,
+            config,
+        }
+    }
+
+    /// `_warn_if_identity_mismatch`: the recorded config is compared as written.
+    fn mismatch_warning(&self, payload: &PyJson) -> Option<String> {
+        let recorded = |key: &str| payload.get(key).unwrap_or(&PyJson::Null);
+        let (model, subfolder) = (recorded("model_id_or_path"), recorded("subfolder"));
+        let same_config = py_equals(recorded("config"), &self.config);
+        if same_config
+            && py_equals(model, &self.model_id_or_path)
+            && py_equals(subfolder, &self.subfolder)
+        {
+            return None;
+        }
+        Some(format!(
+            "calibration was fitted for model_id_or_path={} subfolder={} but this agent is \
+             model_id_or_path={} subfolder={}.{} Loading the temperatures anyway.",
+            py_repr(model),
+            py_repr(subfolder),
+            py_repr(&self.model_id_or_path),
+            py_repr(&self.subfolder),
+            if same_config {
+                ""
+            } else {
+                " Checkpoint config identity differs."
+            }
+        ))
+    }
+}
+
+/// Python's `==` over values its `json` module returns: `1 == 1.0 == True`, dict key order is
+/// ignored, and a NaN equals a NaN (`json` hands out one object, which containers compare by
+/// identity first).
+fn py_equals(a: &PyJson, b: &PyJson) -> bool {
+    // An integer as Python would print it, so two of any width compare exactly.
+    let integer = |v: &PyJson| match v {
+        PyJson::Bool(b) => Some(u8::from(*b).to_string()),
+        PyJson::Int(literal) => Some(py_repr(&PyJson::Int(literal.clone()))),
+        PyJson::Float(f) if f.is_finite() && f.fract() == 0.0 => {
+            // `-0.0 == 0`.
+            Some(format!("{:.0}", if *f == 0.0 { 0.0 } else { *f }))
+        }
+        _ => None,
+    };
+    match (a, b) {
+        (PyJson::Null, PyJson::Null) => true,
+        (PyJson::Str(x), PyJson::Str(y)) => x == y,
+        (PyJson::Float(x), PyJson::Float(y)) => x == y || (x.is_nan() && y.is_nan()),
+        (PyJson::Array(x), PyJson::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| py_equals(x, y))
+        }
+        (PyJson::Object(x), PyJson::Object(y)) => {
+            x.len() == y.len()
+                && x.iter().all(|(k, x)| {
+                    y.iter()
+                        .find(|(name, _)| name == k)
+                        .is_some_and(|(_, y)| py_equals(x, y))
+                })
+        }
+        _ => integer(a).is_some_and(|x| integer(b) == Some(x)),
     }
 }
 
@@ -311,7 +411,19 @@ impl CalibrationFile {
     /// The warning Python raises when a temperature had to be clamped goes to the `log` facade
     /// (`warn`, target `laya`), once per text.
     pub fn parse(json: &str) -> Result<Self> {
-        let (warnings, file) = Self::parse_probe(json);
+        Self::parse_for(json, None)
+    }
+
+    /// [`Self::load`] for the engine that holds `identity`.
+    pub(crate) fn load_for(path: &Path, identity: &CheckpointIdentity) -> Result<Self> {
+        Self::parse_for(
+            &python_text_mode(std::fs::read_to_string(path)?),
+            Some(identity),
+        )
+    }
+
+    fn parse_for(json: &str, identity: Option<&CheckpointIdentity>) -> Result<Self> {
+        let (warnings, file) = Self::parse_collecting(json, identity);
         emit_warnings(&warnings, warning_site());
         file
     }
@@ -321,21 +433,59 @@ impl CalibrationFile {
     /// warnings, which the once-per-text log filter would otherwise swallow.
     #[doc(hidden)]
     pub fn parse_probe(json: &str) -> (Vec<String>, Result<Self>) {
+        Self::parse_collecting(json, None)
+    }
+
+    /// [`Self::parse_probe`] for an agent with the identity `identity`, a JSON object holding
+    /// `model_id_or_path`, `subfolder` and `cfg`. Hidden from the docs, for the probe test.
+    #[doc(hidden)]
+    pub fn parse_probe_for(json: &str, identity: &str) -> (Vec<String>, Result<Self>) {
+        match PyJson::parse(identity) {
+            Ok(identity) => {
+                let field = |key: &str| identity.get(key).cloned().unwrap_or(PyJson::Null);
+                let identity = CheckpointIdentity::new(
+                    field("model_id_or_path"),
+                    field("subfolder"),
+                    field("cfg"),
+                );
+                Self::parse_collecting(json, Some(&identity))
+            }
+            Err(e) => (Vec::new(), Err(e)),
+        }
+    }
+
+    /// [`Self::parse_probe`] for an identity already built.
+    #[cfg(test)]
+    pub(crate) fn parse_for_identity(
+        json: &str,
+        identity: &CheckpointIdentity,
+    ) -> (Vec<String>, Result<Self>) {
+        Self::parse_collecting(json, Some(identity))
+    }
+
+    fn parse_collecting(
+        json: &str,
+        identity: Option<&CheckpointIdentity>,
+    ) -> (Vec<String>, Result<Self>) {
         let mut warnings = Vec::new();
-        let file =
-            PyJson::parse(json).and_then(|payload| Self::from_payload(&payload, &mut warnings));
+        let file = PyJson::parse(json)
+            .and_then(|payload| Self::from_payload(&payload, identity, &mut warnings));
         (warnings, file)
     }
 
-    /// `apply_calibration_payload`, minus the identity check this crate does not port.
-    fn from_payload(payload: &PyJson, warnings: &mut Vec<String>) -> Result<Self> {
+    /// `apply_calibration_payload`.
+    fn from_payload(
+        payload: &PyJson,
+        identity: Option<&CheckpointIdentity>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Self> {
         if !matches!(payload, PyJson::Object(_)) {
             return Err(value_error(format!(
                 "calibration JSON must be an object, got {}",
                 python_type_name(payload)
             )));
         }
-        check_version(payload.get("version"))?;
+        let records_checkpoint = check_version(payload.get("version"))?;
         let temps = match payload.get("temperature") {
             Some(PyJson::Array(temps)) if temps.len() == 3 => temps,
             _ => {
@@ -380,6 +530,11 @@ impl CalibrationFile {
             .map(|(k, v)| (k.clone(), Calibration::clamp_temperature(*v)))
             .collect();
 
+        // Python compares the checkpoint before it installs the temperatures, so this warning is
+        // the first of the three.
+        if records_checkpoint && let Some(identity) = identity {
+            warnings.extend(identity.mismatch_warning(payload));
+        }
         // A bucket name no question can ask for is not the clamped value the warning below
         // describes (the entry is simply never read), so Python reports it first and apart
         // (`warn_unreachable_temperature_buckets(raw_b, "this calibration JSON")`).

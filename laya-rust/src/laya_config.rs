@@ -334,6 +334,9 @@ fn length_type_error(kind: &str) -> String {
 pub(crate) struct Deferred {
     /// The resolved `lang_temperatures` option (Python's `self.lang_temperatures`).
     pub(crate) lang_temperatures: LangTemperatures,
+    /// The whole parsed file, Python's `cfg`: what a calibration file's recorded config is
+    /// compared against.
+    pub(crate) values: PyJson,
 }
 
 /// Python opens the file in text mode, which turns `\r\n` and a lone `\r` into `\n` before
@@ -476,7 +479,10 @@ impl LayaConfig {
             emit_warnings(&[warning], at);
         }
 
-        let deferred = Deferred { lang_temperatures };
+        let deferred = Deferred {
+            lang_temperatures,
+            values: root,
+        };
 
         Ok((
             LayaConfig {

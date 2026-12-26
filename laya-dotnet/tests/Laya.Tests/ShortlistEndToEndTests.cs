@@ -8,10 +8,10 @@ namespace Laya.Tests;
 /// </summary>
 /// <remarks>
 /// Each test loads and disposes its own <see cref="LayaEngine"/> rather than sharing
-/// <see cref="AllEnginesFixture"/>'s, which is released first: a loaded checkpoint takes up to about
-/// 4 GB, and these tests must not hold more than one at a time. The class joins
-/// <see cref="AllEnginesCollection"/> for that, and so it never runs concurrently with another engine-loading test class — the native tokenizer binding is not
-/// safe to construct from two threads at once for the same checkpoint.
+/// <see cref="AllEnginesFixture"/>'s, which is released first: an engine can grow to several GB, and
+/// these tests must not hold more than one at a time. The class joins <see cref="AllEnginesCollection"/>
+/// for that, and so it never runs concurrently with another engine-loading test class — the native
+/// tokenizer binding is not safe to construct from two threads at once for the same checkpoint.
 /// </remarks>
 [Collection(AllEnginesCollection.Name)]
 public sealed class ShortlistEndToEndTests

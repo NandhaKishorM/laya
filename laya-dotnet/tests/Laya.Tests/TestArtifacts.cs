@@ -250,10 +250,11 @@ public static class TestArtifacts
 /// The <see cref="LayaEngine"/> shared by every test that needs inference. It holds one at a time.
 /// </summary>
 /// <remarks>
-/// A loaded ModernBERT-large takes about 4 GB, and a checkpoint is tested through up to four engines (fused and split, each
-/// plain and calibrated), so keeping them all filled a 16 GB CI runner. A test that needs another engine than the current one
-/// disposes it first, like <c>CaseEngines</c> in the Rust tests; consecutive tests mostly want the same one. Tests must not
-/// keep an engine beyond their own run. The collection runs its tests one after another, so nothing is locked.
+/// A checkpoint is tested through up to four engines (fused and split, each plain and calibrated). An engine holds its weights
+/// and grows by several GB as larger batches run, until it is disposed, so keeping them all filled a 16 GB CI runner. A test
+/// that needs another engine than the current one disposes it first, like <c>CaseEngines</c> in the Rust tests; consecutive
+/// tests mostly want the same one. Tests must not keep an engine beyond their own run. The collection runs its tests one after
+/// another, so nothing is locked.
 /// </remarks>
 public sealed class AllEnginesFixture : IDisposable
 {

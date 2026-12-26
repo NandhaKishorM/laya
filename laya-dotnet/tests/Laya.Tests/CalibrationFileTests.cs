@@ -34,7 +34,11 @@ public sealed class CalibrationFileTests
         Assert.Equal(Calibration.TempMax, Probe.Value.RootElement.GetProperty("temp_max").GetDouble());
     }
 
-    private const string IdentityWarningPrefix = "calibration was fitted for model_id_or_path=";
+    private static CalibrationIdentity Identity(JsonElement identity)
+    {
+        var parsed = (IReadOnlyDictionary<string, object?>)PythonJsonReader.Parse(identity.GetRawText())!;
+        return new(parsed["model_id_or_path"], parsed["subfolder"], (IReadOnlyDictionary<string, object?>?)parsed["cfg"]);
+    }
 
     [Theory]
     [MemberData(nameof(PayloadCases))]
@@ -47,15 +51,11 @@ public sealed class CalibrationFileTests
         CalibrationPayload? got = null;
         InvalidDataException? refused = null;
         List<string> warnings = [];
-        try { got = CalibrationFile.Apply(payload, warnings.Add); }
+        try { got = CalibrationFile.Apply(payload, warnings.Add, Identity(expected.GetProperty("identity"))); }
         catch (InvalidDataException e) { refused = e; }
 
-        // The probe also records Python's checkpoint-identity warning (`_warn_if_identity_mismatch`, a version 2 file whose
-        // recorded model_id_or_path/subfolder/config differs from the agent's). This SDK has no equivalent of Python's
-        // model_id_or_path (the string its caller passed), so it does not emit it; every other warning text is asserted.
         Assert.Equal(
-            [.. expected.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("message").GetString()!)
-                .Where(m => !m.StartsWith(IdentityWarningPrefix, StringComparison.Ordinal))],
+            [.. expected.GetProperty("warnings").EnumerateArray().Select(w => w.GetProperty("message").GetString()!)],
             warnings);
 
         if (expected.TryGetProperty("error_message", out var message))
@@ -198,15 +198,129 @@ public sealed class CalibrationFileTests
         Assert.Throws<FileNotFoundException>(() => CalibrationFile.Load(Path.Combine(Path.GetTempPath(), "absent-" + Guid.NewGuid().ToString("N") + ".json")));
 
     [Fact]
-    public void AVersion2FileFittedForAnotherCheckpointLoadsWithoutAnIdentityWarning()
+    public void AVersion2FileFittedForAnotherCheckpointWarnsAndStillLoads()
     {
-        // Python's checkpoint-identity warning is not emitted: this SDK has no equivalent of its model_id_or_path string.
         List<string> warnings = [];
         var loaded = CalibrationFile.Apply(PythonJsonReader.Parse(
             "{\"version\": 2, \"temperature\": [1.5, 2.0, 1.25], \"model_id_or_path\": \"somewhere/else\", \"subfolder\": \"x\", \"config\": {\"max_len\": 1}}"),
-            warnings.Add);
-        Assert.Empty(warnings);
+            warnings.Add, new CalibrationIdentity("repo", null, new Dictionary<string, object?> { ["max_len"] = 2L, ["temperature"] = 1L }));
+        Assert.Equal(
+            "calibration was fitted for model_id_or_path='somewhere/else' subfolder='x' but this agent is model_id_or_path='repo' "
+            + "subfolder=None. Checkpoint config identity differs. Loading the temperatures anyway.",
+            Assert.Single(warnings));
         Assert.Equal([1.5, 2.0, 1.25], loaded.Temperature);
+    }
+
+    // ── the checkpoint an engine says it holds ────────────────────────────────
+
+    private static CalibrationIdentity IdentityOf(LayaOptions options, bool explicitDirectory)
+    {
+        var directory = Directory.CreateTempSubdirectory("laya-identity-").FullName;
+        try
+        {
+            foreach (var file in new[] { "model.onnx", "model.onnx.data", "rl_agent_config.json", "tokenizer.json" })
+                File.WriteAllText(Path.Combine(directory, file), "{}");
+            Directory.CreateDirectory(Path.Combine(directory, "tokenizer"));
+            File.WriteAllText(Path.Combine(directory, "tokenizer", "tokenizer.json"), "{}");
+            var resolve = new LayaOptions { ModelDirectory = directory };
+            var artifacts = ModelArtifacts.Resolve(resolve);
+            if (explicitDirectory) options.ModelDirectory = directory;
+            var identity = LayaEngine.IdentityOf(options, artifacts, LayaConfig.Parse("{\"max_len\": 8}"));
+            Assert.Equal(8L, identity.Config!["max_len"]);
+            if (explicitDirectory) Assert.Equal(directory, identity.ModelIdOrPath);
+            return identity;
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void AnExplicitDirectoryIsTheModelAsGiven()
+    {
+        var identity = IdentityOf(new LayaOptions(), explicitDirectory: true);
+        Assert.Null(identity.Subfolder);
+    }
+
+    [Fact]
+    public void ARouterNamesTheSourceItBuildsFrom()
+    {
+        using var router = new LayaRouter(new LayaRouterOptions());
+        var multilingual = router.OptionsFor(LayaCheckpoint.Multilingual).CalibrationSource;
+        Assert.Equal(("convaiinnovations/laya", "multilingual"), multilingual);
+        Assert.Equal(("convaiinnovations/laya", (string?)null), router.OptionsFor(LayaCheckpoint.English).CalibrationSource);
+        var identity = IdentityOf(router.OptionsFor(LayaCheckpoint.Multilingual), explicitDirectory: false);
+        Assert.Equal("convaiinnovations/laya", identity.ModelIdOrPath);
+        Assert.Equal("multilingual", identity.Subfolder);
+    }
+
+    // ── LoadCalibration on a built engine ─────────────────────────────────────
+
+    private static LayaEngine Built() => LayaEngine.ForHookDispatch((states, _, _, _) => []);
+
+    [Fact]
+    public void ASecondFileReplacesTheWholeStateAndClearsTheMap()
+    {
+        using var engine = Built();
+        WithFile("{\"temperature\": [2.0, 2.5, 3.0], \"temperature_by_options\": {\"noul:2\": 4.0}, "
+            + "\"binning_map\": {\"noul:2\": {\"bins\": 1, \"values\": [0.5]}}}", path => { engine.LoadCalibration(path); return 0; });
+        var first = engine.CurrentCalibration;
+        Assert.Equal([2.0, 2.5, 3.0], first.Temperature);
+        Assert.Equal(4.0, first.TemperatureByOptions["noul:2"]);
+        Assert.Equal([0.5], first.BinningMap!["noul:2"].Values);
+
+        WithFile("{\"temperature\": [9.0, 1.0, 1.0]}", path => { engine.LoadCalibration(path); return 0; });
+        var second = engine.CurrentCalibration;
+        Assert.Equal([5.0, 1.0, 1.0], second.Temperature);
+        Assert.Empty(second.TemperatureByOptions);
+        Assert.Null(second.BinningMap);
+    }
+
+    [Fact]
+    public void ARefusedFileChangesNothing()
+    {
+        using var engine = Built();
+        WithFile("{\"temperature\": [2.0, 2.5, 3.0], \"binning_map\": {\"noul:2\": {\"bins\": 1, \"values\": [0.5]}}}",
+            path => { engine.LoadCalibration(path); return 0; });
+
+        var error = Assert.Throws<InvalidDataException>(() => WithFile(
+            "{\"temperature\": [1.0, 1.0, 1.0], \"binning_map\": {\"noul:2\": {\"bins\": 1, \"values\": [2]}}}",
+            path => { engine.LoadCalibration(path); return 0; }));
+        Assert.StartsWith("ValueError: calibration JSON binning_map['noul:2']", error.Message);
+        Assert.Throws<FileNotFoundException>(() => engine.LoadCalibration(""));
+        Assert.Throws<ArgumentNullException>(() => engine.LoadCalibration(null!));
+
+        Assert.Equal([2.0, 2.5, 3.0], engine.CurrentCalibration.Temperature);
+        Assert.NotNull(engine.CurrentCalibration.BinningMap);
+    }
+
+    // ── ece_score ─────────────────────────────────────────────────────────────
+
+    private static JsonElement Ece => Probe.Value.RootElement.GetProperty("ece");
+
+    public static IEnumerable<object[]> EceCases() => Enumerable.Range(0, Ece.GetArrayLength()).Select(i => new object[] { i });
+
+    [Theory]
+    [MemberData(nameof(EceCases))]
+    public void ScoresCalibrationErrorLikePython(int index)
+    {
+        var expected = Ece[index];
+        double[] conf = [.. expected.GetProperty("conf").EnumerateArray().Select(CallOptions.Number)];
+        double[] correct = [.. expected.GetProperty("correct").EnumerateArray().Select(CallOptions.Number)];
+        var bins = expected.GetProperty("bins").GetInt32();
+
+        if (expected.TryGetProperty("error_message", out var message))
+        {
+            var error = Assert.Throws<ArgumentException>(() => Calibration.EceScore(conf, correct, bins));
+            Assert.Equal(message.GetString(), error.Message);
+            return;
+        }
+        Assert.Equal(CallOptions.Number(expected.GetProperty("result")), Calibration.EceScore(conf, correct, bins));
+    }
+
+    [Fact]
+    public void EceRefusesListsOfDifferentLengths()
+    {
+        Assert.Equal(17, Ece.GetArrayLength());
+        Assert.Throws<ArgumentException>(() => Calibration.EceScore([0.5, 0.6], [1.0]));
     }
 
     // ── a router hands the file to every engine it builds ─────────────────────

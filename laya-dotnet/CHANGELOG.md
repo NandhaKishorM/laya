@@ -11,6 +11,10 @@ goldens: 0.5.12).
 
 ### Added
 
+- `LayaEngine.LoadCalibration(path)` (Python `load_calibration`): apply a calibration file to an engine already built, replacing
+  the temperatures and the binning map as a whole; a refused file changes nothing. A version 2 file fitted for another
+  checkpoint now warns (at construction too) and still loads, as in Python.
+- `Calibration.EceScore` (Python `ece_score`): expected calibration error over equal-width confidence bins.
 - `OptionStabilityHook` (Python `laya.hooks.OptionStabilityHook`, 0.6.0): an opt-in reliability signal that scores reordered and
   relabelled copies of every choice question in the same batch and sets `ChoiceAnswer.Reliability` (`ReliabilityInfo`: probes,
   layout, decision, soft stability, stability, rename and reorder stability, variant choices and support). The variants come from an

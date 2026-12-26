@@ -144,7 +144,7 @@ import option_stability_cases as osc  # noqa: E402
 
 from laya import confidence, structured  # noqa: E402
 from laya.calibrate import CALIBRATION_VERSION, apply_binning_map, apply_calibration_payload  # noqa: E402
-from laya.common import TEMP_MAX, TEMP_MIN, resolve_lang_temperatures  # noqa: E402
+from laya.common import TEMP_MAX, TEMP_MIN, ece_score, resolve_lang_temperatures  # noqa: E402
 from laya.email import clean_email_body, email_state  # noqa: E402
 from laya.lang import analyse, detect_script, latin_profile, script_profile, state_text  # noqa: E402
 from laya.router import Router  # noqa: E402
@@ -537,7 +537,20 @@ def _lookup_recorded(binning_map, bucket, confidence_value):
         return {"error_type": type(e).__name__, "error_message": str(e)}
 
 
+def _ece_recorded(conf, correct, bins):
+    import numpy as np
+
+    try:
+        return {"result": ece_score(np.asarray(conf, dtype=float), np.asarray(correct, dtype=float), bins)}
+    except Exception as e:
+        return {"error_type": type(e).__name__, "error_message": str(e)}
+
+
 def build_calibration_probe():
+    ece = [
+        dict(label=label, conf=conf, correct=correct, bins=bins, **_ece_recorded(conf, correct, bins))
+        for label, conf, correct, bins in calc.ECE_CASES
+    ]
     payloads = [
         dict(label=label, json=text, identity=calc.IDENTITIES[identity], **_apply_recorded(text, calc.IDENTITIES[identity]))
         for label, text, identity in calc.PAYLOAD_CASES
@@ -548,7 +561,7 @@ def build_calibration_probe():
         for label, name, bucket, value in calc.LOOKUP_CASES
     ]
     return {"temp_min": TEMP_MIN, "temp_max": TEMP_MAX, "version": CALIBRATION_VERSION,
-            "maps": calc.MAPS, "payloads": payloads, "lookups": lookups}
+            "maps": calc.MAPS, "payloads": payloads, "lookups": lookups, "ece": ece}
 
 
 # ============================================================================ router_forwarding_probe
@@ -1137,6 +1150,7 @@ def main() -> int:
             "lang_temperatures_probe": len(lang_temperatures_probe["cases"]),
             "calibration_probe_payloads": len(calibration_probe["payloads"]),
             "calibration_probe_lookups": len(calibration_probe["lookups"]),
+            "calibration_probe_ece": len(calibration_probe["ece"]),
             "structured_probe_schemas": len(structured_probe["schemas"]),
             "structured_probe_answers": len(structured_probe["answers"]),
             "structured_probe_router": len(structured_probe["router"]),

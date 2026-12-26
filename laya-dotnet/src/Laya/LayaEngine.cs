@@ -43,9 +43,9 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
     private readonly IReadOnlyDictionary<string, ResolvedLangTemperature> _langTemperatures;
     // The temperatures the checkpoint answers with: its own, or a calibration file's (which replaces both), and the file's
     // binning map (null: none, so answer_confidence is the temperature-scaled one).
-    private readonly IReadOnlyList<double> _temperature;
-    private readonly IReadOnlyDictionary<string, double> _temperatureByOptions;
-    private readonly IReadOnlyDictionary<string, BinningEntry>? _binningMap;
+    // What `load_calibration` replaces, swapped as one so that a prediction running concurrently reads one file's state.
+    private volatile CalibrationState _calibration;
+    private readonly CalibrationIdentity? _identity;
     // 0 = live, 1 = disposed; int so Interlocked.Exchange can operate on it.
     private int _disposed;
 
@@ -53,7 +53,7 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
                        InferenceSession? headSession, HfTokenizer tokenizer, bool ownsTokenizer,
                        LayaConfig config, ModelArtifacts artifacts,
                        IReadOnlyDictionary<string, ResolvedLangTemperature> langTemperatures,
-                       CalibrationPayload? calibration, HookSettings hookSettings)
+                       CalibrationPayload? calibration, CalibrationIdentity identity, HookSettings hookSettings)
     {
         _hooks = new HookRegistry(hookSettings.Hooks);
         _hooksRaise = hookSettings.Raise;
@@ -67,10 +67,50 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
         Config = config;
         Artifacts = artifacts;
         _langTemperatures = langTemperatures;
-        _temperature = calibration?.Temperature ?? config.Temperature;
-        _temperatureByOptions = calibration?.TemperatureByOptions ?? config.TemperatureByOptions;
+        _identity = identity;
+        _calibration = calibration is null
+            ? new(config.Temperature, config.TemperatureByOptions, null)
+            : CalibrationState.From(calibration);
+    }
+
+    private sealed record CalibrationState(
+        IReadOnlyList<double> Temperature, IReadOnlyDictionary<string, double> ByOptions,
+        IReadOnlyDictionary<string, BinningEntry>? BinningMap)
+    {
         // Python tests the map's truth, so an empty one is no map at all.
-        _binningMap = calibration?.BinningMap is { Count: > 0 } map ? map : null;
+        internal static CalibrationState From(CalibrationPayload payload) =>
+            new(payload.Temperature, payload.TemperatureByOptions, payload.BinningMap is { Count: > 0 } map ? map : null);
+    }
+
+    /// <summary>
+    /// Apply a calibration file to this engine, Python's <c>load_calibration</c>, read as <see cref="LayaOptions.Calibration"/> is
+    /// at construction. The file is the whole calibration state: it replaces the per-type and per-bucket temperatures and the
+    /// binning map (a file without one clears it), including what an earlier file installed.
+    /// <see cref="LayaOptions.LangTemperatures"/> are kept. A version 2 file fitted for another checkpoint warns and still loads.
+    /// Safe to call while predictions run: each forward pass is decoded with one file's values, though the windows of a
+    /// <see cref="PredictLong(object, QuestionSet, int?, int?, string, int?)"/> under way may see both.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">If <paramref name="path"/> is null.</exception>
+    /// <exception cref="FileNotFoundException">If there is no file at <paramref name="path"/>.</exception>
+    /// <exception cref="InvalidDataException">
+    /// A file Python refuses, with its exception type and text. The engine is left as it was.
+    /// </exception>
+    [WarnSite, MethodImpl(MethodImplOptions.NoInlining)]
+    public void LoadCalibration(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (path.Length == 0) throw new FileNotFoundException("FileNotFoundError: [Errno 2] No such file or directory: ''", path);
+        _calibration = CalibrationState.From(CalibrationFile.Load(path, _identity));
+    }
+
+    /// <summary>The temperatures and binning map in force (tests only).</summary>
+    internal CalibrationPayload CurrentCalibration
+    {
+        get
+        {
+            var state = _calibration;
+            return new(state.Temperature, state.ByOptions, state.BinningMap);
+        }
     }
 
     /// <summary>The loaded checkpoint's configuration.</summary>
@@ -159,12 +199,13 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
 
             // onnx_agent.py:263: last, after the tokenizer, the session, the checkpoint's temperatures and
             // the language table, so a broken checkpoint reports its own error before a bad calibration file.
+            var identity = IdentityOf(options, artifacts, config);
             CalibrationPayload? calibration = null;
             if (!string.IsNullOrEmpty(options.Calibration))
-                calibration = CalibrationFile.Load(options.Calibration);
+                calibration = CalibrationFile.Load(options.Calibration, identity);
 
             return new LayaEngine(fusedSession, encoderSession, headSession,
-                tokenizer, ownsTokenizer: true, config, artifacts, langTemperatures, calibration, hookSettings);
+                tokenizer, ownsTokenizer: true, config, artifacts, langTemperatures, calibration, identity, hookSettings);
         }
         catch
         {
@@ -174,6 +215,18 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
             headSession?.Dispose();
             throw;
         }
+    }
+
+    // Python's `(model_id_or_path, subfolder, cfg)`. A router names its source; a directory given by the caller
+    // (ModelDirectory, LAYA_ONNX_DIR) is the path Python would be given; otherwise it is the repository and its subfolder.
+    internal static CalibrationIdentity IdentityOf(LayaOptions options, ModelArtifacts artifacts, LayaConfig config)
+    {
+        if (options.CalibrationSource is { } source)
+            return new(source.Repo, source.Subfolder, config.Values);
+        if (artifacts.Checkpoint is null && options.CustomSourceFolder is null)
+            return new(string.IsNullOrEmpty(options.ModelDirectory) ? artifacts.Directory : options.ModelDirectory, null, config.Values);
+        var subfolder = options.HuggingFaceDownloadSubfolder;
+        return new(options.HuggingFaceRepo, subfolder.Length == 0 ? null : subfolder, config.Values);
     }
 
     /// <summary>Load an engine from an artifact directory containing either ONNX layout.</summary>
@@ -403,6 +456,7 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
     {
         var ids = questions.Ids;
         var states = encoded;
+        var calibration = _calibration;
         var items = encoded.SelectMany(e => e.Items).ToList();
         var details = encoded.SelectMany(e => e.Details).ToList();
 
@@ -426,8 +480,8 @@ public sealed partial class LayaEngine : IDisposable, ILayaLongLangPredictor, IL
                 var rowLogits = logits.AsSpan(row * batch.MarkerCount, batch.MarkerCount);
                 var action = new ActionInfo(
                     Calibration.Round4(Calibration.Softmax(actLogits.AsSpan(row * nAct, nAct))[0]));
-                answers[ids[q]] = DecodeRow(question, rowLogits, k, _temperature, _temperatureByOptions,
-                    LangTemperatures.Find(_langTemperatures, lang), _binningMap, action);
+                answers[ids[q]] = DecodeRow(question, rowLogits, k, calibration.Temperature, calibration.ByOptions,
+                    LangTemperatures.Find(_langTemperatures, lang), calibration.BinningMap, action);
             }
             var stateDetails = details.GetRange(offset, ids.Count);
             var usage = new Usage(stateDetails.Sum(d => d.Ids.Length), 0);

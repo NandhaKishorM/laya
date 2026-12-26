@@ -183,6 +183,12 @@ public sealed class LayaOptions
     public string? Calibration { get; set; }
 
     /// <summary>
+    /// The <c>(model_id_or_path, subfolder)</c> a router built this engine from, when it did; see
+    /// <c>LayaEngine.IdentityOf</c>.
+    /// </summary>
+    internal (string Repo, string? Subfolder)? CalibrationSource { get; set; }
+
+    /// <summary>
     /// Hooks installed on the engine, run after the process-wide defaults (<see cref="LayaHooks"/>) and before a call's own.
     /// Ports Python's <c>hooks=</c> argument. More can be added and removed later with <see cref="LayaEngine.AddHook"/>,
     /// <see cref="LayaEngine.RemoveHook"/> and <see cref="LayaEngine.HooksInstalled(ILayaHook[])"/>.

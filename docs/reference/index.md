@@ -11,6 +11,8 @@ from `ONNXAgent`, `laya.train` and `laya.common`'s `state_room`, `window_budget`
   the choice.
 - [Helpers](helpers.md): language detection, email cleaning, question presets, shortlisting
   and calibration utilities.
+- [Shield](../shield.md): `Shield`, `Event` and `Answer`, the firewall for your own site and API; `Event` and
+  `Answer` are imported from `laya.shield`.
 - [Fine-tuning](train.md): `finetune` and `TrainConfig` from `laya.train`, imported from that
   module rather than the top-level package, and the pieces they are built from.
 - [LangChain components](langchain.md): `LayaRouter`, `LayaGuardrail`, `LayaTriage` and

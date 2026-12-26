@@ -301,6 +301,195 @@
       },
       "accepted": false,
       "error": "Language override 'de' temperature_by_options must be a mapping of bucket -> float, got bool"
+    },
+    {
+      "id": "str-java-only-rejected",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": [
+            "2.0f",
+            "2.0d",
+            "3.5D"
+          ],
+          "temperature_by_options": {
+            "choice:2": "0x1.8p+0",
+            "choice:3-5": "2.0F"
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "temperature_by_options": {
+            "choice:2": 1.0,
+            "choice:3-5": 1.0
+          }
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "str-python-underscores-and-unicode",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": [
+            "1_2",
+            "2.5_0",
+            " 2.5 "
+          ],
+          "temperature_by_options": {
+            "choice:2": "٢.٥",
+            "choice:3-5": " 2.5",
+            "choice:6-10": "　 2.5",
+            "choice:11+": "2.5e0_1"
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            5.0,
+            2.5,
+            2.5
+          ],
+          "temperature_by_options": {
+            "choice:2": 2.5,
+            "choice:3-5": 2.5,
+            "choice:6-10": 2.5,
+            "choice:11+": 5.0
+          }
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "str-special-floats-and-overflow",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": [
+            "inf",
+            "-inf",
+            "nan"
+          ],
+          "temperature_by_options": {
+            "choice:2": "Infinity",
+            "choice:3-5": "1e999",
+            "choice:6-10": "1e-999",
+            "choice:11+": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "temperature_by_options": {
+            "choice:2": 1.0,
+            "choice:3-5": 1.0,
+            "choice:6-10": 0.5,
+            "choice:11+": 1.0
+          }
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "str-whitespace-signs-dots",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": [
+            " 2.5 ",
+            "\t2.5\n",
+            "+2.5"
+          ],
+          "temperature_by_options": {
+            "choice:2": ".5",
+            "choice:3-5": "5.",
+            "choice:6-10": "-2.5"
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            2.5,
+            2.5,
+            2.5
+          ],
+          "temperature_by_options": {
+            "choice:2": 0.5,
+            "choice:3-5": 5.0,
+            "choice:6-10": 0.5
+          }
+        }
+      },
+      "accepted": true
+    },
+    {
+      "id": "str-malformed-rejected",
+      "base_temperature": [
+        1.5,
+        2.0,
+        2.5
+      ],
+      "raw": {
+        "de": {
+          "temperature": [
+            "1__2",
+            "_12",
+            "12_"
+          ],
+          "temperature_by_options": {
+            "choice:2": "",
+            "choice:3-5": "   ",
+            "choice:6-10": "١٫٥",
+            "choice:11+": "\u001c2.5"
+          }
+        }
+      },
+      "resolved": {
+        "de": {
+          "temperature": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "temperature_by_options": {
+            "choice:2": 1.0,
+            "choice:3-5": 1.0,
+            "choice:6-10": 1.0,
+            "choice:11+": 1.0
+          }
+        }
+      },
+      "accepted": true
     }
   ]
 }

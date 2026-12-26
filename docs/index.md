@@ -24,6 +24,7 @@ is one copy to keep current.
 | route, screen or triage inside a LangChain or LangGraph app | [LangChain & LangGraph](langchain.md) |
 | run Laya from a terminal or connect its built-in MCP stdio server | [Command line and MCP server](cli-mcp.md) |
 | hand each request to the checkpoint that fits its language and task | [Routing](routing.md) |
+| protect your own site and API against attacks by AI agents | [Shield](shield.md) |
 | call Laya over HTTP from a client written against the Jev wire protocol | [HTTP API](http-api.md) |
 | run the SDK or the `laya-serve` HTTP API in a container, on CPU or an NVIDIA GPU | [Docker quickstart](docker.md) |
 | build for ARM64 hosts or DGX Spark | [ARM64 and DGX Spark containers](docker-platforms.md) |

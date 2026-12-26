@@ -2,6 +2,7 @@ package com.convaiinnovations.laya.config;
 
 import com.convaiinnovations.laya.Question;
 import com.convaiinnovations.laya.json.Json;
+import com.convaiinnovations.laya.json.PythonJson;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * A checkpoint's {@code rl_agent_config.json}: sequence budgets and the fitted temperatures.
@@ -88,23 +90,59 @@ public final class AgentConfig {
         this.optionLayout = optionLayout;
     }
 
-    /** Loads {@code <modelDir>/rl_agent_config.json}. */
+    /**
+     * Loads {@code <modelDir>/rl_agent_config.json}.
+     *
+     * <p>This is loading a checkpoint to run its exported graph, so it refuses what the
+     * reference's {@code ONNXAgent} refuses. {@link #fromReader} and {@link #fromJson} only parse.
+     *
+     * @throws IllegalArgumentException if {@code option_layout} is present and is not
+     *     {@code "sequential"}
+     */
     public static AgentConfig fromModelDirectory(Path modelDirectory) throws IOException {
         try (Reader reader = new BufferedReader(Files.newBufferedReader(
                 modelDirectory.resolve("rl_agent_config.json"), StandardCharsets.UTF_8))) {
-            return fromReader(reader);
+            Map<String, Object> document = document(reader);
+            refuseUnsupportedLayout(document);
+            return of(document);
         }
     }
 
     /** Loads a config document from a reader. */
     public static AgentConfig fromReader(Reader reader) throws IOException {
+        return of(document(reader));
+    }
+
+    private static Map<String, Object> document(Reader reader) throws IOException {
         Object parsed = Json.parse(reader);
         if (!(parsed instanceof Map)) {
             throw new Json.JsonException("an rl_agent_config.json must be a JSON object");
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> document = (Map<String, Object>) parsed;
-        return of(document);
+        return document;
+    }
+
+    /**
+     * The exported graph takes the sequential-layout inputs only, so it would run a parallel
+     * checkpoint without the masks it was trained with. An absent key means sequential; a present
+     * one, {@code null} included, has to spell a layout.
+     */
+    private static void refuseUnsupportedLayout(Map<String, Object> document) {
+        if (!document.containsKey("option_layout")) {
+            return;
+        }
+        Object layout = document.get("option_layout");
+        if ("sequential".equals(layout)) {
+            return;
+        }
+        if ("parallel".equals(layout)) {
+            throw new IllegalArgumentException(
+                    "option_layout='parallel' is not supported by the ONNX runtime; load this "
+                    + "checkpoint with laya.Agent");
+        }
+        throw new IllegalArgumentException(
+                "option_layout must be one of sequential, parallel, got " + PythonJson.repr(layout));
     }
 
     /** Loads a config document from a string. For tests. */
@@ -158,6 +196,7 @@ public final class AgentConfig {
                 byOptions.put(String.valueOf(entry.getKey()), clampTemperature(entry.getValue()));
             }
         }
+        warnUnreachableBuckets(byOptions.keySet(), "this checkpoint");
         Map<String, LangTemperatures> languages =
                 resolveLangTemperatures(document.get("lang_temperatures"), temperature);
         Object rawLayout = document.get("option_layout");
@@ -224,9 +263,18 @@ public final class AgentConfig {
                         "language override " + entry.getKey()
                         + " temperature_by_options must be a mapping");
             }
+            warnUnreachableBuckets(byOptions.keySet(),
+                    "language override " + PythonJson.repr((String) entry.getKey()));
             resolved.put(language, new LangTemperatures(temperature, Map.copyOf(byOptions)));
         }
         return Map.copyOf(resolved);
+    }
+
+    private static void warnUnreachableBuckets(Set<String> keys, String where) {
+        String warning = TemperatureBuckets.unreachableWarning(keys, where);
+        if (warning != null) {
+            System.getLogger(AgentConfig.class.getName()).log(System.Logger.Level.WARNING, warning);
+        }
     }
 
     /** Python's truth value of a parsed-JSON value ({@code cfg.get("temperature_by_options") or {}}). */
@@ -277,11 +325,11 @@ public final class AgentConfig {
             // silently defaulted the temperature to 1.0 and overstated the published
             // answer_confidence -- by 19 points on the case that found this -- while the class's
             // whole stated purpose is that these are never defaulted.
-            try {
-                t = Double.parseDouble(((String) value).trim());
-            } catch (NumberFormatException notANumber) {
+            Double parsed = CalibrationFile.tryParsePythonFloat((String) value);
+            if (parsed == null) {
                 return 1.0;
             }
+            t = parsed;
         } else {
             return 1.0;
         }

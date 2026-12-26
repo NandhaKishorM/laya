@@ -25,6 +25,10 @@ see [Installing](README.md#installing).
 - `Agent`: `predict` and `predictBatch` over an exported ONNX checkpoint, with every question for
   a state answered in one batched forward pass. Typed answers — `Answer.Choice`, `Answer.Score`,
   `Answer.Noul` — as a sealed interface, so a choice is not a score at the API boundary.
+- Loading a checkpoint (`Agent.open`, `AgentConfig.fromModelDirectory`) refuses an
+  `option_layout` other than `"sequential"` or absent, with the Python ONNX runtime's messages, and
+  warns about `temperature_by_options` keys no question can ask for, in the checkpoint's table and
+  in each `lang_temperatures` table. `AgentConfig.fromJson` and `fromReader` parse any layout.
 - Both ONNX layouts: the fused `laya.onnx` and the split `encoder.onnx` + `head.onnx`.
 - SHA-256 digest checks on `Agent.open` (Python's `verify_digests`): pass a map of path to hex
   digest, or set `LAYA_SHA256_DIGESTS`. Files are checked before the config, tokenizer or graph is
@@ -192,6 +196,27 @@ see [Installing](README.md#installing).
 
 ### Fixed
 
+- `ConfidenceGate`: avoid `NullPointerException` when `Answer.Choice` or `Answer.Score` carries
+  `null` probabilities in `optionBucket` (returning `Optional.empty()` so `resolve` and
+  `apply(answers, Map)` fall back to `"default"` and then `0.0`, matching Python's
+  `_option_bucket`) and when a per-bucket threshold map in `checkMinConfidenceMap` contains a
+  `null` value (throwing `IllegalArgumentException` with Python's exact message
+  `"min_confidence must be a float in [0.0, 1.0], got None"`) (#1769).
+- `CalibrationFile.apply`: accept boxed `Integer`, `Short`, `Byte` (widened to `Long`) and `Float`
+  (widened to `Double` via `(double) f`) wherever `Long` and `Double` are accepted — across
+  `version`, `temperature`, `temperature_by_options`, `binning_map` `bins`/`values`, and
+  type-name error reporting — while keeping `Boolean` rejected and preserving all results and
+  error messages for `Json.parsePython` outputs (#1771).
+- `AgentConfig.clampTemperature`: parse string temperatures with `CalibrationFile.tryParsePythonFloat`
+  (now package-private) instead of `Double.parseDouble(s.trim())`, matching Python's `float(s)`
+  grammar across `temperature`, `temperature_by_options`, and `lang_temperatures` — refusing
+  Java-only literals (`"2.0f"`, `"2.0d"`, `"3.5D"`, `"0x1.8p+0"`) while accepting Python's
+  underscores (`"1_2"`, `"2.5_0"`, `"2.5e0_1"`), Unicode whitespace (`"\u00a02.5\u00a0"`,
+  `"\u20072.5"`, `"\u3000 2.5"`), and Unicode decimal digits (`"٢.٥"`) (#1773).
+- `Router.predict`: forward the token and head budgets a Router-level start hook sets through
+  `ctx.maxLen` / `ctx.headMaxLen` to the agent, as `Router.predictBatch` and Python's
+  `Router.predict` already do, so a state over the hook's budget is truncated and reported as such
+  (#1775).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

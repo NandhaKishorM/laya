@@ -2129,6 +2129,46 @@ def lang_temperatures():
         ("tbo-nonzero-int", {"de": {"temperature_by_options": 1}}),
         ("tbo-nonzero-float", {"de": {"temperature_by_options": 1.5}}),
         ("tbo-true", {"de": {"temperature_by_options": True}}),
+        # String temperature parsing follows Python's `float(s)`, not Java's `Double.parseDouble`.
+        ("str-java-only-rejected", {"de": {
+            "temperature": ["2.0f", "2.0d", "3.5D"],
+            "temperature_by_options": {"choice:2": "0x1.8p+0", "choice:3-5": "2.0F"},
+        }}),
+        ("str-python-underscores-and-unicode", {"de": {
+            "temperature": ["1_2", "2.5_0", "\u00a02.5\u00a0"],
+            "temperature_by_options": {
+                "choice:2": "\u0662.\u0665",
+                "choice:3-5": "\u20072.5",
+                "choice:6-10": "\u3000 2.5",
+                "choice:11+": "2.5e0_1",
+            },
+        }}),
+        ("str-special-floats-and-overflow", {"de": {
+            "temperature": ["inf", "-inf", "nan"],
+            "temperature_by_options": {
+                "choice:2": "Infinity",
+                "choice:3-5": "1e999",
+                "choice:6-10": "1e-999",
+                "choice:11+": 10 ** 400,
+            },
+        }}),
+        ("str-whitespace-signs-dots", {"de": {
+            "temperature": [" 2.5 ", "\t2.5\n", "+2.5"],
+            "temperature_by_options": {
+                "choice:2": ".5",
+                "choice:3-5": "5.",
+                "choice:6-10": "-2.5",
+            },
+        }}),
+        ("str-malformed-rejected", {"de": {
+            "temperature": ["1__2", "_12", "12_"],
+            "temperature_by_options": {
+                "choice:2": "",
+                "choice:3-5": "   ",
+                "choice:6-10": "\u0661\u066b\u0665",
+                "choice:11+": "\u001c2.5",
+            },
+        }}),
     ]
 
     cases = []
@@ -2185,6 +2225,76 @@ def _repr_digest():
             continue
         digest.update(repr("a" + chr(cp) + "b").encode("utf-8"))
     return digest.hexdigest()
+
+
+def load_checks():
+    """What `ONNXAgent` refuses and warns about while it reads `rl_agent_config.json`.
+
+    The real constructor runs over a config-only directory, with the graph session and the
+    tokenizer stubbed out, so the texts and their order are the constructor's own. Only the
+    unreachable-bucket warnings are recorded: the ports print no clamp warning at load.
+    """
+    import tempfile
+    import warnings
+    from unittest import mock
+
+    import onnxruntime
+    from transformers import AutoTokenizer
+
+    from laya.onnx_agent import ONNXAgent
+
+    short = [1.0]
+    configs = [
+        ("layout-absent", {}),
+        ("layout-sequential", {"option_layout": "sequential"}),
+        ("layout-parallel", {"option_layout": "parallel"}),
+        ("layout-capitalised", {"option_layout": "Parallel"}),
+        ("layout-misspelled", {"option_layout": "paralel"}),
+        ("layout-padded", {"option_layout": " sequential"}),
+        ("layout-empty", {"option_layout": ""}),
+        ("layout-quote", {"option_layout": "it's"}),
+        ("layout-null", {"option_layout": None}),
+        ("layout-true", {"option_layout": True}),
+        ("layout-int", {"option_layout": 1}),
+        ("layout-float", {"option_layout": 1e20}),
+        ("layout-list", {"option_layout": ["parallel", None]}),
+        ("layout-mapping", {"option_layout": {"a": 1.5}}),
+        ("layout-before-temperature", {"option_layout": "parallel", "temperature": short}),
+        ("buckets-reachable", {"temperature_by_options": {"choice:2": 1.5, "noul:11+": 2.0}}),
+        ("buckets-checkpoint", {"temperature_by_options": {
+            "choise:3-5": 1.5, "": 1.0, "choice:2": 1.0, "it's": 99, "Score:2": 1.0,
+            "\U0001f600": 1.0, "\uff5a": 1.0}}),
+        ("buckets-languages", {"temperature_by_options": {"a:2": 1.0}, "lang_temperatures": {
+            "zh-Hans": {"temperature_by_options": {"z:2": 1.0, "b:2": True}},
+            "de": {"temperature_by_options": {"choice:2": 1.0}},
+            "it's": {"temperature": [1, 1, 1], "temperature_by_options": {"c:2": 1.0}}}}),
+        ("buckets-before-language-error", {"temperature_by_options": {"a:2": 1.0},
+                                           "lang_temperatures": {
+            "de": {"temperature_by_options": {"b:2": 1.0}},
+            "fr": {"temperature": 2, "temperature_by_options": {"c:2": 1.0}}}}),
+    ]
+
+    cases = []
+    with tempfile.TemporaryDirectory() as root:
+        graph = os.path.join(root, "laya.onnx")
+        open(graph, "wb").close()
+        for cid, config in configs:
+            with open(os.path.join(root, "rl_agent_config.json"), "w", encoding="utf-8") as handle:
+                json.dump(config, handle)
+            entry = {"id": cid, "config": json.dumps(config), "error": None}
+            with mock.patch.object(onnxruntime, "InferenceSession"), \
+                    mock.patch.object(AutoTokenizer, "from_pretrained"), \
+                    warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                try:
+                    ONNXAgent(root, onnx_path=graph,
+                              lang_temperatures=config.get("lang_temperatures"))
+                except ValueError as exc:
+                    entry["error"] = str(exc)
+            entry["warnings"] = [str(w.message) for w in caught
+                                 if "no question can ask for" in str(w.message)]
+            cases.append(entry)
+    return {"cases": cases}
 
 
 def python_json():
@@ -6197,6 +6307,7 @@ FAMILIES = {
     "decode.json": decode_answers,
     "option_order.json": option_order,
     "lang_temperatures.json": lang_temperatures,
+    "load_checks.json": load_checks,
     "python_json.json": python_json,
     "json_numbers.json": json_numbers,
     "email.json": email_clean,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cached, cachedEmbedFn, shortlistChoice } from "../src/shortlist.js";
+import { cached, cachedEmbedFn, embedFnFromAgent, shortlistChoice } from "../src/shortlist.js";
 
 const emb = async (texts: string[]) =>
   texts.map((t) => (t.includes("refund") || t.includes("billed") ? [1, 0] : [0, 1]));
@@ -37,6 +37,32 @@ describe("shortlist", () => {
     expect(calls[0][0]).toBe(
       '{"topic": "billing", "tags": ["a", 1.5, true, null, "é"], "max": 1e+16, "min": 5e-05}\n<state>',
     );
+  });
+});
+
+describe("agent embedder", () => {
+  it.each([
+    { defect: "missing", tokens: [[2, 4]] },
+    { defect: "short", tokens: [[2, 4], [6]] },
+    { defect: "long", tokens: [[2, 4], [6, 8, 10]] },
+  ])("keeps a $defect token vector out of the cache", async ({ tokens }) => {
+    const embed = cachedEmbedFn(embedFnFromAgent({
+      tok: { encode: () => [1, 2], padId: 0 },
+      provider: { runEncoder: async () => ({ lastHidden: [tokens] }) },
+    }));
+    await expect(embed(["ab"])).rejects.toThrow(/lastHidden.*token 1/);
+    expect(embed.cacheInfo().size).toBe(0);
+
+    tokens[1] = [6, 8];
+    expect(await embed(["ab"])).toEqual([[4, 6]]);
+  });
+
+  it("pools unmasked tokens without requiring vectors for padding", async () => {
+    const embed = embedFnFromAgent({
+      tok: { encode: (text: string) => text === "a" ? [1] : [1, 2], padId: 0 },
+      provider: { runEncoder: async () => ({ lastHidden: [[[2, 4]], [[2, 4], [6, 8]]] }) },
+    });
+    expect(await embed(["a", "ab"])).toEqual([[2, 4], [4, 6]]);
   });
 });
 

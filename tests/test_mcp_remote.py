@@ -501,11 +501,12 @@ def test_remote_timeout_is_forwarded_and_http_failures_are_validated(monkeypatch
     router = RemoteRouter(serve)
     assert router.timeout == 0.25
     assert RemoteRouter(serve, timeout=3).timeout == 3
+    from types import SimpleNamespace
     from urllib.error import URLError
     import urllib.request
     def timed_out(*args, **kwargs):
         raise URLError(TimeoutError("test timeout"))
-    monkeypatch.setattr(urllib.request, "urlopen", timed_out)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **kw: SimpleNamespace(open=timed_out))
     with pytest.raises(RemoteError) as info:
         router.predict("x", _questions())
     assert info.value.code == "timeout"
@@ -530,7 +531,83 @@ def test_remote_transport_reports_malformed_responses(monkeypatch, raw):
     @contextmanager
     def response(*args, **kwargs):
         yield SimpleNamespace(read=lambda: raw)
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a, **kw: SimpleNamespace(open=response))
     with pytest.raises(RemoteError) as info:
         RemoteRouter("http://localhost:8000").predict("x", _questions())
     assert info.value.code == "upstream_error"
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_remote_redirect_never_forwards_bearer_token_or_replays(status):
+    other_requests: list = []
+
+    class Target(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _handle(self, method):
+            other_requests.append((method, self.path, self.headers.get("Authorization")))
+            body = json.dumps(HEALTH).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._handle("GET")
+
+        def do_POST(self):
+            self._handle("POST")
+
+    target_server = HTTPServer(("127.0.0.1", 0), Target)
+    target_url = "http://127.0.0.1:%d/steal" % target_server.server_address[1]
+    target_thread = threading.Thread(target=target_server.serve_forever, daemon=True)
+    target_thread.start()
+
+    redirect_requests: list = []
+
+    class Redirector(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _redirect(self, method):
+            redirect_requests.append((method, self.path))
+            self.send_response(status)
+            self.send_header("Location", target_url)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            self._redirect("GET")
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            self._redirect("POST")
+
+    redir_server = HTTPServer(("127.0.0.1", 0), Redirector)
+    redir_url = "http://127.0.0.1:%d" % redir_server.server_address[1]
+    redir_thread = threading.Thread(target=redir_server.serve_forever, daemon=True)
+    redir_thread.start()
+
+    try:
+        router = RemoteRouter(redir_url, api_key="SUPER_SECRET_TOKEN")
+        with pytest.raises(RemoteError) as health_err:
+            router.health()
+        assert health_err.value.code == "upstream_error"
+        assert str(status) in str(health_err.value)
+
+        with pytest.raises(RemoteError) as pred_err:
+            router.predict("hello", _questions())
+        assert pred_err.value.code == "upstream_error"
+        assert str(status) in str(pred_err.value)
+
+        assert redirect_requests == [("GET", "/health"), ("POST", "/v1/systemone")]
+        assert other_requests == []
+    finally:
+        redir_server.shutdown()
+        redir_server.server_close()
+        target_server.shutdown()
+        target_server.server_close()

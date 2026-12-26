@@ -335,11 +335,24 @@ def _fold(answer: Mapping, q: Mapping) -> Dict[str, Any]:
     elif t == "score":
         best = max(probs, key=probs.get) if probs else None
         level = answer.get("score")
-        out["score"] = (int(_engine_number(level, "the engine's score")) if level is not None
-                        else (int(best) if best else None))
-        if answer.get("expected_score") is not None:
-            out["expected_score"] = round(_engine_number(answer["expected_score"],
-                                                         "the engine's expected score"), 4)
+        level_index = (int(_engine_number(level, "the engine's score")) if level is not None
+                       else (int(best) if best else None))
+        expected = answer.get("expected_score")
+        if expected is not None:
+            expected_value = _engine_number(expected, "the engine's expected score")
+        elif probs:
+            # Every lane documents `score` as the expected ordinal level. The encoder lanes
+            # return float((np.arange(k) * p).sum()); derive the same value from the
+            # probabilities when the engine did not report an expectation of its own.
+            expected_value = sum(float(k) * v for k, v in probs.items())
+        elif level_index is not None:
+            expected_value = float(level_index)
+        else:
+            expected_value = None
+        out["score"] = round(expected_value, 4) if expected_value is not None else None
+        out["level"] = level_index
+        if expected is not None:
+            out["expected_score"] = round(expected_value, 4)
         out["legend"] = {str(i): c for i, c in enumerate(q["criteria"])}
     else:
         ch = answer.get("choice")

@@ -229,7 +229,7 @@ const TEMP_BUCKETS: [&str; 12] = [
     "noul:11+",
 ];
 
-pub(crate) fn unreachable_bucket_names<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<String> {
+fn unreachable_bucket_names<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut names: Vec<String> = keys
         .filter(|key| !TEMP_BUCKETS.contains(key))
         .map(str::to_string)
@@ -237,6 +237,28 @@ pub(crate) fn unreachable_bucket_names<'a>(keys: impl Iterator<Item = &'a str>) 
     names.sort();
     names.dedup();
     names
+}
+
+/// The text of Python's `warn_unreachable_temperature_buckets(table, where)`: the keys of a
+/// `temperature_by_options` table no question can ask for, or `None` when every key is reachable.
+pub(crate) fn unreachable_bucket_warning<'a>(
+    keys: impl Iterator<Item = &'a str>,
+    whose: &str,
+) -> Option<String> {
+    let unreachable = unreachable_bucket_names(keys);
+    if unreachable.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "laya: {whose} has temperature_by_options key(s) no question can ask for: {}; \
+         these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' \
+         (see common.temp_bucket).",
+        unreachable
+            .iter()
+            .map(|key| python_repr_str(key))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
 }
 
 pub(crate) fn resolve_json(
@@ -331,18 +353,10 @@ fn resolve_into(
             .map(|(key, raw)| ((*key).to_string(), clamp(raw)))
             .collect();
 
-        let unreachable = unreachable_bucket_names(tbo_raw.iter().map(|(key, _)| *key));
-        if !unreachable.is_empty() {
-            warnings.push(format!(
-                "laya: language override {} has temperature_by_options key(s) no question can ask for: {}; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket).",
-                python_repr_str(lang),
-                unreachable
-                    .iter()
-                    .map(|key| python_repr_str(key))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+        warnings.extend(unreachable_bucket_warning(
+            tbo_raw.iter().map(|(key, _)| *key),
+            &format!("language override {}", python_repr_str(lang)),
+        ));
 
         // An entry that inherits the checkpoint's list is not reported again: the loader that got
         // here has already named what it replaced in it.

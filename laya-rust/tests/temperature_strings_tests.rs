@@ -164,6 +164,10 @@ fn bare_nan_and_infinity_tokens_load_as_in_python() {
     assert_eq!(Some(&1.0), config.temperature_by_options.get("choice:2"));
     assert_eq!(
         vec![
+            "laya: this checkpoint has temperature_by_options key(s) no question can ask for: \
+             'note'; these entries never apply. A bucket is '<choice|score|noul>:<2|3-5|6-10|11+>' \
+             (see common.temp_bucket)."
+                .to_string(),
             "laya ONNX: this checkpoint ships temperatures outside [0.5, 5] which would distort \
              confidence; clamping choice:2=nan -> 1, note='NaN' -> 1, temperature[0]=nan -> 1, \
              temperature[2]=inf -> 1. Treat confidence from the affected buckets as \
@@ -368,9 +372,13 @@ fn wrongly_typed_temperature_containers_follow_python() {
     );
 
     assert_eq!(
-        vec![onnx_warning(
-            "k='b' -> 1, j=9 -> 5, temperature[2]='a' -> 1"
-        )],
+        vec![
+            "laya: this checkpoint has temperature_by_options key(s) no question can ask for: \
+             'j', 'k'; these entries never apply. A bucket is \
+             '<choice|score|noul>:<2|3-5|6-10|11+>' (see common.temp_bucket)."
+                .to_string(),
+            onnx_warning("k='b' -> 1, j=9 -> 5, temperature[2]='a' -> 1"),
+        ],
         warnings_for(
             r#"{"temperature": [1, 1, "a"], "temperature_by_options": {"k": "b", "j": 9}}"#
         )

@@ -401,9 +401,9 @@ export function embedFnFromAgent(agent: unknown, maxLength = 512, batchSize = 32
  *
  * Shortlisting embeds the query plus every option on every call. When the option
  * set is fixed -- a label list, an intent taxonomy -- those rows never change
- * between requests and are re-embedded every time. Wrapping the embedder once
- * leaves the first call unchanged and reduces each repeat to embedding the new
- * query alone.
+ * between requests and are re-embedded every time. Once the options are cached,
+ * only a new query needs embedding. Like Python, the cache rounds rows to
+ * float32 even on the first call, which can change the order of near ties.
  *
  * A cold cache costs the same number of embedder calls as the unwrapped function:
  * the misses are deduplicated and embedded in one call. Nothing is cached when
@@ -458,12 +458,16 @@ export function cachedEmbedFn(embedFn: EmbedFn, maxsize: number = DEFAULT_SHORTL
     if (missing.length > 0) {
       const fresh = await embeddings(embedFn, missing);
 
-      // Validate dimensions of all returned rows before caching any
-      const heldDim = rowsByText.size > 0 ? rowsByText.values().next().value?.length : undefined;
-      checkDimensions(fresh, heldDim);
+      // After a clear, only this call's hits belong to the same generation as its misses.
+      // Otherwise also check rows populated by concurrent calls while we were awaiting.
+      const reference = generation === genAtStart ? rowsByText : found;
+      checkDimensions(fresh, reference.values().next().value?.length);
 
       for (let i = 0; i < missing.length; i++) {
-        found.set(missing[i], fresh[i]);
+        // Match Python's float32 cache. Even a finite double can overflow when narrowed.
+        const row = fresh[i];
+        for (let j = 0; j < row.length; j++) row[j] = clean(Math.fround(row[j]));
+        found.set(missing[i], row);
       }
 
       // If cacheClear() ran while embeddings() was pending, do not restore entries into the cleared cache

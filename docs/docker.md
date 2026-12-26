@@ -352,6 +352,10 @@ These apply to the `laya-serve` service only.
 | `LAYA_MAX_BATCH_TOKENS` | `131072` | tokens one `/v1/systemone/batch` forward pass may collate (`states` × questions × row width); a larger batch is split into several passes, not refused |
 | `LAYA_JEV_STRICT` | `0` | `1` serves the strict Jev wire contract (no root `routing`, no per-answer `action` / `answer_confidence`, reduced `usage`) for strict Jev clients |
 | `LAYA_TOURNAMENT_GROUP` | `0` | answer a `choice` with more options than this by elimination in groups of this size (2 to 100), on `/v1/systemone`, and raise its option cap from 100 to 255. See [Large choices](http-api.md#large-choices-laya_tournament_group). Unset, or outside 2 to 100, is off |
+| `LAYA_SHIELD` | `0` | `1` adds `/v1/shield/*`, the firewall for your own site and API. Needs `LAYA_API_KEY`. See [Shield](shield.md) |
+| `LAYA_SHIELD_REPORT_KEY` | (none) | the second key, for `/v1/shield/report` |
+| `LAYA_SHIELD_STATE` | (none) | file inside the container that keeps what the shield learned; put it on a volume |
+| `LAYA_SHIELD_TRAPS` | (none) | comma list of decoy paths and account numbers |
 | `LAYA_SHA256_DIGESTS` | (none) | JSON digests checked before a checkpoint is parsed: `{artifact: digest}` for every checkpoint, or `{model: {artifact: digest}}` per checkpoint. See [Security](security.md) |
 
 For example, set `LAYA_ROOT_PATH=/laya` when publishing the API under `/laya`. The proxy must

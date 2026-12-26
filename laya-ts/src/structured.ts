@@ -107,10 +107,10 @@ export interface DecideBatchOptions {
   questions?: Record<string, QuestionDef>;
   /** Return a DecisionResult per state with confidence, probabilities and raw answers. */
   returnDetails?: boolean;
-  /** Minimum confidence threshold in [0.0, 1.0]. Low confidence answers project to null. */
-  minConfidence?: number | null;
+  /** Minimum confidence threshold in [0.0, 1.0] or per-bucket map. Low confidence answers project to null. */
+  minConfidence?: MinConfidence | null;
   /** Python-parity alias for minConfidence. */
-  min_confidence?: number | null;
+  min_confidence?: MinConfidence | null;
   /** Batch size forwarded to runner.predictBatch. */
   batchSize?: number | null;
   /** Anything else is forwarded to runner.predictBatch (hooks, model, ...). */
@@ -631,26 +631,23 @@ export async function decideBatch(
   const isRouter = typeof r.routeBatch === "function";
   let results: any[];
   if (isRouter) {
-    // `Router.predictBatch` reads the routing overrides off each REQUEST and takes the hook
-    // controls as its third argument. Spreading everything into the request objects (what this
-    // path used to do) put `hooks`/`onPredictStart`/`onPredictEnd`/`hooksRaise` where
-    // `predictBatch` never looks, so every per-call hook -- the tracing/metrics/audit hooks this
-    // option exists for -- silently observed nothing on the Router path while the Agent path
-    // fired them. Python's `decide_batch` makes the same split: `_ROUTER_REQUEST_KEYS` onto each
-    // request, everything else as call keywords.
-    const requestKeys = ["model", "task", "lang", "langGuess", "lang_guess", "maxLen", "headMaxLen"];
+    // `Router.predictBatch` reads the routing overrides off each REQUEST and takes call-level
+    // options (hooks, timeouts, length sorting, diagnostics, explain) as its third argument.
+    // Python's `decide_batch` makes the same split: `_ROUTER_REQUEST_KEYS` onto each request,
+    // everything else as call keywords.
+    const requestKeys = new Set(["model", "task", "lang", "langGuess", "lang_guess", "maxLen", "headMaxLen"]);
     const perRequest: Record<string, unknown> = {};
-    const callOpts: PredictBatchOptions = {};
+    const callOpts: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(predictOpts)) {
-      if (requestKeys.includes(key)) {
-        perRequest[key] = value;
-      } else if (key === "hooks" || key === "onPredictStart" || key === "onPredictEnd" || key === "hooksRaise") {
-        (callOpts as Record<string, unknown>)[key] = value;
+      if (requestKeys.has(key)) {
+        setOwn(perRequest, key, value);
+      } else if (key !== "batchSize") {
+        setOwn(callOpts, key, value);
       }
     }
     const requests = states.map((s) => ({ state: s, questions: qs, ...perRequest }));
     const batchSize = (predictOpts.batchSize ?? null) as number | null;
-    results = await predictBatchFn.call(runner, requests, batchSize, callOpts);
+    results = await predictBatchFn.call(runner, requests, batchSize, callOpts as PredictBatchOptions);
   } else {
     results = await predictBatchFn.call(runner, states, qs as Record<string, QuestionDef>, predictOpts);
   }

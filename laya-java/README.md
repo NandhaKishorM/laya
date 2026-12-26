@@ -220,6 +220,25 @@ shared forward pass moves the last bits). `Router` is a
 `BatchPredictor`, so `Decisions.decideBatch(router, states, schema)` works; to pin it, pass
 `(s, q) -> router.predictBatch(s, q, options)` as the runner.
 
+### Checkpoints of your own
+
+```java
+router.register("papers", "/models/laya-papers", "fine-tuned on paper sections");
+router.predict(state, questions, Router.RouteOptions.none().model("papers"));
+router.registered();      // {papers=RegisteredCheckpoint[source=/models/laya-papers, description=...]}
+router.unregister("papers");
+```
+
+A registered name works wherever a built-in one does, and is never chosen automatically unless it
+is the router's default (`Builder.register` with `defaultModel`). It has no `Checkpoint` constant:
+read `RouteDecision.modelName`, `Lease.modelName` and `loadedNames()`; `loaded()` and `unload` report
+the built-ins only. By default the source is a local directory holding the checkpoint and its
+graphs; nothing is downloaded, so give `Builder.registeredAgents` a factory for anything else.
+
+Registering a name again with a different source unloads it. If that happens while it is loading,
+callers already waiting get the old agent and later ones build the new source. An agent `load`
+returned that way stays open until `unloadAll` or `close`.
+
 ## Detection on its own
 
 `lang.LanguageDetection` is the router's evidence, usable without one:
@@ -348,6 +367,21 @@ AgentConfig cfg = AgentConfig.fromModelDirectory(Path.of("./checkpoint"));
 ```
 
 ## Abstaining on a low-confidence answer
+
+Pass a `MinConfidence` to `predict` or `predictBatch`, on an `Agent` or a `Router`, and read the
+verdicts from `Prediction.gate()`. End hooks see the same report.
+
+```java
+var p = agent.predict(ticket, questions, null, MinConfidence.of(0.8));
+var p2 = router.predict(ticket, questions, Router.RouteOptions.none(),
+        MinConfidence.of(Map.of("choice:3-5", 0.6, "default", 0.8)));
+p.gate().ifPresent(report -> report.forEach((id, v) -> { /* v.abstention(), v.threshold() */ }));
+```
+
+A verdict belongs to the answer it judged. An end hook that rebuilds a `Prediction` passes
+`gate()` on to keep it; a replaced answer drops its own. `predictLong` takes no threshold.
+
+The gate can also be applied to answers you already have:
 
 ```java
 var gated = ConfidenceGate.apply(prediction.answers(), 0.8);   // null = no gate at all
@@ -527,7 +561,7 @@ events no agent can:
 | event | when |
 |---|---|
 | `onRoute` | after a checkpoint is chosen, from every branch of `route` |
-| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload`, or attached while that build ran — not on a cache hit |
+| `onLoad` | after a checkpoint is built by `load`, `lease`, `predict` or `preload` — not on a cache hit, nor when an `attach` during the build wins |
 | `onEvict` | after one is dropped, by `maxLoaded`, `unload` or `unloadAll` — before the `onLoad` that caused it, as in the reference |
 
 `Router.predict` also dispatches one `onPredictStart`/`onPredictEnd` pair for the answer. As in the
@@ -557,6 +591,17 @@ loading failure every request of that checkpoint, as `onError` and `onPredictEnd
 as on `predict`, where the reference's `predict_batch` reports neither. The agent's installed hooks fire once
 per forward pass, not per request. Unlike `predict`, the batch path honours `ctx.maxLen` / `ctx.headMaxLen`
 from a router-level start hook, since a request's own budget is seeded there.
+
+`route`, `predict`, `predictLong` and `predictBatch` also take a `HookCall` for one call. Its
+hooks run after the installed ones, `onRoute` included, and its `raiseErrors` and `timeout`
+override the router's for that call only. `onLoad` and `onEvict` go to the installed and
+process-wide hooks alone. It is the last argument of the longest form of each method, with a null
+`MinConfidence` for no gate.
+
+```java
+router.predict(ticket, questions, Router.RouteOptions.none(), null,
+        HookCall.of(tracer).timeout(Duration.ofSeconds(1)));
+```
 
 Hooks are dispatched outside the router's lock, so a hook may call back into the router —
 `loaded()`, `load`, `unload` — without deadlocking. Two consequences of that are yours to handle:

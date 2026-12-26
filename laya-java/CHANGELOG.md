@@ -34,6 +34,11 @@ see [Installing](README.md#installing).
   `confidence` alongside `answerConfidence`.
 - Python-compatible tokenization (BPE and Metaspace, added tokens, normalizers), sequence
   building, collation, answer decoding and calibration.
+- `MinConfidence`, Python's `min_confidence`: one threshold or one per option-count bucket, taken
+  by `predict` and `predictBatch` on `Agent` and `Router`. The verdicts are on the new
+  `Prediction.gate()`, end hooks see them, and a refused value fails before any hook or forward
+  pass. `Decisions.decide` hands its threshold to an `Agent` or `Router`, so their end hooks see
+  it too. A refused NaN or infinity is now spelled `nan` / `inf`, as Python spells it.
 - Question-level `option_order`: `Question.withOptionOrder` shows slot `s` the option
   `order[s]` on `predict`, `predictBatch` and `predictLong`, with probabilities returned in the
   order the question was defined. A non-permutation is refused with Python's message. The order
@@ -70,6 +75,9 @@ see [Installing](README.md#installing).
   the windows or the window count, and `truncated` is a flag rather than a count of windows.
   Answers the hooks leave untouched keep their window, and reliability reports they attach are
   on the new `LongPrediction.reliability()`. `windows` is 0 only when a start hook answered.
+- Per-call hooks on `Router`: `route`, `predict`, `predictLong` and `predictBatch` take a
+  `HookCall`, as Python's `hooks`, `on_predict_start`, `on_predict_end`, `hooks_raise` and
+  `hooks_timeout`. Its hooks run after the installed ones, `onRoute` included.
 - `sequence.WindowPlan`: how a scan over a state longer than one sequence is sized —
   `stateRoom`, `budget` and `batchCap`, ported from `laya.common`. The window is capped at the
   room the questions leave, and at the *smallest* room when several are asked, because a window
@@ -151,6 +159,11 @@ see [Installing](README.md#installing).
 - `Presets`: the five preset question sets, compared against the reference word for word.
 - `Router`: checkpoint selection with its reason strings, plus a load-and-evict lifecycle with
   leases, so a checkpoint in use is never closed under a caller.
+- `Router.register`, `unregister` and `registered`: checkpoints of the caller's own, served by name
+  beside the built-ins, with the reference's refusals. A name replaced or removed while it is
+  loading still answers the callers already waiting, is never cached, and its session is closed
+  after its last user. `RouteDecision.modelName`, `Lease.modelName`, `loadedNames`, `resolve`,
+  `Builder.register`, `defaultModel` and `registeredAgents` go with them.
 - `Shortlist`: cosine ranking over a caller's embedder, with an LRU cache and numpy's tie order.
 - `Shortlist.predictTournament`: elimination rounds over a large choice, a port of
   `predict_tournament`, with no embedder.

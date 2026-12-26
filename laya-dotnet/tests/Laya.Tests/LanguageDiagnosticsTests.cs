@@ -25,7 +25,7 @@ public sealed class LanguageDiagnosticsTests
     [Fact]
     public void ProbeHasEveryRecordedCase()
     {
-        Assert.Equal(305, Probe.Value.RootElement.GetArrayLength());
+        Assert.Equal(320, Probe.Value.RootElement.GetArrayLength());
         Assert.Equal(Probe.Value.RootElement.GetArrayLength(), ExplainCases().Select(c => (string)c[0]).Distinct().Count());
     }
 

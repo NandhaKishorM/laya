@@ -325,11 +325,11 @@ public final class AgentConfig {
             // silently defaulted the temperature to 1.0 and overstated the published
             // answer_confidence -- by 19 points on the case that found this -- while the class's
             // whole stated purpose is that these are never defaulted.
-            try {
-                t = Double.parseDouble(((String) value).trim());
-            } catch (NumberFormatException notANumber) {
+            Double parsed = CalibrationFile.tryParsePythonFloat((String) value);
+            if (parsed == null) {
                 return 1.0;
             }
+            t = parsed;
         } else {
             return 1.0;
         }

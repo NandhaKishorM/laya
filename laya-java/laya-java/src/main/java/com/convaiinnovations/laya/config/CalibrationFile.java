@@ -442,7 +442,7 @@ public final class CalibrationFile {
         return null;
     }
 
-    private static Double tryParsePythonFloat(String text) {
+    static Double tryParsePythonFloat(String text) {
         StringBuilder ascii = new StringBuilder(text.length());
         int i = 0;
         while (i < text.length()) {

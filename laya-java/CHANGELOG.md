@@ -190,6 +190,12 @@ see [Installing](README.md#installing).
   `version`, `temperature`, `temperature_by_options`, `binning_map` `bins`/`values`, and
   type-name error reporting — while keeping `Boolean` rejected and preserving all results and
   error messages for `Json.parsePython` outputs (#1771).
+- `AgentConfig.clampTemperature`: parse string temperatures with `CalibrationFile.tryParsePythonFloat`
+  (now package-private) instead of `Double.parseDouble(s.trim())`, matching Python's `float(s)`
+  grammar across `temperature`, `temperature_by_options`, and `lang_temperatures` — refusing
+  Java-only literals (`"2.0f"`, `"2.0d"`, `"3.5D"`, `"0x1.8p+0"`) while accepting Python's
+  underscores (`"1_2"`, `"2.5_0"`, `"2.5e0_1"`), Unicode whitespace (`"\u00a02.5\u00a0"`,
+  `"\u20072.5"`, `"\u3000 2.5"`), and Unicode decimal digits (`"٢.٥"`) (#1773).
 - `OptionStabilityHook.seedOf` / `PythonJson.repr(Object)`: seed non-string states from Python's
   `repr(state)` via a new public `PythonJson.repr(Object)` (covering `Map`, `List`, arrays,
   `String`, `Boolean`, `null`, integral numbers, and floats including `nan`/`inf`/`-inf` and

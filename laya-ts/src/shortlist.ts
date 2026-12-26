@@ -381,12 +381,16 @@ export function embedFnFromAgent(agent: unknown, maxLength = 512, batchSize = 32
       for (let i = 0; i < chunk.length; i++) {
         const mask = batch.attentionMask[i];
         const denom = Math.max(1, mask.reduce((x, y) => x + y, 0));
-        const dim = lastHidden[i]?.[0] ? (lastHidden[i][0] as number[]).length : 0;
+        const dim = lastHidden[i]?.[0]?.length ?? 0;
         const pooled = new Array(dim).fill(0);
         for (let j = 0; j < mask.length; j++) {
           if (!mask[j]) continue;
-          const hv = lastHidden[i]?.[j] as number[] | undefined;
-          if (!hv) continue;
+          const hv = lastHidden[i]?.[j];
+          // Pooling would hide an incomplete token behind a full-width, cacheable row.
+          if (!hv || dim === 0 || hv.length !== dim) {
+            const expected = dim === 0 ? "a non-empty vector" : `dim ${dim}`;
+            throw new Error(`encoder lastHidden row ${s + i} token ${j}: expected ${expected}, got ${hv ? `dim ${hv.length}` : "no vector"}`);
+          }
           for (let h = 0; h < dim; h++) pooled[h] += Number(hv[h] ?? 0);
         }
         out.push(pooled.map((v) => v / denom));

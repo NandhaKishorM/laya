@@ -41,11 +41,10 @@ takes a small fraction of a millisecond, and memory grows by about 12 KB per cus
 
 ## Use it over HTTP, from any language
 
-It is part of [`laya-serve`](http-api.md), and off until you ask for it. Shield is newer than laya 0.6.0.
-Until the next release is on PyPI, install it from GitHub:
+It is part of [`laya-serve`](http-api.md) since laya 0.7.0, and off until you ask for it:
 
 ```bash
-pip install "laya[serve] @ git+https://github.com/NandhaKishorM/laya"
+pip install "laya[serve]>=0.7.0"
 
 export LAYA_API_KEY=$(openssl rand -hex 32)            # your app sends this with every check
 export LAYA_SHIELD_REPORT_KEY=$(openssl rand -hex 32)  # only your fraud team has this one

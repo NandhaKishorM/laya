@@ -11,6 +11,10 @@ goldens: 0.5.12).
 
 ### Added
 
+- `Shield` (Python `laya.shield`, 0.7.0): the firewall against AI agent attacks, with `ShieldEvent` (`FromJson` is
+  `event_from_json`), `ShieldAnswer`, `Shield.Actions`, `Check`, `Confirm`, `Report` and `Save`. Fixed rules and memory,
+  no model. State and key files are Python's, in both directions. Recorded from Python in
+  `golden/routing/shield_probe.json` (`tools/shield_cases.py`). Not ported: the `laya-serve` endpoints.
 - `OptionStabilityHook` (Python `laya.hooks.OptionStabilityHook`, 0.6.0): an opt-in reliability signal that scores reordered and
   relabelled copies of every choice question in the same batch and sets `ChoiceAnswer.Reliability` (`ReliabilityInfo`: probes,
   layout, decision, soft stability, stability, rename and reorder stability, variant choices and support). The variants come from an

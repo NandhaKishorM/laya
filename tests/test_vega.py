@@ -412,6 +412,22 @@ def test_router_rule_in_order():
         r.predict(questions=q, image=object(), model="fast")
 
 
+def test_router_reads_the_language_of_a_structured_state_from_its_values():
+    # Joined into one JSON string, the English keys and notes outvote the customer's message.
+    r = lv.Router(fast=_StubAgent("fast"), vega=_StubAgent("vega"))
+    q = {"dept": Q["dept"]}
+    note = ("The customer was contacted by our team twice this week and is still waiting for the refund to be "
+            "processed. The last agent said that it would be handled by billing before the end of the month.")
+    for message in ("Quero cancelar a minha conta", "Ich wurde zweimal belastet und möchte mein Geld zurück",
+                    "결제가 두 번 됐어요. 환불해 주세요", "मुझे दो बार चार्ज किया गया"):
+        for state in ({"message": message, "note": note},
+                      [{"role": "agent", "content": note}, {"role": "user", "content": message}]):
+            assert r.choose(state, q)[0] == "vega", state
+    assert r.choose({"message": "I was charged twice", "note": note}, q)[0] == "fast"
+    # The per-value read stops at a fixed depth; the JSON text still shows a deeper message.
+    assert r.choose([[[[[[["Quero cancelar a minha conta"]]]]]]], q)[0] == "vega"
+
+
 def test_router_without_a_fast_model_always_picks_vega():
     r = lv.Router(fast=None, vega=_StubAgent("vega"))
     assert r.choose("hello", {"dept": Q["dept"]})[0] == "vega"

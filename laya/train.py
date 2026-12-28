@@ -50,6 +50,7 @@ from .common import (
     build_head,
     build_model,
     build_sequence,
+    clamp_temperature,
     collate_items,
     ece_score,
     encode_text,
@@ -1118,8 +1119,13 @@ def finetune(data: str, model_dir: str, output_dir: str, config: Optional[TrainC
     before_eval = None
     if eval_items:
         base_records = calibration_records(model, tok, eval_items, dev, max_len, head_max_len, parallel=parallel)
+        # Clamp as Agent does on load, so "before" scores the answers the base checkpoint gives.
         base_temp = cfg.get("temperature")
+        if isinstance(base_temp, list):
+            base_temp = [clamp_temperature(t) for t in base_temp]
         base_temp_by_options = cfg.get("temperature_by_options")
+        if isinstance(base_temp_by_options, dict):
+            base_temp_by_options = {k: clamp_temperature(t) for k, t in base_temp_by_options.items()}
         before_eval = evaluate_records(base_records, base_temp, base_temp_by_options)
 
     def checkpoint_latest(epoch, _loss):

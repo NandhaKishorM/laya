@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -176,6 +177,33 @@ check_true("security.yml/the advisory annotation names the advisories themselves
            re.search(r"ids=\$\(grep[^\n]*(GHSA|PYSEC)[^\n]*pip-audit-extras\.log", deps_job) is not None
            and "${ids" in deps_job,
            "a triager reads WHAT was found from the annotation, not by opening the log (#694 review)")
+
+# Exercise the workflow's actual decision with local reports, without resolving packages.
+decision = deps_job.partition("cat pip-audit-extras.log\n")[2]
+check_true("extras/report handler exists", bool(decision), "missing extras log handler")
+if decision and os.name == "posix":
+    single = "Found 1 known vulnerability in 1 package\nexample 1.0 CVE-2026-1234 fixed in 2.0 (see CVE-2025-4567)\n"
+    multiple = "Found 2 known vulnerabilities in 1 package\nexample 1.0 GHSA-abcd-1234-5678\nexample 1.0 PYSEC-2026-123\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, code, report, expected, ids in [
+            ("clean", 0, "No known vulnerabilities found\n", 0, ""),
+            ("singular", 1, single, 0, "CVE-2026-1234"),
+            ("plural", 1, multiple, 0, "GHSA-abcd-1234-5678 PYSEC-2026-123"),
+            ("resolver error", 1, "Could not check for known vulnerabilities\n", 1, ""),
+            ("incomplete report", 1, "Found 1 known vulnerability in 1 package\n", 1, ""),
+            ("tool error", 2, single, 2, ""),
+        ]:
+            with open(os.path.join(tmp, "pip-audit-extras.log"), "w", encoding="utf-8") as fh:
+                fh.write(report)
+            result = subprocess.run(["sh", "-ec", 'code="$1"\n' + decision, "audit", str(code)],
+                                    cwd=tmp, capture_output=True, text=True)
+            check("extras/%s exit" % name, result.returncode, expected)
+            if ids:
+                check_true("extras/%s lists only table IDs" % name,
+                           "::warning::" in result.stdout and ids in result.stdout
+                           and "CVE-2025-4567" not in result.stdout, result.stdout)
+            else:
+                check_true("extras/%s no advisory" % name, "::warning::" not in result.stdout, result.stdout)
 
 ran = False
 if sys.version_info >= (3, 11) and core_extractor and extras_extractor:

@@ -116,16 +116,19 @@ jobs:
           # `set -e` is on: capture the exit code without tripping it, then decide below.
           pip-audit --strict --desc -r requirements-audit-extras.txt > pip-audit-extras.log 2>&1 && code=0 || code=$?
           cat pip-audit-extras.log
-          if [ "$code" -ne 0 ] && ! grep -q "known vulnerabilities" pip-audit-extras.log; then
-            echo "::error::the extras audit itself failed (exit $code) -- resolver or tooling error, still blocking"
-            exit "$code"
-          fi
           if [ "$code" -ne 0 ]; then
-            # Name the advisories in the annotation itself, so a triager sees WHAT was found
-            # without opening the log (#694 review). Only the pip-audit table IDs (GHSA/PYSEC):
-            # --desc bodies quote CVE- ids in prose, and a warning that repeats prose noise is
-            # a warning nobody reads.
-            ids=$(grep -oE "(GHSA|PYSEC)-[A-Za-z0-9-]+" pip-audit-extras.log | sort -u | tr '\n' ' ')
+            # A single finding uses "known vulnerability". Require the actual summary,
+            # not a resolver error that happens to mention known vulnerabilities.
+            if [ "$code" -ne 1 ] || ! grep -Eq '^Found (1 known vulnerability|[1-9][0-9]* known vulnerabilities) in [1-9][0-9]* packages?$' pip-audit-extras.log; then
+              echo "::error::the extras audit itself failed (exit $code) -- resolver or tooling error, still blocking"
+              exit "$code"
+            fi
+            # Read the ID column only. Descriptions can mention unrelated CVEs.
+            ids=$(grep -E '^[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+(GHSA|PYSEC|CVE)-[A-Za-z0-9-]+([[:space:]]|$)' pip-audit-extras.log | awk '{print $3}' | sort -u | tr '\n' ' ')
+            if [ -z "$ids" ]; then
+              echo "::error::the extras audit reported findings but no advisory IDs could be read"
+              exit "$code"
+            fi
             echo "::warning::advisories in optional-integration dependencies: ${ids% } -- visible here, not blocking PRs (see #645)"
           fi
 

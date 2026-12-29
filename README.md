@@ -306,6 +306,32 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
 
+## What's new in 0.7.1
+
+* **Changed: a `score` answer from the new engine now means what it does on the encoders.** `score` is the
+  expected level, so it can be 2.4, and the most likely level moved to `level` (#1779). Code that read `score`
+  from `laya.Agent(vegaml=True)` as a whole number should read `level`.
+* **Security: `RemoteRouter` no longer follows HTTP redirects** (#1760). A redirect could have sent your API key
+  to another host.
+* **Faster on CUDA:** the 16-bit weights are prepared once instead of on every request (#1752), and the decision
+  head projects in one call (#1688). A 500-token decision with one question went from 42.5 to 34.4 ms on a T4.
+  The prepared copy uses about 705 MB more GPU memory, and is dropped if the GPU runs out.
+* **`EvalReport.reliability()`** and `laya.evals.reliability_table` give the rows of a reliability diagram, whose
+  gaps add up to the reported ECE (#1756).
+* **`Router`:** replacing or removing a checkpoint while it loads no longer leaves the old one behind (#1698), and
+  an attached new-engine agent keeps its fitted routes after an eviction (#1666).
+* **New engine:** `min_confidence` is checked, and per-bucket maps work (#1670); a policy that fails to load
+  leaves the working one in place (#1667); a reload never mixes two calibrations in one prediction (#1692);
+  saving heads into a used folder drops the old calibration (#1693); shipped heads stay with the prediction
+  that asked for them (#1665).
+* **Bad numbers are refused instead of slipping through:** non-finite tool probabilities (#1671), timeouts
+  (#1673) and `OptionStabilityHook` thresholds (#1672). A `temperature_by_options` key no question can reach
+  now warns (#1674).
+* **Also fixed:** scores read from structured answers (#1697), `OptionStabilityHook` with a question's own option
+  order (#1758), and the agno integration passing on `task` and `lang_guess` (#1685).
+* **TypeScript, Java, Go, Rust and .NET** follow the Python fixes above. They are built from this repository and
+  are not part of the PyPI package.
+
 ## What's new in 0.6.0
 
 * **`laya.Agent()` loads the English encoder again; the new engine is `laya.Agent(vegaml=True)`.** On 513

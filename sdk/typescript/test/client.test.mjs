@@ -92,6 +92,19 @@ test('default request omits model and supports every Laya answer type', async ()
   assert.deepEqual(allAnswerQuestions.team.criteria, ['billing', 'support'], 'normalization must not mutate the schema');
 });
 
+test('predict checks the labels sent even if the caller edits the questions while waiting', async () => {
+  const schema = structuredClone(allAnswerQuestions);
+  const client = new Laya({ fetch: async () => json(allAnswerPrediction) });
+
+  const valid = client.predict('Refund please', schema);
+  schema.team.criteria[0] = 'sales';
+  assert.deepEqual(await valid, allAnswerPrediction);
+
+  const invalid = client.predict('Refund please', schema);
+  schema.team.criteria[0] = 'billing';
+  await assert.rejects(invalid, LayaResponseError);
+});
+
 test('HTTP Jev confidence is preserved and remains optional for older servers', async () => {
   for (const value of [undefined, 0, 0.6, 1]) {
     const payload = structuredClone(allAnswerPrediction);

@@ -100,7 +100,7 @@ final class EmailTest {
             assertTrue(budgets.contains(required),
                     () -> "the corpus lost the budget case " + required);
         }
-        assertEquals(97, cleaned.size(), "cases were added or removed; update the count knowingly");
+        assertEquals(105, cleaned.size(), "cases were added or removed; update the count knowingly");
         assertEquals(13, budgets.size(), "budget cases were added or removed");
         assertEquals(7, names("states").size(), "state cases were added or removed");
     }
@@ -109,7 +109,7 @@ final class EmailTest {
     @DisplayName("every cleaned body is byte-identical to the reference")
     List<DynamicTest> cleanedMatches() {
         List<Object> cases = rows("cleaned");
-        assertEquals(97, cases.size(),
+        assertEquals(105, cases.size(),
                 "the email corpus changed size; corpusHoldsItsLoadBearingCases says which "
                 + "cases may not go");
         List<DynamicTest> tests = new ArrayList<>();

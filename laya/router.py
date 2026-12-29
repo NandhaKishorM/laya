@@ -240,14 +240,25 @@ def match_typed_decisions_workflow(questions: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _question_schema(questions: Dict[str, Any]) -> str:
+def _question_schema(questions: Dict[str, Any]) -> Tuple[str, tuple]:
     """Order-sensitive signature of a question schema, for sharing forward passes.
 
     sort_keys=False keeps insertion order significant at every nesting level, because
     option order is positional in render_options. default=str matches render_criterion's
-    tolerance, so schemas that render identically still share a group.
+    tolerance. JSON turns both 1 and "1" into the same object key, but the decoder
+    returns the original question ids and choice labels, including their types.
     """
-    return json.dumps(questions, sort_keys=False, ensure_ascii=False, default=str)
+    schema = json.dumps(questions, sort_keys=False, ensure_ascii=False, default=str)
+    key_types = []
+    if isinstance(questions, dict):
+        for qid, question in questions.items():
+            labels = ()
+            if isinstance(question, dict) and question.get("type") == "choice":
+                criteria = question.get("criteria")
+                if isinstance(criteria, (dict, list)):
+                    labels = tuple(map(type, criteria))
+            key_types.append((type(qid), labels))
+    return schema, tuple(key_types)
 
 
 # Subtags that mean "the English checkpoint can read this". Routing needs one bit -- is this

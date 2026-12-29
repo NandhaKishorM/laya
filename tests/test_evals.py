@@ -4068,6 +4068,39 @@ def _criteria_rows(criteria_first, criteria_second):
 ANSWER_A = {"s1": {"pick": choice_answer("a")}, "s2": {"pick": choice_answer("a")}}
 
 
+def test_chunking_keeps_python_and_json_choice_keys_separate():
+    """A positional runner applies the first row's questions to every state it receives."""
+    class PickByPosition:
+        def predict(self, state, questions, model=None):
+            labels = list(questions["pick"]["criteria"])
+            return {"answers": {"pick": choice_answer(labels[0 if state == "s1" else 1])}}
+
+        def predict_batch(self, states, questions, model=None, batch_size=None):
+            return [self.predict(state, questions) for state in states]
+
+    local = {"a": "Alpha", 1: "One"}
+    restored = json.loads(json.dumps(local))
+    dataset = _criteria_rows(local, restored)
+    dataset.examples[1].expected["pick"] = "1"
+    report = evaluate(PickByPosition(), dataset, evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert report.overall["choice_accuracy"] == 1.0
+    assert report.config["timing"]["rows_grouped"] == 0
+
+
+def test_chunking_batches_identical_mixed_choice_keys_on_the_request_form():
+    class Requests(StubRunner):
+        def predict_batch(self, requests, batch_size=None):
+            for request in requests:
+                assert list(request["questions"]["pick"]["criteria"]) == ["a", 1]
+            return [self.predict(r["state"], r["questions"]) for r in requests]
+
+    labels = {"a": "Alpha", 1: "One"}
+    report = evaluate(Requests(ANSWER_A), _criteria_rows(labels, dict(labels)),
+                      evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert report.overall["choice_accuracy"] == 1.0
+    assert report.config["timing"]["rows_grouped"] == 2
+
+
 def test_chunking_keeps_criteria_key_order_on_the_positional_form():
     """A `predict_batch(states, questions, ...)` runner receives ONE questions dict for the
     whole chunk. Two rows whose criteria dicts differ only in key order must NOT be grouped

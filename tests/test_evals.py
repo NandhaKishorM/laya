@@ -2489,6 +2489,45 @@ def test_cli_run_gates_a_noul_only_dataset_by_the_flag_that_means_it(monkeypatch
         "no failure may attribute the noul figure to it either"
 
 
+def test_cli_warns_when_only_one_label_counts_towards_a_passing_gate(monkeypatch, tmp_path, capsys):
+    from laya import evals_cli
+
+    _patch_router(monkeypatch, {"flag": {"flag": noul_answer(0.9)}})
+    markdown = tmp_path / "report.md"
+
+    def run(label):
+        rows = [{"state": "flag", "questions": QNOUL, "expected": {"flag": value}}
+                for value in [True] + [label] * 9]
+        return evals_cli.main(["run", _write_dataset(tmp_path, rows), "--min-accuracy", "0.9",
+                               "--markdown", str(markdown)])
+
+    assert run("false") == 0
+    captured = capsys.readouterr()
+    assert _overall(captured.out)["noul_accuracy"] == 1.0
+    warning = "noul_accuracy scored 1 of 10 labels"
+    assert warning in captured.err and warning not in captured.out
+    assert warning in markdown.read_text(encoding="utf-8")
+
+    assert run(False) == 1
+    captured = capsys.readouterr()
+    assert _overall(captured.out)["noul_accuracy"] == pytest.approx(0.1)
+    assert "noul_accuracy scored" not in captured.err
+    assert "noul_accuracy scored" not in markdown.read_text(encoding="utf-8")
+
+
+def test_markdown_counts_only_labels_for_the_matching_metric():
+    runner = StubRunner(RUN_ANSWERS)
+    dataset = Dataset([Example("intent", Q, {"intent": 2}),
+                       Example("near", QSCORE, {"quality": 4}),
+                       Example("far", QSCORE, {"quality": True}),
+                       Example("flag", QNOUL, {"flag": False})])
+    text = evaluate(runner, dataset).to_markdown()
+    assert "choice_accuracy scored 0 of 1" in text
+    assert "score_mae scored 1 of 2 labels" in text
+    assert "noul_accuracy scored" not in text, "a wrong answer still counts"
+    assert "scored" not in evaluate(runner, dataset, evaluators=[MeanConfidence()]).to_markdown()
+
+
 def test_default_evaluators_cover_the_three_types():
     names = {e.name for e in default_evaluators()}
     assert {"choice_accuracy", "noul_accuracy", "score_mae", "mean_confidence"} <= names

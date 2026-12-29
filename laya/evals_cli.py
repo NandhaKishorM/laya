@@ -469,6 +469,8 @@ def _cmd_run(args) -> int:
         revisions = getattr(router, "loaded_revisions", {})
     report.config = dict(report.config, revisions=revisions)
 
+    for warning in evals._label_warnings(report.cases):
+        print("laya-evals: warning: " + warning, file=sys.stderr)
     if extra:
         _warn_no_value(extra, report)
 

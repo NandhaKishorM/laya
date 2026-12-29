@@ -35,6 +35,7 @@ var quoteHeaders = []quoteHeader{
 	{compile(`^` + sp + `*-{2,}` + sp + `*(original|forwarded) message` + sp + `*-{2,}`), false},
 	{compile(`^` + sp + `*-{2,}` + sp + `*(mensagem (original|encaminhada)|mensaje (original|reenviado)|message d'origine)` +
 		sp + `*-{2,}`), false},
+	{compile(`^` + sp + `*begin forwarded message:` + sp + `*$`), false},
 	{compile(`^` + sp + `*_{8,}` + sp + `*$`), false},
 	// `From:` and `De:` open ordinary prose too, so the header needs an address after it.
 	{compile(`^` + sp + `*from:` + sp + `.*[@<]`), false},
@@ -56,6 +57,10 @@ var (
 	headerNext     = compile(`^` + sp + `*(enviad[oa]( em| el)?:` + sp + `|envoy[ée]( le)?` + sp + `*:` + sp +
 		`|sent:` + sp + `|(data|fecha|date):` + sp + `.*` + dg + `{4})`)
 )
+
+// headerField is a line of the header block itself (`Subject: ...`). Thunderbird writes it above
+// `From:`.
+var headerField = compile(`^` + sp + `*[^` + spIn + `:]{1,20}` + sp + `*:`)
 
 // The English sign-off is the head here plus a name judged by isEnglishSignoff; the case of the
 // name matters and re.I would erase it, so only the closing words are matched on the view.

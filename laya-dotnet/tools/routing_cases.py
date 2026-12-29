@@ -694,6 +694,15 @@ EMAIL_CLEAN_CASES = [
     ("signature_block_removed", "Hi team,\nCan you confirm the refund?\nRegards,\nAlice", 3000),
     ("empty_body", "", 3000),
 
+    # ---- a header with no text above it: the message is what follows ----
+    ("quote/forward_gmail", "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me.\n\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder", 3000),
+    ("quote/forward_after_blank_lines", "\n\n---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me.", 3000),
+    ("quote/forward_apple_below_text", "Please help me.\n\nBegin forwarded message:\n\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nolder", 3000),
+    ("quote/forward_thunderbird", "\n-------- Forwarded Message --------\nSubject: Refund\nDate: Mon, 21 Dec 2026\nFrom: Ana <ana@x.com>\n\nPlease refund me.", 3000),
+    ("quote/reply_under_wrapped_attribution", "On Mon, Dec 21, 2026 at 9:14 AM Help\n<help@x.com> wrote:\n> Hi\n\nPlease refund me.", 3000),
+    ("quote/dated_sentence_above_attribution", "Please help me.\nOn 3 March I was charged\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder", 3000),
+    ("quote/dated_sentence_above_undated_attribution", "On 3 March I was charged\nOn Monday Bob <bob@x.com> wrote:\nolder", 3000),
+    ("quote/forward_body_like_a_field", "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nSubject: Hi\n\nRefund: order 12\n\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder", 3000),
     # ---- quote header variants (each _QUOTE_HEADERS pattern) ----
     ("quote_header_on_wrote_long_name",
      "Please see below.\nOn Mon, Jan 5, 2026 at 3:00 PM, Bob Smith <bob@example.com> wrote:\n> old text here", 3000),

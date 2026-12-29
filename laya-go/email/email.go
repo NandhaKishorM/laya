@@ -60,23 +60,33 @@ func CleanBody(body string, maxChars int) string {
 	for i := range src {
 		srcViews[i] = viewOf(src[i])
 	}
+	// A header cuts only below text of its own. A forward, or a reply written under the quote,
+	// opens with the header, and there the message is what follows it.
+	ownText, inHeader := false, false
 	for i, line := range src {
-		view := srcViews[i]
-		if len(lines) > 0 && matchesQuoteHeader(view) {
-			break
+		view, following := srcViews[i], ""
+		if i+1 < len(src) {
+			following = srcViews[i+1]
 		}
-		if len(lines) > 0 && headerFromName.MatchString(view) && i+1 < len(src) &&
-			headerNext.MatchString(srcViews[i+1]) {
-			break
-		}
-		if len(lines) > 0 && endsWithColon(view) && attributionTail.MatchString(view) {
-			if last := views[len(views)-1]; attributionHead.MatchString(last) && hasDigit(last) {
-				lines, views = lines[:len(lines)-1], views[:len(views)-1]
+		header := matchesQuoteHeader(view) || (headerFromName.MatchString(view) && headerNext.MatchString(following))
+		tail := !header && isAttributionTail(view)
+		// the head of a wrapped attribution, not a sentence above a whole one
+		head := !ownText && isAttributionHead(view) && isAttributionTail(following) && !matchesQuoteHeader(following)
+		first := firstNonSpace(view)
+		if header || tail || head {
+			if ownText {
+				if tail && isAttributionHead(views[len(views)-1]) {
+					lines, views = lines[:len(lines)-1], views[:len(views)-1]
+				}
+				break
 			}
-			break
-		}
-		if first := firstNonSpace(view); first < len(view) && view[first] == '>' {
+			inHeader = true
+		} else if first < len(view) && view[first] == '>' {
 			continue
+		} else if first == len(view) {
+			inHeader = false
+		} else if !(inHeader && headerField.MatchString(view)) {
+			ownText = true
 		}
 		kept := trimRight(line)
 		lines = append(lines, kept)
@@ -124,6 +134,14 @@ func matchesQuoteHeader(view string) bool {
 		}
 	}
 	return false
+}
+
+func isAttributionHead(view string) bool {
+	return attributionHead.MatchString(view) && hasDigit(view)
+}
+
+func isAttributionTail(view string) bool {
+	return endsWithColon(view) && attributionTail.MatchString(view)
 }
 
 // endsWithColon is a necessary condition for attributionTail, which ends in `:` and spaces. It

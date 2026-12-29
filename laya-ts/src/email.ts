@@ -62,6 +62,7 @@ const QUOTE_HEADERS: RegExp[] = [
     `${SP}*-{2,}`,
     "iu",
   ),
+  new RegExp(`^${SP}*Begin forwarded message:${SP}*$`, "iu"),
   new RegExp(`^${SP}*_{8,}${SP}*$`, "u"),
   // `From:` opens ordinary prose too ("From: my side the integration works, but please
   // refund..."), and a reply header always carries the sender, so the header is only recognised
@@ -94,6 +95,8 @@ const HEADER_NEXT = new RegExp(
     `(Data|Fecha|Date):${SP}.*${DIGIT}{4})`,
   "iu",
 );
+// A line of the header block itself (`Subject: ...`). Thunderbird writes it above `From:`.
+const HEADER_FIELD = new RegExp(`^${SP}*[^${SP_IN}:]{1,20}${SP}*:`, "u");
 // A closing line is the closing word plus punctuation and at most a name. Anything else on
 // the line is a sentence, and the case of the next word is what separates the two: a name is
 // capitalised, "for" in "Thanks for the quick reply." is not. JS regexes have no scoped
@@ -201,6 +204,10 @@ function stripDisclaimer(paragraph: string): string {
   return pieces.filter((p) => !DISCLAIMER.test(p)).join(" ");
 }
 
+function isQuoteHeader(line: string): boolean {
+  return QUOTE_HEADERS.some((p) => p.test(line));
+}
+
 export function cleanEmailBody(body: string, maxChars = 3000): string {
   let text = (body ?? "").replace(/\r\n?/g, "\n").replace(/\\n/g, "\n");
   // Bound regex work before the expensive patterns below (Python does the same): only
@@ -208,15 +215,32 @@ export function cleanEmailBody(body: string, maxChars = 3000): string {
   if (width(text) > maxChars * 4) text = cutCodePoints(text, maxChars * 4);
   const lines: string[] = [];
   const src = text.split("\n");
+  // A header cuts only below text of its own. A forward, or a reply written under the quote,
+  // opens with the header, and there the message is what follows it.
+  let ownText = false;
+  let inHeader = false;
   for (let i = 0; i < src.length; i++) {
     const line = src[i];
-    if (QUOTE_HEADERS.some((p) => p.test(line)) && lines.length) break;
-    if (lines.length && HEADER_FROM_NAME.test(line) && i + 1 < src.length && HEADER_NEXT.test(src[i + 1])) break;
-    if (ATTRIBUTION_TAIL.test(line) && lines.length) {
-      if (ATTRIBUTION_HEAD.test(lines[lines.length - 1])) lines.pop();
-      break;
+    const following = src[i + 1] ?? "";
+    const header =
+      isQuoteHeader(line) || (HEADER_FROM_NAME.test(line) && HEADER_NEXT.test(following));
+    const tail = !header && ATTRIBUTION_TAIL.test(line);
+    // the head of a wrapped attribution, not a sentence above a whole one
+    const head =
+      !ownText && ATTRIBUTION_HEAD.test(line) && ATTRIBUTION_TAIL.test(following) && !isQuoteHeader(following);
+    if (header || tail || head) {
+      if (ownText) {
+        if (tail && ATTRIBUTION_HEAD.test(lines[lines.length - 1])) lines.pop();
+        break;
+      }
+      inHeader = true;
+    } else if (line.replace(LEADING_SP, "").startsWith(">")) {
+      continue;
+    } else if (!trimPy(line)) {
+      inHeader = false;
+    } else if (!(inHeader && HEADER_FIELD.test(line))) {
+      ownText = true;
     }
-    if (line.replace(LEADING_SP, "").startsWith(">")) continue;
     lines.push(line.replace(TRAILING_SP, ""));
   }
   let cut = lines.length;

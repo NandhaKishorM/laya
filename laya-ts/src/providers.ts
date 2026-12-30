@@ -778,25 +778,44 @@ export async function createWebProvider(
   // sessions have no filesystem, so mount the sidecar via externalData.
   const headSidecar = await fetchSidecar(headUrl, opts?.signal);
   const headExtra = headSidecar ? { externalData: [headSidecar] } : {};
+  // ORT cannot interrupt a pending create. Check after each one and release
+  // anything we built if the caller can no longer take ownership of it.
   let enc: any;
+  let head: any;
   try {
-    // "basic" skips the Skip+LayerNorm fusion whose fused Beta shape the
-    // WebGPU kernel rejects; unfused LayerNormalization runs fine on GPU.
-    enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
-      executionProviders: ["webgpu", "wasm"],
-      graphOptimizationLevel: "basic",
-      ...encExtra,
-    });
-  } catch (e) {
-    enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
+    opts?.signal?.throwIfAborted();
+    try {
+      // "basic" skips the Skip+LayerNorm fusion whose fused Beta shape the
+      // WebGPU kernel rejects; unfused LayerNormalization runs fine on GPU.
+      enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
+        executionProviders: ["webgpu", "wasm"],
+        graphOptimizationLevel: "basic",
+        ...encExtra,
+      });
+    } catch (e) {
+      rethrowAbort(e, opts?.signal);
+      enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
+        executionProviders: ["wasm"],
+        ...encExtra,
+      });
+    }
+    opts?.signal?.throwIfAborted();
+    head = await ort.InferenceSession.create(new Uint8Array(headBuf), {
       executionProviders: ["wasm"],
-      ...encExtra,
+      ...headExtra,
     });
+    opts?.signal?.throwIfAborted();
+  } catch (e) {
+    const failure = opts?.signal?.aborted ? opts.signal.reason : e;
+    for (const session of [head, enc]) {
+      try {
+        await session?.release();
+      } catch {
+        // Preserve the load failure and still try the other session.
+      }
+    }
+    throw failure;
   }
-  const head = await ort.InferenceSession.create(new Uint8Array(headBuf), {
-    executionProviders: ["wasm"],
-    ...headExtra,
-  });
   // Lazy WASM encoder: some graphs pass WebGPU session creation but hit an
   // unsupported kernel at run time (e.g. SkipLayerNormalization shape gaps).
   // On the first such failure we build a WASM session and stick with it.

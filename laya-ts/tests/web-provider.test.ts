@@ -93,6 +93,51 @@ describe("Agent.load in the browser", () => {
   });
 });
 
+describe("web session setup", () => {
+  const base = "https://example.com/m";
+
+  it.each([1, 2])("releases the sessions created when load is cancelled during create #%i", async (at) => {
+    fetchStub();
+    const c = new AbortController();
+    const sessions = [{ release: vi.fn() }, { release: vi.fn() }];
+    let created = 0;
+    ortMocks.create.mockImplementation(async () => {
+      const session = sessions[created++];
+      if (created === at) c.abort();
+      return session;
+    });
+
+    await expect(createWebProvider(base, { signal: c.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(created).toBe(at);
+    expect(sessions[0].release).toHaveBeenCalledTimes(1);
+    expect(sessions[1].release).toHaveBeenCalledTimes(at - 1);
+  });
+
+  it("does not start a WASM retry when the first create rejects after cancellation", async () => {
+    fetchStub();
+    const c = new AbortController();
+    const reason = new Error("load cancelled");
+    ortMocks.create.mockImplementationOnce(async () => {
+      c.abort(reason);
+      throw new Error("device lost");
+    });
+    await expect(createWebProvider(base, { signal: c.signal })).rejects.toBe(reason);
+    expect(ortMocks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the head failure even if releasing the fallback encoder fails", async () => {
+    fetchStub();
+    const release = vi.fn().mockRejectedValue(new Error("cleanup failed"));
+    const headError = new Error("bad head");
+    ortMocks.create
+      .mockRejectedValueOnce(new Error("WebGPU unavailable"))
+      .mockResolvedValueOnce({ release })
+      .mockRejectedValueOnce(headError);
+    await expect(createWebProvider(base)).rejects.toBe(headError);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("web provider external data", () => {
   it("mounts the sidecar via externalData", async () => {
     fetchStub();

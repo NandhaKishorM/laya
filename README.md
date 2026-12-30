@@ -8,7 +8,7 @@
 <p align="center"><b>Typed decisions for agents and workflows, in one forward pass, on your own machine.</b><br/>
 Text, images, audio and video. 73k tokens of context. Calibrated probabilities, and an honest "I should not decide".</p>
 
-<p align="center">From <a href="https://embedding.in">Embedding Space</a>, an AI lab for the world: pushing AI toward accelerated learning, with calibrated decision engines and alignment.</p>
+<p align="center">From <a href="https://vegaml.ai/">vegaml.ai</a> (Embedding Space) — building private, on-device AI that keeps learning in use, knows when to say no, and stays aligned with people.</p>
 
 <p align="center">
   <a href="https://pypi.org/project/laya/"><img src="https://img.shields.io/pypi/v/laya.svg" alt="PyPI version" /></a>
@@ -19,6 +19,7 @@ Text, images, audio and video. 73k tokens of context. Calibrated probabilities, 
 </p>
 
 <p align="center">
+  <a href="https://vegaml.ai/">vegaml.ai</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="https://nandhakishorm.github.io/laya/">Docs</a> ·
   <a href="#benchmarks-at-a-glance">Benchmarks</a> ·

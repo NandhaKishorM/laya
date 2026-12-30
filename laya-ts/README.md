@@ -117,7 +117,7 @@ const out = await agent.predict("charged twice", {
 
 In the browser, `Agent.load(url, { signal, onProgress })` passes the abort signal through the
 metadata, ONNX and external weight (`.data`) downloads. Progress is per stage: the two metadata
-files, then the two models. Sidecars do not add separate progress events. Aborting a completed
+files, then the two models. Each model includes its sidecar, if present. Aborting a completed
 load does not cancel inference or a later WebGPU-to-WASM fallback.
 
 ## Long documents (`predictLong`)

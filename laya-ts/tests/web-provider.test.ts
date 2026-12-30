@@ -74,8 +74,13 @@ describe("Agent.load in the browser", () => {
   it.each(files.slice(2))("cancels %s without starting another download or session", async (file) => {
     const c = new AbortController();
     const { requests } = browserFetch(c, file);
-    await expect(Agent.load(base, { signal: c.signal })).rejects.toThrow("switched models");
+    const progress: string[] = [];
+    await expect(Agent.load(base, {
+      signal: c.signal,
+      onProgress: (_done, _total, name) => progress.push(name),
+    })).rejects.toThrow("switched models");
     expect(requests).toEqual(files.slice(0, files.indexOf(file) + 1));
+    expect(progress).not.toContain(file.replace(/\.data$/, ""));
     expect(ortMocks.create).not.toHaveBeenCalled();
   });
 

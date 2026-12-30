@@ -768,7 +768,6 @@ export async function createWebProvider(
     rethrowAbort(e, opts?.signal);
     throw new Error(`Incompatible model: 'head.onnx' not found (expected ${headUrl}).`);
   }
-  opts?.onProgress?.(2, 2, "head.onnx");
   // Verify before the bytes reach the runtime: a tampered ONNX never becomes a session.
   if (expectedSha256) {
     await expectDigest("encoder.onnx", encBuf, expectedSha256);
@@ -777,6 +776,7 @@ export async function createWebProvider(
   // Split ONNX references its weights relatively ("encoder.onnx.data"); buffered
   // sessions have no filesystem, so mount the sidecar via externalData.
   const headSidecar = await fetchSidecar(headUrl, opts?.signal);
+  opts?.onProgress?.(2, 2, "head.onnx");
   const headExtra = headSidecar ? { externalData: [headSidecar] } : {};
   // ORT cannot interrupt a pending create. Check after each one and release
   // anything we built if the caller can no longer take ownership of it.

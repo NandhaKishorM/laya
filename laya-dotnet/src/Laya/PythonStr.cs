@@ -106,6 +106,18 @@ internal static class PythonStr
         return cased;
     }
 
+    /// <summary><c>s.islower()</c>: at least one lowercase character and no uppercase or titlecase one.</summary>
+    internal static bool StrIsLower(string s)
+    {
+        var cased = false;
+        foreach (var r in s.EnumerateRunes())
+        {
+            if (IsUpper(r) || IsTitle(r)) return false;
+            if (IsLower(r)) cased = true;
+        }
+        return cased;
+    }
+
     private static bool IsCased(int cp)
     {
         if (cp is >= 0xD800 and <= 0xDFFF) return false;

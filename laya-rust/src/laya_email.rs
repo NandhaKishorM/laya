@@ -17,7 +17,7 @@
 
 use crate::language_detection::{
     LanguageDetection, char_is_upper, is_letter_word, is_word_char, prefix_chars, py_is_space,
-    py_strip,
+    py_strip, str_is_lower,
 };
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value};
@@ -624,11 +624,81 @@ fn signature_cut(lines: &[String]) -> usize {
 
     for (i, line) in lines.iter().enumerate().skip(scan_from) {
         let n = py_strip(line).chars().count();
-        if (n <= 40 && is_signature_marker(line)) || (n <= 60 && DEVICE_FOOTER.is_match(line)) {
+        if ((n <= 40 && is_signature_marker(line)) || (n <= 60 && DEVICE_FOOTER.is_match(line)))
+            && is_signature_tail(&lines[i + 1..])
+        {
             return i;
         }
     }
     lines.len()
+}
+
+/// `_SIGNATURE_TAIL_LINES`: the most non-blank lines a signature block may run to after its marker.
+const SIGNATURE_TAIL_LINES: usize = 10;
+/// `_SIGNATURE_TAIL_WIDTH`: the widest a signature-block line may be, in characters.
+const SIGNATURE_TAIL_WIDTH: usize = 60;
+/// `_NAME_CONNECTIVES`: lowercase words a title may hold without reading as a sentence.
+const NAME_CONNECTIVES: [&str; 19] = [
+    "of", "and", "the", "for", "de", "da", "do", "das", "dos", "del", "la", "el", "von", "van",
+    "der", "du", "et", "y", "e",
+];
+/// `_WORD_EDGE`: punctuation stripped from both ends of a word before it is judged.
+const WORD_EDGE: [char; 12] = ['.', ',', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']'];
+
+/// `_is_prose_line`: three or more words ending in sentence punctuation (`_PROSE_END`, whose last
+/// `\S+` needs a character before the mark), with at least one lowercase word that is no
+/// connective.
+fn is_prose_line(line: &str) -> bool {
+    let words: Vec<&str> = line.split(py_is_space).filter(|w| !w.is_empty()).collect();
+    let ends_like_a_sentence = words
+        .last()
+        .is_some_and(|last| last.chars().count() >= 2 && last.ends_with(['.', '!', '?']))
+        && !line.starts_with(py_is_space)
+        && !line.ends_with(py_is_space);
+    if words.len() < 3 || !ends_like_a_sentence {
+        return false;
+    }
+    words.iter().any(|word| {
+        let word = word.trim_matches(&WORD_EDGE[..]);
+        !word.is_empty()
+            && word.chars().all(LanguageDetection::is_alpha)
+            && str_is_lower(word)
+            && !NAME_CONNECTIVES.contains(&word)
+    })
+}
+
+/// `_is_signature_tail`: whether what follows a sign-off marker still reads like a signature
+/// block: at most `SIGNATURE_TAIL_LINES` non-blank lines, none wider than `SIGNATURE_TAIL_WIDTH`
+/// characters and none a sentence. A disclaimer footer does not count, and since
+/// `strip_disclaimer` joins what it keeps into one line, the tail is read line by line.
+fn is_signature_tail(rest: &[String]) -> bool {
+    let joined = rest.join("\n");
+    let mut tail: Vec<&str> = Vec::new();
+    for paragraph in PARAGRAPH_BREAK.split(&joined) {
+        let mut lines: Vec<&str> = paragraph
+            .split('\n')
+            .map(py_strip)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if DISCLAIMER.is_match(paragraph) {
+            let kept = collapse_space(&LayaEmail::strip_disclaimer(paragraph));
+            lines.retain(|line| kept.contains(&collapse_space(line)));
+        }
+        tail.extend(lines);
+    }
+    tail.len() <= SIGNATURE_TAIL_LINES
+        && !tail.iter().any(|line| {
+            line.chars().count() > SIGNATURE_TAIL_WIDTH
+                || (is_prose_line(line) && !DEVICE_FOOTER.is_match(line))
+        })
+}
+
+/// `" ".join(s.split())`.
+fn collapse_space(s: &str) -> String {
+    s.split(py_is_space)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Hand-written equivalent of `re.split(r"(?<=[.!?])\s+", text)`: splits on a run of whitespace

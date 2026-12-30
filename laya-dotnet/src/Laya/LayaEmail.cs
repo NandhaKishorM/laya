@@ -160,8 +160,9 @@ public static partial class LayaEmail
         {
             var stripped = PythonStr.Strip(lines[i]);
             var length = CodePointLength(stripped);
-            if ((length <= 40 && (IsEnglishSignoff(lines[i]) || Array.Exists(SignatureMarkers, p => p.Hit(lines[i]))))
-                || (length <= 60 && SignatureSentFromMobile().Hit(lines[i])))
+            if (((length <= 40 && (IsEnglishSignoff(lines[i]) || Array.Exists(SignatureMarkers, p => p.Hit(lines[i]))))
+                    || (length <= 60 && SignatureSentFromMobile().Hit(lines[i])))
+                && IsSignatureTail(lines.GetRange(i + 1, lines.Count - i - 1)))
             {
                 cut = i;
                 break;
@@ -173,6 +174,66 @@ public static partial class LayaEmail
         var collapsed = string.Join("\n\n", paragraphs.Select(PythonStr.Strip).Where(p => p.Length > 0));
         text = SpaceTabRun().Replace(collapsed, " ");
         return SliceTo(text, maxChars);
+    }
+
+    // `_SIGNATURE_TAIL_LINES` and `_SIGNATURE_TAIL_WIDTH`: what may follow a sign-off marker and still be a
+    // signature block, in non-blank lines and in code points per line.
+    private const int SignatureTailLines = 10;
+    private const int SignatureTailWidth = 60;
+
+    // `_NAME_CONNECTIVES`: lowercase words a title may hold without reading as a sentence.
+    private static readonly HashSet<string> NameConnectives = new(StringComparer.Ordinal)
+    {
+        "of", "and", "the", "for", "de", "da", "do", "das", "dos", "del", "la", "el", "von", "van", "der",
+        "du", "et", "y", "e",
+    };
+
+    // `_WORD_EDGE`: punctuation stripped from both ends of a word before it is judged.
+    private static readonly char[] WordEdge = ['.', ',', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']'];
+
+    /// <summary>
+    /// <c>_is_prose_line</c>: three or more words ending in sentence punctuation (<c>_PROSE_END</c>, whose last
+    /// <c>\S+</c> needs a character before the mark), with at least one lowercase word that is no connective.
+    /// </summary>
+    private static bool IsProseLine(string line)
+    {
+        var words = PythonStr.Split(line);
+        if (words.Count < 3 || line.Length == 0 || PythonStr.IsSpace(line[0]) || PythonStr.IsSpace(line[^1])) return false;
+        var last = words[^1];
+        if (CodePointLength(last) < 2 || last[^1] is not ('.' or '!' or '?')) return false;
+        foreach (var raw in words)
+        {
+            var word = raw.Trim(WordEdge);
+            if (word.Length > 0 && word.EnumerateRunes().All(Rune.IsLetter) && PythonStr.StrIsLower(word)
+                && !NameConnectives.Contains(word)) return true;
+        }
+        return false;
+    }
+
+    private static string CollapseSpace(string s) => string.Join(' ', PythonStr.Split(s));
+
+    /// <summary>
+    /// <c>_is_signature_tail</c>: whether what follows a sign-off marker still reads like a signature block: at
+    /// most <see cref="SignatureTailLines"/> non-blank lines, none wider than <see cref="SignatureTailWidth"/>
+    /// code points and none a sentence. A disclaimer footer does not count, and because
+    /// <see cref="StripDisclaimer"/> joins what it keeps into one line, the tail is read line by line.
+    /// </summary>
+    private static bool IsSignatureTail(List<string> rest)
+    {
+        var tail = new List<string>();
+        foreach (var paragraph in ParagraphBreak().Split(string.Join('\n', rest)))
+        {
+            var lines = paragraph.Split('\n').Select(PythonStr.Strip).Where(l => l.Length > 0).ToList();
+            if (Disclaimer().Hit(paragraph))
+            {
+                var kept = CollapseSpace(StripDisclaimer(paragraph));
+                lines = lines.Where(l => kept.Contains(CollapseSpace(l), StringComparison.Ordinal)).ToList();
+            }
+            tail.AddRange(lines);
+        }
+        return tail.Count <= SignatureTailLines
+            && !tail.Any(l => CodePointLength(l) > SignatureTailWidth
+                || (IsProseLine(l) && !SignatureSentFromMobile().Hit(l)));
     }
 
     private static bool IsEnglishSignoff(string line)

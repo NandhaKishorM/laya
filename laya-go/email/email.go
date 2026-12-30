@@ -87,8 +87,8 @@ func CleanBody(body string, maxChars int) string {
 	start := max(1, min(int(float64(len(lines))*0.6), len(lines)-8))
 	for i := start; i < len(lines); i++ {
 		width := widthStripped(lines[i])
-		if (width <= 40 && isSignature(lines[i], views[i])) ||
-			(width <= 60 && deviceFooter.MatchString(views[i])) {
+		if ((width <= 40 && isSignature(lines[i], views[i])) ||
+			(width <= 60 && deviceFooter.MatchString(views[i]))) && isSignatureTail(lines[i+1:]) {
 			cut = i
 			break
 		}
@@ -115,6 +115,80 @@ func CleanBody(body string, maxChars int) string {
 	}
 	out = collapseSpaces(out)
 	return string(cutRunes(out, int64(maxChars)))
+}
+
+// Limits of what still reads as a signature block after a sign-off marker (laya/email.py).
+const (
+	signatureTailLines = 10
+	signatureTailWidth = 60
+)
+
+// nameConnectives are the lowercase words a title may hold without reading as prose.
+var nameConnectives = map[string]bool{
+	"of": true, "and": true, "the": true, "for": true, "de": true, "da": true, "do": true, "das": true,
+	"dos": true, "del": true, "la": true, "el": true, "von": true, "van": true, "der": true, "du": true,
+	"et": true, "y": true, "e": true,
+}
+
+const wordEdge = ".,;:!?\"'()[]"
+
+// proseEnd is _PROSE_END: three or more words ending in sentence punctuation.
+var proseEnd = compile(`^` + ns + `+(?:` + sp + `+` + ns + `+){2,}[.!?]$`)
+
+// isProseLine is _is_prose_line: a sentence with at least one lowercase word that is not a connective.
+func isProseLine(line []rune) bool {
+	if !proseEnd.MatchString(viewOf(line)) {
+		return false
+	}
+	for _, word := range unicodedata.Fields(string(line)) {
+		word = strings.Trim(word, wordEdge)
+		if unicodedata.IsAlphaString(word) && unicodedata.IsLowerString(word) && !nameConnectives[word] {
+			return true
+		}
+	}
+	return false
+}
+
+// isSignatureTail is _is_signature_tail: whether what follows a sign-off marker still reads like a
+// signature block (a few short lines, none a sentence). A disclaimer footer does not count, and
+// since stripDisclaimer joins what it keeps into one line the tail is read line by line.
+func isSignatureTail(rest [][]rune) bool {
+	var joined []rune
+	for i, line := range rest {
+		if i > 0 {
+			joined = append(joined, '\n')
+		}
+		joined = append(joined, line...)
+	}
+	var tail [][]rune
+	for _, paragraph := range splitOn(joined, blankLine.FindAllStringIndex(viewOf(joined), -1)) {
+		var lines [][]rune
+		for _, ln := range splitRunes(paragraph, '\n') {
+			if ln = trimSpace(ln); len(ln) > 0 {
+				lines = append(lines, ln)
+			}
+		}
+		if isDisclaimer(paragraph) {
+			kept := strings.Join(unicodedata.Fields(string(stripDisclaimer(paragraph))), " ")
+			var left [][]rune
+			for _, ln := range lines {
+				if strings.Contains(kept, strings.Join(unicodedata.Fields(string(ln)), " ")) {
+					left = append(left, ln)
+				}
+			}
+			lines = left
+		}
+		tail = append(tail, lines...)
+	}
+	if len(tail) > signatureTailLines {
+		return false
+	}
+	for _, ln := range tail {
+		if len(ln) > signatureTailWidth || (isProseLine(ln) && !deviceFooter.MatchString(viewOf(ln))) {
+			return false
+		}
+	}
+	return true
 }
 
 func matchesQuoteHeader(view string) bool {

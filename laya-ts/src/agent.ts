@@ -1131,6 +1131,8 @@ export class Agent extends HookRegistry {
       dir = bundle.dir;
       revision = bundle.revision;
       provider = await createWebProvider(dir, {
+        signal: opts?.signal,
+        onProgress: opts?.onProgress,
         numThreads: opts?.numThreads,
         expectedSha256: opts?.expectedSha256,
       });

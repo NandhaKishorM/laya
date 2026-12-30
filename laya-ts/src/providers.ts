@@ -721,13 +721,14 @@ export async function createNodeProvider(
 }
 
 /** Best-effort fetch of a `<model>.data` sidecar; null when the model is single-file. */
-async function fetchSidecar(url: string): Promise<{ path: string; data: Uint8Array } | null> {
+async function fetchSidecar(url: string, signal?: AbortSignal | null): Promise<{ path: string; data: Uint8Array } | null> {
   const name = `${url.split("/").pop()}.data`;
   const sidecarUrl = `${trimSlashes(url).split("/").slice(0, -1).join("/")}/${name}`;
   try {
-    const buf = await fetchArrayBuffer(sidecarUrl);
+    const buf = await fetchArrayBuffer(sidecarUrl, { signal });
     return { path: name, data: new Uint8Array(buf) };
-  } catch {
+  } catch (e) {
+    rethrowAbort(e, signal);
     return null;
   }
 }
@@ -736,6 +737,7 @@ export async function createWebProvider(
   modelUrl: string,
   opts?: ProviderOptions,
 ): Promise<SessionProvider> {
+  opts?.signal?.throwIfAborted();
   const expectedSha256 = effectiveDigests(opts?.expectedSha256);
   const spec = "onnxruntime-" + "web";
   const ort: any = await import(/* @vite-ignore */ spec);
@@ -747,7 +749,7 @@ export async function createWebProvider(
   // Nothing pin-worthy is retained: after each create, buffers are droppable.
   const readEncoderParts = async (signal?: AbortSignal | null) => {
     const buf = await fetchArrayBuffer(encUrl, { signal: signal ?? undefined });
-    const sidecar = await fetchSidecar(encUrl);
+    const sidecar = await fetchSidecar(encUrl, signal);
     return { buf, extra: sidecar ? { externalData: [sidecar] } : {} };
   };
   let encBuf: ArrayBuffer;
@@ -755,7 +757,7 @@ export async function createWebProvider(
   try {
     ({ buf: encBuf, extra: encExtra } = await readEncoderParts(opts?.signal));
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw e;
+    rethrowAbort(e, opts?.signal);
     throw new Error(`Incompatible model: 'encoder.onnx' not found (expected ${encUrl}).`);
   }
   opts?.onProgress?.(1, 2, "encoder.onnx");
@@ -763,7 +765,7 @@ export async function createWebProvider(
   try {
     headBuf = await fetchArrayBuffer(headUrl, { signal: opts?.signal ?? undefined });
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw e;
+    rethrowAbort(e, opts?.signal);
     throw new Error(`Incompatible model: 'head.onnx' not found (expected ${headUrl}).`);
   }
   opts?.onProgress?.(2, 2, "head.onnx");
@@ -774,7 +776,7 @@ export async function createWebProvider(
   }
   // Split ONNX references its weights relatively ("encoder.onnx.data"); buffered
   // sessions have no filesystem, so mount the sidecar via externalData.
-  const headSidecar = await fetchSidecar(headUrl);
+  const headSidecar = await fetchSidecar(headUrl, opts?.signal);
   const headExtra = headSidecar ? { externalData: [headSidecar] } : {};
   let enc: any;
   try {

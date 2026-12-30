@@ -5400,6 +5400,321 @@
     }
   },
   {
+    "label": "p0414/card_delivered",
+    "state": "Why hasn't my card been delivered?",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/parcel_arrived",
+    "state": "Why hasn't my parcel arrived",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/account_locked",
+    "state": "How could my account get locked",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/refund_appear",
+    "state": "Where should my refund appear",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/ticket_yesterday",
+    "state": "Who handled my ticket yesterday",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/transfer_through",
+    "state": "Why didn't my transfer go through",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/havent_answered",
+    "state": "They haven't answered my message",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/many_people_app",
+    "state": "Many people said my app crashes after login",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/every_payment",
+    "state": "Every payment fails because my card expired",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/doesnt_subscription",
+    "state": "Doesn't my subscription include storage",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/isnt_charging",
+    "state": "Why isn't my phone charging",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/those_refunds",
+    "state": "Those refunds never reached my account",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/dont_cancel",
+    "state": "Dont cancel my order",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/doesnt_pin",
+    "state": "Why doesnt my pin work",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
+    "label": "p0414/german_with_why",
+    "state": "Ich habe keine ahnung why",
+    "analyse": {
+      "script": "latin",
+      "script_profile": {
+        "latin": 1.0
+      },
+      "language": "en",
+      "is_english": true,
+      "language_undecided": false,
+      "diacritic_rate": 0.0,
+      "non_latin_fraction": 0.0,
+      "mixed_segment": null,
+      "diagnostic": {
+        "stage": "whole_state",
+        "reason": "language_evidence",
+        "source": null
+      }
+    }
+  },
+  {
     "label": "explain/no_letters",
     "state": "12345 6789",
     "analyse": {

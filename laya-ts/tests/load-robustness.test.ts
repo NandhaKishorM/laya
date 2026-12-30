@@ -77,6 +77,78 @@ describe("web provider downloads", () => {
 });
 
 describe("load abort semantics", () => {
+  it("cancels a pending retry delay and preserves the caller's reason", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = new AbortController();
+      const fetchMock = vi.fn(async () => jsonResponse({}, false, 503));
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = loadWebBundle("https://example.com/m", { signal: c.signal });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      const reason = new Error("no longer needed");
+      const rejected = expect(pending).rejects.toBe(reason);
+      c.abort(reason);
+      const timers = vi.getTimerCount();
+      await vi.runAllTimersAsync();
+      await rejected;
+      expect(timers).toBe(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not substitute a warm cache entry for a cancelled request", async () => {
+    const c = new AbortController();
+    const match = vi.fn(async () => jsonResponse({}));
+    vi.stubGlobal("caches", { open: async () => ({ match }) });
+    const fetchMock = vi.fn(async () => {
+      c.abort();
+      throw c.signal.reason;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(loadWebBundle("https://example.com/m", { signal: c.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks for cancellation while reading an offline response", async () => {
+    const c = new AbortController();
+    const reason = new Error("left the page");
+    const hit = {
+      arrayBuffer: async () => {
+        c.abort(reason);
+        return jsonResponse({}).arrayBuffer();
+      },
+    };
+    vi.stubGlobal("caches", { open: async () => ({ match: async () => hit }) });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({}, false, 404)));
+    await expect(loadWebBundle("https://example.com/m", { signal: c.signal })).rejects.toBe(reason);
+  });
+
+  it("still uses a warm cache on HTTP failure", async () => {
+    const hit = { max_len: 512 };
+    vi.stubGlobal("caches", { open: async () => ({ match: async () => jsonResponse(hit) }) });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({}, false, 404)));
+    const bundle = await loadWebBundle("https://example.com/m");
+    expect(bundle.cfg).toEqual(hit);
+    expect(bundle.tokenizerJson).toEqual(hit);
+  });
+
+  it("does not probe another tokenizer layout or report success after abort", async () => {
+    const progress = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockRejectedValueOnce(new DOMException("cancelled", "AbortError"))
+      .mockResolvedValueOnce(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(loadWebBundle("https://example.com/m", { onProgress: progress }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenCalledTimes(1);
+  });
+
   it("aborted signal surfaces AbortError, not Incompatible model", async () => {
     const c = new AbortController();
     c.abort();

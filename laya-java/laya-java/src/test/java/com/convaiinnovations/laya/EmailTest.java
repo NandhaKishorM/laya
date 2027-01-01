@@ -322,7 +322,12 @@ final class EmailTest {
         // Quantifier bounds are stripped first: `[^.]{0,60}` is not a digit literal, and a check
         // that did not strip them could not see `covid19` either, because every digit there is
         // next to another one.
+        // So is the whitespace class, whose digits are in its backslash-u escapes; it is asked
+        // directly that it does not take a '0'.
+        String whitespace = (String) patternField("S");
+        assertFalse(Pattern.compile(whitespace).matcher("0").find(), "the whitespace class takes a '0'");
         String disclaimer = ((Pattern) patternField("DISCLAIMER")).pattern()
+                .replace(whitespace, "")
                 .replaceAll("\\{\\d+(,\\d+)?\\}", "");
         assertFalse(disclaimer.matches(".*\\d.*"),
                 "a digit became a literal in DISCLAIMER; '0' is no longer a safe substitute");
@@ -360,7 +365,7 @@ final class EmailTest {
             {"recib", "Usted ha recibido este mensaje por error."},
             {"avez re[\u00e7c]u", "Vous avez recu ce message par erreur."},
             {"exclusi", "Usage exclusif du destinataire."},
-            {"[\u00fau]nicamente", "Unicamente ao destinatario desta mensagem."},
+            {"[\u00fau]nicamente", "Destinado unicamente ao destinatario desta mensagem."},
             {"uniquement", "Reserve uniquement au destinataire."},
         };
         List<String> alternatives = List.of(hint.pattern().split("\\|"));

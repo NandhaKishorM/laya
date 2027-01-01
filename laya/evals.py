@@ -355,6 +355,13 @@ def questions_fingerprint(dataset: "Dataset") -> str:
                       "instructions": _as_tokenized_instructions(body),
                       "labels": body.get("labels"),
                       "criteria": body.get("criteria")}
+            criteria = body.get("criteria")
+            if body.get("type") == "choice" and isinstance(criteria, dict) and any(
+                    not isinstance(key, str) for key in criteria):
+                # JSON object keys turn 1 into "1", but the runner returns the original key.
+                # Use ordered pairs only here so ordinary JSON questions keep their old digest.
+                hashed["criteria_items"] = list(criteria.items())
+                del hashed["criteria"]
             if "option_order" in body:
                 schemas.add(_canonical(dict(hashed, option_order=body["option_order"])))
             else:

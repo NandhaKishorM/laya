@@ -1072,6 +1072,20 @@ _BATCH_STATES = "states"
 _BATCH_REQUESTS = "requests"
 
 
+def _chunk_signature(questions: Dict[str, Any], folded: bool) -> tuple:
+    # JSON turns the choice key 1 into "1", and sorting a mix of the two raises.
+    # Keep the original order and key types for Python-only schemas. Ordinary
+    # string keys still use the per-runner ordering rule below.
+    keys = []
+    for qid, question in questions.items():
+        criteria = question.get("criteria") if isinstance(question, dict) else None
+        labels = tuple(map(type, criteria)) if isinstance(criteria, dict) else ()
+        keys.append((type(qid), labels))
+    if any(qid is not str or any(t is not str for t in labels) for qid, labels in keys):
+        return _canonical(questions), tuple(keys)
+    return json.dumps(dict(sorted(questions.items())), sort_keys=folded, default=str), ()
+
+
 def _batch_form(runner: Any) -> Optional[str]:
     """Return which batch call `runner` accepts, or ``None`` to score it one ``predict`` at a time.
 
@@ -1298,9 +1312,7 @@ def evaluate(runner: Any, dataset: Dataset, evaluators: Optional[Sequence[Evalua
     # and never correctness, because each request carries its own `questions`. A list-valued
     # `criteria` is positional on both paths, and `sort_keys` leaves lists alone.
     folded = batch_form == _BATCH_REQUESTS
-    chunk_signatures = [json.dumps(dict(sorted((example.questions or {}).items())),
-                                   sort_keys=folded, default=str)
-                        for example in examples]
+    chunk_signatures = [_chunk_signature(example.questions or {}, folded) for example in examples]
     # The chunk shape travels with the calls that have one: a chunk of a single example is a plain
     # `predict`, which has no batch to reorder, and an off control is not sent at all.
     shape = ({"sort_by_length": True}

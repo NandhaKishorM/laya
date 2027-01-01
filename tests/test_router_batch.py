@@ -282,6 +282,32 @@ def test_equal_questions_with_different_option_order_score_separately(fake_agent
     assert orders == [["zulu", "alpha"], ["alpha", "zulu"]]
 
 
+def test_question_schema_keeps_the_json_signature_used_by_other_sdks():
+    from laya.router import _question_schema
+
+    questions = {"intent": {"type": "choice", "criteria": {"z": "sí", "a": "no"}}}
+    assert _question_schema(questions) == '{"intent": {"type": "choice", "criteria": {"z": "sí", "a": "no"}}}'
+
+
+def test_predict_batch_keeps_original_question_ids_and_choice_labels(fake_agent):
+    _, calls = fake_agent
+    router = Router(vega=False)
+
+    def item(state, qid, label):
+        question = {"type": "choice", "instructions": "Which?", "criteria": {label: "first", "other": "second"}}
+        return request(state, questions={qid: question}, model="english")
+
+    items = [item("a", 1, 1), item("b", "1", 1), item("c", 1, "1"), item("d", 1, 1)]
+    results = router.predict_batch(items)
+
+    assert [r["answers"]["seen"] for r in results] == ["a", "b", "c", "d"]
+    assert [(states, questions) for _, states, questions, _ in calls] == [
+        (["a", "d"], items[0]["questions"]),
+        (["b"], items[1]["questions"]),
+        (["c"], items[2]["questions"]),
+    ]
+
+
 def _lang_recording_router(monkeypatch, lang_temperatures):
     """A Router over a fake agent that records the `lang` each batch call received."""
     import laya.agent

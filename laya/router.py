@@ -250,6 +250,21 @@ def _question_schema(questions: Dict[str, Any]) -> str:
     return json.dumps(questions, sort_keys=False, ensure_ascii=False, default=str)
 
 
+def _question_key_types(questions: Dict[str, Any]) -> tuple:
+    """Keep Python types local to batching. Other SDKs record _question_schema as a JSON string."""
+    if not isinstance(questions, dict):
+        return ()
+    key_types = []
+    for qid, question in questions.items():
+        labels = ()
+        if isinstance(question, dict) and question.get("type") == "choice":
+            criteria = question.get("criteria")
+            if isinstance(criteria, (dict, list)):
+                labels = tuple(map(type, criteria))
+        key_types.append((type(qid), labels))
+    return tuple(key_types)
+
+
 # Subtags that mean "the English checkpoint can read this". Routing needs one bit -- is this
 # English Latin text, or something the English checkpoint cannot read -- not a language id, so
 # every other code that names a language resolves to the multilingual checkpoint.
@@ -2140,7 +2155,9 @@ class Router(HookRegistry):
                     if ctx.questions is last_questions:
                         schema = last_schema
                     else:
-                        schema = _question_schema(ctx.questions)
+                        # JSON object keys collapse 1 and "1", but the decoder returns the original
+                        # question ids and labels from the first request in the group.
+                        schema = (_question_schema(ctx.questions), _question_key_types(ctx.questions))
                         last_questions = ctx.questions
                         last_schema = schema
                     for group in question_groups:

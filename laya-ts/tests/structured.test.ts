@@ -740,6 +740,14 @@ describe("structured/decideBatch", () => {
     expect((results[0].answers.urgency as any).low_confidence).toBe(true);
   });
 
+  it("forwards a canonical threshold only when a gate is configured", async () => {
+    const runner = fakeBatchRunner([ANSWERS]);
+    await decideBatch(runner, ["s"], SCHEMA);
+    await decideBatch(runner, ["s"], SCHEMA, { minConfidence: null });
+    await decideBatch(runner, ["s"], SCHEMA, { minConfidence: 0, min_confidence: 0.9 });
+    expect(runner.calls.map((call) => call.opts)).toStrictEqual([{}, {}, { minConfidence: 0 }]);
+  });
+
   it("handles empty states array cleanly", async () => {
     const runner = fakeBatchRunner([ANSWERS]);
     const results = await decideBatch(runner, [], SCHEMA);
@@ -856,6 +864,24 @@ describe("structured/decideBatch Router hook forwarding", () => {
 
   const routerWithAgent = () =>
     new Router({ default: "english", loader: () => new Agent({ provider: provider() } as any) } as any);
+
+  it.each(["Agent", "Router"])("gates before %s end hooks and rechecks their edits", async (kind) => {
+    const runner = kind === "Router" ? routerWithAgent() : new Agent({ provider: provider() } as any);
+    const schema = { type: "object", properties: { team: { enum: ["billing", "support"] } } };
+    const seen: unknown[] = [];
+    const [result] = await decideBatch(runner, ["s"], schema, {
+      min_confidence: { "choice:2": 0.99 },
+      returnDetails: true,
+      onPredictEnd(ctx: any) {
+        const answer = ctx.results[0].answers.team;
+        seen.push([answer.low_confidence, answer.abstention, answer.abstention_threshold]);
+        answer.answer_confidence = 1;
+      },
+    });
+    expect(seen).toEqual([[true, "abstained", 0.99]]);
+    expect(result.answers.team).toMatchObject({ abstention: "passed", abstention_threshold: 0.99 });
+    expect(result.values.team).toBe("billing");
+  });
 
   it("fires per-call hooks through decide() and decideBatch() on a Router", async () => {
     const fired: string[] = [];

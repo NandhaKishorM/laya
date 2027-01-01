@@ -613,6 +613,10 @@ export async function decideBatch(
 
   const mcOpt = minConfidence ?? min_confidence;
   const mc = mcOpt !== undefined && mcOpt !== null ? checkMinConfidence(mcOpt) : null;
+  // As in decide, let end hooks see the gate and reapply it below if a hook rewrites answers.
+  if (mc !== null) {
+    predictOpts.minConfidence = mc;
+  }
 
   let fields: PlannedField[] | null = null;
   let qs = questions;

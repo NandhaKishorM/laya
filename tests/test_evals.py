@@ -3321,6 +3321,40 @@ def test_questions_fingerprint_keeps_criteria_order():
         evals.questions_fingerprint(with_criteria({"b": "beta", "a": "alpha"}))
 
 
+def test_report_comparison_preserves_choice_key_types():
+    class PickFirst:
+        def predict(self, state, questions, model=None):
+            label = next(iter(questions["pick"]["criteria"]))
+            return {"answers": {"pick": choice_answer(label)}}
+
+    def report(criteria):
+        q = {"pick": {"type": "choice", "instructions": "Pick one", "criteria": criteria}}
+        return evaluate(PickFirst(), Dataset([Example("Billing", q, {"pick": "1"})]), [ChoiceAccuracy()])
+
+    # Both have the correct answer "1" as an option, but only the second runner output is a string.
+    numeric = report({1: "Billing", "1": "Help"})
+    text = report({"1": "Billing", 1: "Help"})
+    assert numeric.overall["choice_accuracy"] == 0.0
+    assert text.overall["choice_accuracy"] == 1.0
+    ok, reasons = text.comparable_to(numeric.to_json())
+    assert not ok and "questions_sha256" in reasons[0]
+    assert numeric.comparable_to(numeric.to_json())[0]
+
+    # Keep the digest recorded by older versions for a regular JSON question.
+    plain = report({"1": "Billing", "2": "Help"})
+    assert plain.config["questions_sha256"] == "27e79f6d16c7f5edcc2ee3d1833a4008f64b298ffa5313f0b345aa5a9e196066"
+
+
+@pytest.mark.parametrize("key", [1, 1.5, False])
+def test_questions_fingerprint_distinguishes_a_json_round_trip_of_choice_keys(key):
+    def fingerprint(criteria):
+        q = {"pick": {"type": "choice", "instructions": "Pick one", "criteria": criteria}}
+        return evals.questions_fingerprint(Dataset([Example("s", q, {"pick": "other"})]))
+
+    original = {key: "Billing", "other": "Help"}
+    assert fingerprint(original) != fingerprint(json.loads(json.dumps(original)))
+
+
 def test_questions_fingerprint_covers_option_order():
     """`option_order` moves what the model reads and re-maps the answer, so it is a fifth field.
 

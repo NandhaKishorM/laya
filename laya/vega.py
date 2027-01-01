@@ -1360,7 +1360,8 @@ class Router:
         if lang is not None:
             english = str(lang).lower() in ("en", "eng", "english")
         else:
-            english = bool(is_english(text))
+            # `text` lets English keys and notes outvote a message; `state` is read value by value.
+            english = is_english(text) and (text is state or is_english(state))
         if not english:
             return "vega", "non-English or non-Latin text; the universal reader is multilingual"
         if self.prefer_vega_when_fitted and questions:

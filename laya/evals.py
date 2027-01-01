@@ -837,6 +837,23 @@ def _answered_model(result: Any) -> Optional[Any]:
     return result.get("model")
 
 
+def _label_warnings(cases: Sequence[Dict[str, Any]]) -> Iterable[str]:
+    """Count only answers of the matching type, and only metrics the caller ran."""
+    for kind, metric, expected in (("choice", ChoiceAccuracy.name, "a string"),
+                                   ("noul", NoulAccuracy.name, "true or false"),
+                                   ("score", ScoreMAE.name, "a number")):
+        total = scored = 0
+        for case in cases:
+            scores = case.get("scores") or {}
+            if metric in scores and (case.get("answer") or {}).get("type") == kind:
+                total += 1
+                if scores[metric] is not None:
+                    scored += 1
+        if scored < total:
+            yield ("%s scored %d of %d %s for %s answers. Each expected value should be %s."
+                   % (metric, scored, total, "label" if total == 1 else "labels", kind, expected))
+
+
 def _markdown_cell(value: Any) -> str:
     """One slice label, written as a Markdown table cell rather than as table syntax.
 
@@ -876,6 +893,8 @@ class EvalReport:
         lines = ["| metric | value |", "|---|---|"]
         for name in sorted(self.overall):
             lines.append("| %s | %.4f |" % (name, self.overall[name]))
+        for warning in _label_warnings(self.cases):
+            lines.extend(["", "**Warning** " + warning])
         for dimension in sorted(self.slices):
             lines.append("")
             lines.append("### by %s" % dimension)

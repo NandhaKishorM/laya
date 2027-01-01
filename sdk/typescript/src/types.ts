@@ -155,7 +155,8 @@ export interface LanguageDetection {
   mixed_segment: string | null;
 }
 export interface RouteDecision {
-  model: ModelName;
+  /** Includes custom registered names, not only built-in checkpoints. */
+  model: string;
   repo: string;
   reason: string;
   detection: LanguageDetection | null;
@@ -220,7 +221,7 @@ export interface BatchPrediction<Q extends Questions = Questions> {
  */
 export interface Health {
   status: 'ok';
-  loaded?: ModelName[];
+  loaded?: string[];
   device?: string;
 }
 

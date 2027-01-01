@@ -8,7 +8,8 @@ function expect(condition: unknown, field: string): asserts condition {
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const count = (value: unknown): value is number => Number.isInteger(value);
 const probability = (value: unknown) => number(value) && value >= 0 && value <= 1;
-const model = (value: unknown) => typeof value === 'string' && ['english', 'multilingual', 'typed-decisions'].includes(value);
+// Not limited to `ModelName`: a server can register its own checkpoints (`LAYA_EXTRA_MODELS`).
+const model = (value: unknown) => typeof value === 'string';
 
 export function validateRouteSnapshot(value: unknown, explain: boolean): void {
   expect(isRecord(value), 'route snapshot');

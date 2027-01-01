@@ -20,11 +20,13 @@ from .calibrate import (
     apply_binning_map,
     apply_calibration_payload,
     MIN_BINNING_BUCKET_N,
+    MIN_TYPE_N,
     fit_binning_map,
     calibration_payload,
     fit_temperature_map,
 )
 from .common import (
+    QTYPE_NAMES,
     QTYPES,
     TEMP_MAX,
     TEMP_MIN,
@@ -2228,10 +2230,23 @@ class Agent(HookRegistry):
         `laya.calibrate.records_from_labeled` when you have labeled forwards; this method
         does not download weights or write `model.safetensors`. `seed` only affects the
         held-out ECE split when `compute_ece` is true. The checkpoint `cfg` is left as loaded.
+
+        A question type with fewer than `laya.calibrate.MIN_TYPE_N` records is not fitted, and
+        keeps this agent's current temperature and buckets. The returned map is what was installed.
         """
         result = fit_temperature_map(records, compute_ece=compute_ece, seed=seed)
+        for qt, name in QTYPE_NAMES.items():
+            seen = sum(n for key, n in result["n_by_bucket"].items() if key.startswith(name + ":"))
+            if seen >= MIN_TYPE_N:
+                continue
+            result["temperature"][qt] = self.temperature[qt]
+            result["temperature_by_options"].update(
+                (key, t) for key, t in self.temperature_by_options.items()
+                if key.startswith(name + ":"))
         # Already clamped inside the fitter; don't report that as a bad calibration file.
         _install_temperatures(self, result["temperature"], result["temperature_by_options"], warn=False)
+        result["temperature"] = list(self.temperature)
+        result["temperature_by_options"] = dict(self.temperature_by_options)
         return result
 
     def fit_binning(self, records, min_bucket_n: int = MIN_BINNING_BUCKET_N) -> Dict[str, Any]:

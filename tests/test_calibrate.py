@@ -1453,6 +1453,38 @@ check("seed/agent forwards the refusal", _res,
       "seed must be None or an integer in [0, 2**32-1], got 10.0")
 
 
+# A fit installs only the types it had the records to fit. The weights are unchanged, so a type the
+# records do not cover keeps the temperatures the agent already had, not the fitter's neutral 1.0.
+def _shipped_agent():
+    a = Agent.__new__(Agent)
+    a.temperature = [1.6, 1.25, 1.9]
+    a.temperature_by_options = {"choice:2": 1.4, "score:3-5": 1.3, "noul:2": 2.1}
+    return a
+
+
+_choice_only = [(0, [2.0, 0.0], [1.0, 0.0], 2), (0, [2.0, 0.0], [0.0, 1.0], 2)] * 5
+_partial = _shipped_agent()
+_got = _partial.fit_temperatures(_choice_only)
+check("partial/unfitted scalars kept", _partial.temperature[1:], [1.25, 1.9])
+check("partial/unfitted buckets kept, fitted type's dropped",
+      _partial.temperature_by_options, {"score:3-5": 1.3, "noul:2": 2.1})
+check_true("partial/fitted type replaced", _partial.temperature[0] != 1.6, _partial.temperature)
+check("partial/result is what was installed",
+      (_got["temperature"], _got["temperature_by_options"]),
+      (_partial.temperature, _partial.temperature_by_options))
+
+_wild = _shipped_agent()
+_wild.temperature = [1.6, 9.0, 0.1]
+_got = _wild.fit_temperatures(_choice_only)
+check("partial/a kept temperature is reported as clamped and installed",
+      (_got["temperature"][1:], _wild.temperature[1:]), ([5.0, 0.5], [5.0, 0.5]))
+
+_short = _shipped_agent()
+_short.fit_temperatures(_choice_only[:9])
+check("partial/below the type floor changes nothing",
+      (_short.temperature, _short.temperature_by_options),
+      ([1.6, 1.25, 1.9], {"choice:2": 1.4, "score:3-5": 1.3, "noul:2": 2.1}))
+
 print("\n%d passed, %d failed" % (len(PASS), len(FAIL)))
 for f in FAIL:
     print("  FAIL " + f)

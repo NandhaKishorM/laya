@@ -72,8 +72,10 @@ export class Laya {
 
   async predict<const Q extends Questions>(state: State, questions: Q, options: PredictOptions = {}): Promise<Prediction<Q>> {
     validateQuestions(questions);
-    const result = await this.request<Prediction<Q>>('/v1/systemone', this.body(state, questions, options), options);
-    validatePrediction(result, questions);
+    const serialized = this.body(state, questions, options);
+    const { questions: sentQuestions } = JSON.parse(serialized) as { questions: Questions };
+    const result = await this.request<Prediction<Q>>('/v1/systemone', serialized, options);
+    validatePrediction(result, sentQuestions);
     return result;
   }
 

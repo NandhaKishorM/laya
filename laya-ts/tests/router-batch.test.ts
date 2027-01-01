@@ -175,6 +175,60 @@ describe("Router.routeBatch / predictBatch", () => {
     expect(calls[1][2]).toEqual(q2);
   });
 
+  it("serializes a shared question set once, after start hooks and only for this batch", async () => {
+    const { router, calls } = makeRouter();
+    const shared = { intent: { type: "noul", instructions: "Relevant?" } };
+    const serialize = vi.fn(() => ({ intent: shared.intent }));
+    Object.defineProperty(shared, "toJSON", { value: serialize });
+    const items = ["one", "two", "three"].map((state) => req(state, { model: "english" }));
+
+    const options = {
+      onPredictStart(ctx: PredictContext) {
+        ctx.questions = shared;
+        if (ctx.states[0] === "two") ctx.maxLen = 128;
+      },
+    };
+    await router.predictBatch(items, null, options);
+    expect(serialize).toHaveBeenCalledTimes(1);
+    expect(calls.map((c) => c[1])).toEqual([["one", "three"], ["two"]]);
+
+    shared.intent.instructions = "Urgent?";
+    await router.predictBatch(items, null, options);
+    expect(serialize).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps first-seen group order across interleaved budgets, languages and schemas", async () => {
+    const { router, calls } = makeRouter();
+    const agent = await router.load("english");
+    Object.assign(agent as object, { langTemperatures: { en: {}, fr: {} } });
+    const item = (name: string, opts: Record<string, unknown> = {}) =>
+      req(name, { model: "english", lang: "en", ...opts });
+    const items = [
+      item("first"),
+      item("other budget", { maxLen: 128 }),
+      item("other language", { lang: "fr" }),
+      item("other schema", { questions: { risk: { type: "noul", instructions: "Risky?" } } }),
+      item("other head", { maxLen: 128, headMaxLen: 16 }),
+      item("equal copy", { questions: { intent: { ...Q.intent } } }),
+      item("hook budget"),
+      item("cached"),
+    ];
+    const results = await router.predictBatch(items, 2, {
+      onPredictStart(ctx) {
+        if (ctx.states[0] === "hook budget") ctx.maxLen = 128;
+        if (ctx.states[0] === "cached") ctx.skip([{ answers: { seen: "cached" } }]);
+      },
+    });
+    expect(calls.map((c) => c[1])).toEqual([
+      ["first", "equal copy"],
+      ["other budget", "hook budget"],
+      ["other language"],
+      ["other schema"],
+      ["other head"],
+    ]);
+    expect(results.map((r) => r.answers.seen)).toEqual(items.map((r) => r.state));
+  });
+
   it("routeBatch forwards per-request langGuess overrides", () => {
     const { router, built } = makeRouter();
     const decisions = router.routeBatch([
@@ -679,6 +733,16 @@ describe("Router.routeBatch / predictBatch", () => {
       [["absent", "null"], { batchSize: null }],
       [["zero"], { batchSize: null, maxLen: 0, headMaxLen: 0 }],
     ]);
+  });
+
+  it("does not merge invalid NaN budgets when a custom agent accepts them", async () => {
+    const { router, calls } = makeRouter();
+    await router.predictBatch([
+      req("first", { model: "english", maxLen: NaN }),
+      req("second", { model: "english", maxLen: NaN }),
+      req("default", { model: "english" }),
+    ]);
+    expect(calls.map((c) => c[1])).toEqual([["first"], ["second"], ["default"]]);
   });
 
   it("raises when the agent returns the wrong number of results", async () => {

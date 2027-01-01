@@ -341,6 +341,18 @@ function questionSchema(questions: Record<string, unknown>): string {
   );
 }
 
+// Index the grouping dimensions separately: no separators to escape in a language or schema,
+// and an omitted budget stays distinct from zero. Keep the old === comparison for NaN.
+function groupIndex<K, T, V>(index: Map<K, Map<T, V>>, key: K): Map<T, V> {
+  if (Number.isNaN(key)) return new Map();
+  let child = index.get(key);
+  if (!child) {
+    child = new Map();
+    index.set(key, child);
+  }
+  return child;
+}
+
 /** Turn `LAYA_SHA256_DIGESTS` into per-checkpoint digest maps when it names models. */
 export function digestsFromEnv(
   models: Record<string, unknown>,
@@ -1467,14 +1479,19 @@ export class Router extends HookRegistry {
         // unused, and adding it to the group key would split a group that shares one forward
         // pass today.
         const hasLangOverrides = Object.keys(agent.langTemperatures ?? {}).length > 0;
-        const questionGroups: {
+        type QuestionGroup = {
           questions: Record<string, unknown>;
-          schema: string;
           maxLen: number | null;
           headMaxLen: number | null;
           lang: string | null;
           items: [number, PredictContext][];
-        }[] = [];
+        };
+        // The index finds a group, but the array keeps first-seen order across all its keys.
+        type ByLanguage = Map<string | null, Map<string, QuestionGroup>>;
+        const byBudget = new Map<number | null, Map<number | null, ByLanguage>>();
+        const questionGroups: QuestionGroup[] = [];
+        let lastQuestions: Record<string, unknown> | undefined;
+        let schema = "";
         for (let s = 0; s < indices.length; s++) {
           const i = indices[s];
           const ctx = started[s];
@@ -1493,25 +1510,28 @@ export class Router extends HookRegistry {
           const detectedLang = decisions[i].detection?.language ?? null;
           const effectiveLang = requests[i].lang ?? detectedLang;
           const langKey = hasLangOverrides ? effectiveLang : null;
-          const schema = questionSchema(ctx.questions);
-          const found = questionGroups.find(
-            (g) =>
-              g.schema === schema &&
-              g.maxLen === ctx.maxLen &&
-              g.headMaxLen === ctx.headMaxLen &&
-              g.lang === langKey,
-          );
-          if (found) found.items.push([i, ctx]);
-          else {
-            questionGroups.push({
+          // All start hooks have run. Like Python, reuse the previous signature only for
+          // the same questions object, never across calls or checkpoint groups.
+          if (ctx.questions !== lastQuestions) {
+            schema = questionSchema(ctx.questions);
+            lastQuestions = ctx.questions;
+          }
+          const byHead = groupIndex(byBudget, ctx.maxLen);
+          const byLanguage = groupIndex(byHead, ctx.headMaxLen);
+          const bySchema = groupIndex(byLanguage, langKey);
+          let group = bySchema.get(schema);
+          if (!group) {
+            group = {
               questions: ctx.questions,
-              schema,
               maxLen: ctx.maxLen,
               headMaxLen: ctx.headMaxLen,
               lang: langKey,
-              items: [[i, ctx]],
-            });
+              items: [],
+            };
+            bySchema.set(schema, group);
+            questionGroups.push(group);
           }
+          group.items.push([i, ctx]);
         }
 
         for (const group of questionGroups) {

@@ -44,7 +44,7 @@ test('health accepts the liveness-only answer a locked-down server gives an anon
   assert.deepEqual(await client.health(), { status: 'ok' });
 
   // the detail is still validated whenever the server does send it
-  const bad = new Laya({ fetch: async () => json({ status: 'ok', loaded: ['nope'], device: 'cpu' }) });
+  const bad = new Laya({ fetch: async () => json({ status: 'ok', loaded: [1], device: 'cpu' }) });
   await assert.rejects(bad.health(), LayaResponseError);
   const badDevice = new Laya({ fetch: async () => json({ status: 'ok', device: 7 }) });
   await assert.rejects(badDevice.health(), LayaResponseError);
@@ -52,6 +52,17 @@ test('health accepts the liveness-only answer a locked-down server gives an anon
   for (const payload of [{}, { status: 'degraded' }]) {
     await assert.rejects(new Laya({ fetch: async () => json(payload) }).health(), LayaResponseError);
   }
+});
+
+test('answers from a checkpoint registered on the server are accepted', async () => {
+  // `LAYA_EXTRA_MODELS` and `Router.register` name checkpoints the built-in list does not have.
+  const routed = { ...prediction, routing: { ...route, model: 'support-v2', repo: '/models/support-v2' } };
+  const answer = (value) => new Laya({ fetch: async () => json(value) });
+  assert.equal((await answer(routed).predict('Hello', questions)).routing.model, 'support-v2');
+  const batch = { results: [routed], total_usage: { input_tokens: 10, output_tokens: 0 } };
+  assert.equal((await answer(batch).predictBatch(['Hello'], questions)).results[0].routing.model, 'support-v2');
+  const loaded = { status: 'ok', loaded: ['english', 'support-v2'], device: 'cpu' };
+  assert.deepEqual(await answer(loaded).health(), loaded);
 });
 
 test('Laya health uses GET and accepts the existing server response', async () => {

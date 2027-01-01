@@ -28,6 +28,9 @@ public static partial class LayaEmail
     [GeneratedRegex(@"^[\s\x1c-\x1f]*_{8,}[\s\x1c-\x1f]*$")]
     private static partial Regex QuoteHeaderUnderscores();
 
+    [GeneratedRegex(@"^[\s\x1c-\x1f]*Beg[iIıİ]n forwarded me[sSſ][sSſ]age:[\s\x1c-\x1f]*$", RegexOptions.IgnoreCase)]
+    private static partial Regex QuoteHeaderAppleForward();
+
     [GeneratedRegex(@"^[\s\x1c-\x1f]*(From:|De[\s\x1c-\x1f]*:)[\s\x1c-\x1f].*[@<]", RegexOptions.IgnoreCase)]
     private static partial Regex QuoteHeaderFromLine();
 
@@ -36,6 +39,10 @@ public static partial class LayaEmail
 
     [GeneratedRegex(@"^[\s\x1c-\x1f]*(Env[iIıİ]ad[oa]( em| el)?:[\s\x1c-\x1f]|Envoy[ée]( le)?[\s\x1c-\x1f]*:[\s\x1c-\x1f]|[sSſ]ent:[\s\x1c-\x1f]|(Data|Fecha|Date):[\s\x1c-\x1f].*\d{4})", RegexOptions.IgnoreCase)]
     private static partial Regex HeaderNext();
+
+    // A line of the header block itself (`Subject: ...`). Thunderbird writes it above `From:`.
+    [GeneratedRegex(@"^[\s\x1c-\x1f]*[^\s\x1c-\x1f:]{1,20}[\s\x1c-\x1f]*:")]
+    private static partial Regex HeaderField();
 
     [GeneratedRegex(@"^.{0,120}[^\s\x1c-\x1f]@[^\s\x1c-\x1f]+[\s\x1c-\x1f]+(wrote|e[sSſ]creveu|e[sSſ]cr[iIıİ]b[iIıİ][óo]|a [eé]cr[iIıİ]t)[\s\x1c-\x1f]*:[\s\x1c-\x1f]*$", RegexOptions.IgnoreCase)]
     private static partial Regex AttributionTail();
@@ -116,7 +123,7 @@ public static partial class LayaEmail
     private static readonly Regex[] QuoteHeaders =
     [
         QuoteHeaderOnWrote(), QuoteHeaderTranslated(), QuoteHeaderOriginalOrForwarded(),
-        QuoteHeaderTranslatedMessage(), QuoteHeaderUnderscores(), QuoteHeaderFromLine(),
+        QuoteHeaderTranslatedMessage(), QuoteHeaderUnderscores(), QuoteHeaderFromLine(), QuoteHeaderAppleForward(),
     ];
 
     private static readonly Regex[] SignatureMarkers =
@@ -139,18 +146,32 @@ public static partial class LayaEmail
 
         var lines = new List<string>();
         var source = text.Split('\n');
+        // A header cuts only below text of its own. A forward, or a reply written under the quote,
+        // opens with the header, and there the message is what follows it.
+        bool ownText = false, inHeader = false;
         for (var i = 0; i < source.Length; i++)
         {
             var line = source[i];
-            if (lines.Count > 0 && Array.Exists(QuoteHeaders, p => p.Hit(line))) break;
-            if (lines.Count > 0 && HeaderFromName().Hit(line) && i + 1 < source.Length
-                && HeaderNext().Hit(source[i + 1])) break;
-            if (lines.Count > 0 && AttributionTail().Hit(line))
+            var following = i + 1 < source.Length ? source[i + 1] : string.Empty;
+            var header = Array.Exists(QuoteHeaders, p => p.Hit(line))
+                || (HeaderFromName().Hit(line) && HeaderNext().Hit(following));
+            var tail = !header && AttributionTail().Hit(line);
+            // the head of a wrapped attribution, not a sentence above a whole one
+            var head = !ownText && AttributionHead().Hit(line) && AttributionTail().Hit(following)
+                && !Array.Exists(QuoteHeaders, p => p.Hit(following));
+            if (header || tail || head)
             {
-                if (AttributionHead().Hit(lines[^1])) lines.RemoveAt(lines.Count - 1);
-                break;
+                if (ownText)
+                {
+                    if (tail && AttributionHead().Hit(lines[^1])) lines.RemoveAt(lines.Count - 1);
+                    break;
+                }
+                inHeader = true;
             }
-            if (PythonStr.LStrip(line).StartsWith('>')) continue;
+            else if (PythonStr.LStrip(line).StartsWith('>')) continue;
+            else if (PythonStr.Strip(line).Length == 0) inHeader = false;
+            else if (!(inHeader && HeaderField().Hit(line)))
+                ownText = true;
             lines.Add(PythonStr.RStrip(line));
         }
 

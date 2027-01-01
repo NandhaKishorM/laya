@@ -65,6 +65,37 @@ def check_true(name, cond, detail=""):
 
 DISCLAIMER = "This email is confidential and intended solely for the named addressee."
 
+# --------------------------------------------------------------- a header with nothing above it
+# A forwarded message, or a reply written under the quote, opens with the quote header. Cutting
+# there left an empty body, or only the header line, and the request below it was gone.
+FORWARDED = "From: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\nTo: <help@y.com>\n\n"
+REQUEST = "I was charged twice. Please refund one."
+for _name, _above in (
+    ("gmail", "---------- Forwarded message ---------\n" + FORWARDED),
+    ("gmail after blank lines", "\n\n---------- Forwarded message ---------\n" + FORWARDED),
+    ("outlook", "________________________________\nFrom: Ana <ana@x.com>\nSent: Monday\nSubject: Refund\n\n"),
+    ("bare name after blank lines", "\n\nFrom: Ana Souza\nSent: Monday\nSubject: Refund\n\n"),
+    ("apple mail", "\nBegin forwarded message:\n\n" + FORWARDED),
+    ("thunderbird", "\n-------- Forwarded Message --------\nSubject: Refund\nDate: Mon, 21 Dec 2026\n"
+                    "From: Ana <ana@x.com>\nTo: help@y.com\n\n"),
+    ("reply under the quote", "\nOn Mon, Dec 21, 2026, Help <help@y.com> wrote:\n> How can we help?\n\n"),
+    ("reply under a wrapped attribution", "On Mon, Dec 21, 2026 at 9:14 AM Help\n<help@y.com> wrote:\n> Hi\n\n"),
+):
+    _got = clean_email_body(_above + REQUEST + "\n\nOn Tue, 22 Dec 2026, Bob <bob@y.com> wrote:\nolder history")
+    check_true("forward/%s keeps the request" % _name, REQUEST in _got, repr(_got))
+    check_true("forward/%s still cuts the history below it" % _name, "older history" not in _got, repr(_got))
+    check("forward/%s below a new message is still cut" % _name,
+          clean_email_body("Please see below.\n\n" + _above.lstrip("\n") + REQUEST), "Please see below.")
+for _name, _above in (("opening the body", ""), ("below a greeting", "Hello,\n")):
+    for _header in ("On Tue, 22 Dec 2026, Bob <bob@y.com> wrote:", "On Monday Bob <bob@y.com> wrote:"):
+        check("forward/a dated sentence %s, above %r, is kept" % (_name, _header),
+              clean_email_body(_above + "On 3 March I was charged twice.\n" + _header + "\n> older\nolder"),
+              _above + "On 3 March I was charged twice.")
+check("forward/a message that starts like a header field still ends at the next header",
+      clean_email_body("---------- Forwarded message ---------\n" + FORWARDED
+                       + "Refund: order 12\n\nOn Tue, 22 Dec 2026, Bob <bob@y.com> wrote:\nolder history"),
+      "---------- Forwarded message ---------\n" + FORWARDED + "Refund: order 12")
+
 # --------------------------------------------------------------- the request survives the footer
 check(
     "inline footer/no blank line keeps the request",

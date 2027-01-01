@@ -3164,6 +3164,15 @@ def email_clean():
         ("from-as-prose", "From: my side the integration works, but please refund the charge."),
         ("de-as-date-range", "De: 10/09 a 15/09 estarei fora, por favor adie a cobranca."),
         ("quote-header-first-line", "On Tue, 3 Sep 2025, Ana <ana@x.com> wrote:\nstill the body"),
+        # a header with no text above it: the message is what follows
+        ("forward-gmail", "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me.\n\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder"),
+        ("forward-after-blank-lines", "\n\n---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me."),
+        ("forward-apple-below-text", q + "\n\nBegin forwarded message:\n\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nolder"),
+        ("forward-thunderbird", "\n-------- Forwarded Message --------\nSubject: Refund\nDate: Mon, 21 Dec 2026\nFrom: Ana <ana@x.com>\n\nPlease refund me."),
+        ("reply-under-wrapped-attribution", "On Mon, Dec 21, 2026 at 9:14 AM Help\n<help@x.com> wrote:\n> Hi\n\nPlease refund me."),
+        ("dated-sentence-above-attribution", q + "\nOn 3 March I was charged\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder"),
+        ("dated-sentence-above-undated-attribution", "On 3 March I was charged\nOn Monday Bob <bob@x.com> wrote:\nolder"),
+        ("forward-body-like-a-field", "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nSubject: Hi\n\nRefund: order 12\n\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder"),
 
         # -- the bare-name Outlook header needs its neighbour to be told from prose
         ("from-name-then-sent", q + "\n\nFrom: Maria Souza\nSent: Tuesday\nolder"),

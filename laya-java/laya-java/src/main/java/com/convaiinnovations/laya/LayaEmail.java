@@ -224,6 +224,7 @@ public final class LayaEmail {
                 compile("^" + S + "*-{2,}" + S + "*(Original|Forwarded) Message" + S + "*-{2,}"),
                 compile("^" + S + "*-{2,}" + S + "*(Mensagem (original|encaminhada)"
                         + "|Mensaje (original|reenviado)|Message d'origine)" + S + "*-{2,}"),
+                compile("^" + S + "*Begin forwarded message:" + S + "*$"),
                 compile("^" + S + "*_{8,}" + S + "*$"),
                 // `From:` opens ordinary prose too ("From: my side the integration works, but
                 // please refund..."), and a reply header always carries the sender, so the header
@@ -257,6 +258,8 @@ public final class LayaEmail {
         static final Pattern HEADER_NEXT = compile(
                 "^" + S + "*(Enviad[oa]( em| el)?:" + S + "|Envoy[ée]( le)?" + S + "*:" + S
                 + "|Sent:" + S + "|(Data|Fecha|Date):" + S + ".*" + D + "{4})");
+        // A line of the header block itself (`Subject: ...`). Thunderbird writes it above `From:`.
+        static final Pattern HEADER_FIELD = compile("^" + S + "*(?:(?!:)" + NS + "){1,20}" + S + "*:");
 
         // A closing is the closing word plus punctuation and at most a name. The closing words are
         // matched case-insensitively and the name is not, so the flag is scoped in the reference
@@ -687,31 +690,35 @@ public final class LayaEmail {
         text = cutToCodePoints(text, (long) maxChars * 4);
         String[] source = text.split("\n", -1);
         List<String> lines = new ArrayList<>(source.length);
+        // A header cuts only below text of its own. A forward, or a reply written under the quote,
+        // opens with the header, and there the message is what follows it.
+        boolean ownText = false;
+        boolean inHeader = false;
         for (int i = 0; i < source.length; i++) {
             String line = source[i];
-            if (!lines.isEmpty() && matchesAny(Patterns.QUOTE_HEADERS, line)) {
-                break;
-            }
-            if (!lines.isEmpty() && Patterns.HEADER_FROM_NAME.matcher(line).lookingAt()
-                    && i + 1 < source.length
-                    && Patterns.HEADER_NEXT.matcher(source[i + 1]).lookingAt()) {
-                break;
-            }
-            // `!lines.isEmpty()` and the trailing colon first, because both are necessary and
-            // both are O(1) against a pattern whose cost grows with the line. The colon really is
-            // necessary: the pattern ends `\s*:\s*$`, a line split on "\n" holds no newline,
-            // and UNIX_LINES makes `$` the end of input -- so a tail that matches is a line whose
-            // rstrip ends with a colon. Together with the possessive quantifier above this is
-            // 55 ms to 11 ms at the default budget, and 4.8 s to 0.1 s at 300,000.
-            if (!lines.isEmpty() && stripTrailing(line).endsWith(":")
-                    && Patterns.ATTRIBUTION_TAIL.matcher(line).lookingAt()) {
-                if (Patterns.ATTRIBUTION_HEAD.matcher(lines.get(lines.size() - 1)).lookingAt()) {
-                    lines.remove(lines.size() - 1);
+            String following = i + 1 < source.length ? source[i + 1] : "";
+            boolean header = matchesAny(Patterns.QUOTE_HEADERS, line)
+                    || (Patterns.HEADER_FROM_NAME.matcher(line).lookingAt()
+                            && Patterns.HEADER_NEXT.matcher(following).lookingAt());
+            boolean tail = !header && isAttributionTail(line);
+            // the head of a wrapped attribution, not a sentence above a whole one
+            boolean head = !ownText && Patterns.ATTRIBUTION_HEAD.matcher(line).lookingAt()
+                    && isAttributionTail(following)
+                    && !matchesAny(Patterns.QUOTE_HEADERS, following);
+            if (header || tail || head) {
+                if (ownText) {
+                    if (tail && Patterns.ATTRIBUTION_HEAD.matcher(lines.get(lines.size() - 1)).lookingAt()) {
+                        lines.remove(lines.size() - 1);
+                    }
+                    break;
                 }
-                break;
-            }
-            if (stripLeading(line).startsWith(">")) {
+                inHeader = true;
+            } else if (stripLeading(line).startsWith(">")) {
                 continue;
+            } else if (UnicodeTables.strip(line).isEmpty()) {
+                inHeader = false;
+            } else if (!(inHeader && Patterns.HEADER_FIELD.matcher(line).lookingAt())) {
+                ownText = true;
             }
             lines.add(stripTrailing(line));
         }
@@ -753,6 +760,17 @@ public final class LayaEmail {
         }
         String result = Patterns.SPACES_AND_TABS.matcher(out.toString()).replaceAll(" ");
         return cutToCodePoints(result, maxChars);
+    }
+
+    /** Whether {@code line} is the wrapped end of an attribution, {@code <ana@x.com> wrote:}. */
+    private static boolean isAttributionTail(String line) {
+        // The trailing colon first, because it is necessary and O(1) against a pattern whose cost
+        // grows with the line. It really is necessary: the pattern ends `\s*:\s*$`, a line split
+        // on "\n" holds no newline, and UNIX_LINES makes `$` the end of input -- so a tail that
+        // matches is a line whose rstrip ends with a colon. Together with the possessive
+        // quantifier in the pattern this is 55 ms to 11 ms at the default budget, and 4.8 s to
+        // 0.1 s at 300,000.
+        return stripTrailing(line).endsWith(":") && Patterns.ATTRIBUTION_TAIL.matcher(line).lookingAt();
     }
 
     /**

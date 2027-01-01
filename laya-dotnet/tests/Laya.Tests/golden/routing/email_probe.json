@@ -193,6 +193,54 @@
       "result": ""
     },
     {
+      "label": "quote/forward_gmail",
+      "body": "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me.\n\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder",
+      "max_chars": 3000,
+      "result": "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me."
+    },
+    {
+      "label": "quote/forward_after_blank_lines",
+      "body": "\n\n---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me.",
+      "max_chars": 3000,
+      "result": "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nPlease refund me."
+    },
+    {
+      "label": "quote/forward_apple_below_text",
+      "body": "Please help me.\n\nBegin forwarded message:\n\nFrom: Ana <ana@x.com>\nDate: Mon, Dec 21, 2026 at 9:14 AM\nSubject: Refund\n\nolder",
+      "max_chars": 3000,
+      "result": "Please help me."
+    },
+    {
+      "label": "quote/forward_thunderbird",
+      "body": "\n-------- Forwarded Message --------\nSubject: Refund\nDate: Mon, 21 Dec 2026\nFrom: Ana <ana@x.com>\n\nPlease refund me.",
+      "max_chars": 3000,
+      "result": "-------- Forwarded Message --------\nSubject: Refund\nDate: Mon, 21 Dec 2026\nFrom: Ana <ana@x.com>\n\nPlease refund me."
+    },
+    {
+      "label": "quote/reply_under_wrapped_attribution",
+      "body": "On Mon, Dec 21, 2026 at 9:14 AM Help\n<help@x.com> wrote:\n> Hi\n\nPlease refund me.",
+      "max_chars": 3000,
+      "result": "On Mon, Dec 21, 2026 at 9:14 AM Help\n<help@x.com> wrote:\n\nPlease refund me."
+    },
+    {
+      "label": "quote/dated_sentence_above_attribution",
+      "body": "Please help me.\nOn 3 March I was charged\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder",
+      "max_chars": 3000,
+      "result": "Please help me.\nOn 3 March I was charged"
+    },
+    {
+      "label": "quote/dated_sentence_above_undated_attribution",
+      "body": "On 3 March I was charged\nOn Monday Bob <bob@x.com> wrote:\nolder",
+      "max_chars": 3000,
+      "result": "On 3 March I was charged"
+    },
+    {
+      "label": "quote/forward_body_like_a_field",
+      "body": "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nSubject: Hi\n\nRefund: order 12\n\nOn Tue, 22 Dec 2026, Bob <bob@x.com> wrote:\nolder",
+      "max_chars": 3000,
+      "result": "---------- Forwarded message ---------\nFrom: Ana <ana@x.com>\nSubject: Hi\n\nRefund: order 12"
+    },
+    {
       "label": "quote_header_on_wrote_long_name",
       "body": "Please see below.\nOn Mon, Jan 5, 2026 at 3:00 PM, Bob Smith <bob@example.com> wrote:\n> old text here",
       "max_chars": 3000,

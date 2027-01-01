@@ -169,6 +169,7 @@ static QUOTE_HEADERS: LazyLock<Vec<QuoteHeader>> = LazyLock::new(|| {
             ),
             false,
         ),
+        QuoteHeader::new(r"(?i)^\s*Begin forwarded message:\s*$", false),
         QuoteHeader::new(r"^\s*_{8,}\s*$", false),
         // `From:` opens ordinary prose too ("From: my side the integration works, but please
         // refund..."), and a reply header always carries the sender, so the header is only
@@ -193,6 +194,14 @@ static ATTRIBUTION_TAIL: LazyLock<PyRegex> = LazyLock::new(|| {
 static ATTRIBUTION_HEAD: LazyLock<PyRegex> =
     LazyLock::new(|| PyRegex::new(r"(?i)^\s*(On|Em|El|Le) "));
 
+fn is_quote_header(line: &str) -> bool {
+    QUOTE_HEADERS.iter().any(|header| header.matches(line))
+}
+
+fn is_attribution_head(line: &str) -> bool {
+    ATTRIBUTION_HEAD.is_match(line) && has_decimal_digit(line)
+}
+
 /// Exchange often leaves the address out of Outlook's reply header ("De: Maria Souza"), so a
 /// bare `De:` only cuts when the header's own `Enviado:` line, or a dated `Data:`/`Fecha:` line,
 /// follows it. `Para:` is not enough: "De: 10/09 / Para: 15/09" is how a leave request reads. The
@@ -201,6 +210,9 @@ static ATTRIBUTION_HEAD: LazyLock<PyRegex> =
 /// telling apart.
 static HEADER_FROM_NAME: LazyLock<PyRegex> =
     LazyLock::new(|| PyRegex::new(r"(?i)^\s*(De|From)\s*:\s+\S"));
+/// A line of the header block itself (`Subject: ...`). Thunderbird writes it above `From:`.
+static HEADER_FIELD: LazyLock<PyRegex> =
+    LazyLock::new(|| PyRegex::new(r"^\s*[^\s\x1c-\x1f:]{1,20}\s*:"));
 static HEADER_NEXT: LazyLock<PyRegex> = LazyLock::new(|| {
     PyRegex::new(concat!(
         r"(?i)^\s*(Enviad[oa]( em| el)?:\s|Envoy[ée]( le)?\s*:\s|Sent:\s|",
@@ -435,31 +447,34 @@ impl LayaEmail {
 
         let mut lines: Vec<String> = Vec::new();
         let source: Vec<&str> = text.split('\n').collect();
+        // A header cuts only below text of its own. A forward, or a reply written under the
+        // quote, opens with the header, and there the message is what follows it.
+        let mut own_text = false;
+        let mut in_header = false;
         for (i, line) in source.iter().enumerate() {
-            // The breaks need `lines` (what has been kept so far) to be non-empty: a quote
-            // header as the very first line is ordinary body text, not a reply separator.
-            if !lines.is_empty() && QUOTE_HEADERS.iter().any(|header| header.matches(line)) {
-                break;
-            }
-            if !lines.is_empty()
-                && HEADER_FROM_NAME.is_match(line)
-                && source
-                    .get(i + 1)
-                    .is_some_and(|next| HEADER_NEXT.is_match(next))
-            {
-                break;
-            }
-            if !lines.is_empty() && ATTRIBUTION_TAIL.is_match(line) {
-                if lines
-                    .last()
-                    .is_some_and(|last| ATTRIBUTION_HEAD.is_match(last) && has_decimal_digit(last))
-                {
-                    lines.pop();
+            let following = source.get(i + 1).copied().unwrap_or("");
+            let header = is_quote_header(line)
+                || (HEADER_FROM_NAME.is_match(line) && HEADER_NEXT.is_match(following));
+            let tail = !header && ATTRIBUTION_TAIL.is_match(line);
+            // the head of a wrapped attribution, not a sentence above a whole one
+            let head = !own_text
+                && is_attribution_head(line)
+                && ATTRIBUTION_TAIL.is_match(following)
+                && !is_quote_header(following);
+            if header || tail || head {
+                if own_text {
+                    if tail && lines.last().is_some_and(|last| is_attribution_head(last)) {
+                        lines.pop();
+                    }
+                    break;
                 }
-                break;
-            }
-            if line.trim_start_matches(py_is_space).starts_with('>') {
+                in_header = true;
+            } else if line.trim_start_matches(py_is_space).starts_with('>') {
                 continue;
+            } else if py_strip(line).is_empty() {
+                in_header = false;
+            } else if !(in_header && HEADER_FIELD.is_match(line)) {
+                own_text = true;
             }
             lines.push(line.trim_end_matches(py_is_space).to_string());
         }

@@ -342,34 +342,44 @@ function isOomError(e: unknown): boolean {
 const CACHE_KEY = "laya-ts";
 const TOKENIZER_CANDIDATES = ["tokenizer.json", "tokenizer/tokenizer.json"];
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+// A cancelled transfer must not turn into a retry, an offline hit or a missing file.
+function rethrowAbort(error: unknown, signal?: AbortSignal | null): void {
+  signal?.throwIfAborted();
+  if ((error as Error)?.name === "AbortError") throw error;
+}
+
+function retryDelay(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
 }
 
 /** fetch with 2 retries on network errors + 429/5xx; 404s fail fast. */
 async function fetchWithRetry(url: string, init?: RequestInit, retries = 2): Promise<Response> {
-  let last: unknown = null;
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+  const signal = init?.signal;
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    if (attempt > 0) {
+      await retryDelay(100 * attempt, signal);
+      signal?.throwIfAborted();
+    }
     try {
       const res = await fetch(url, init);
-      if (res.ok) return res;
-      if ((res.status === 429 || res.status >= 500) && attempt < retries) {
-        await sleep(100 * (attempt + 1));
-        continue;
-      }
-      return res;
+      const retryable = res.status === 429 || res.status >= 500;
+      if (res.ok || !retryable || attempt >= retries) return res;
     } catch (e) {
-      last = e;
-      if ((e as any)?.name === "AbortError") throw e;
-      if (attempt < retries) {
-        await sleep(100 * (attempt + 1));
-        continue;
-      }
-      throw e;
+      rethrowAbort(e, signal);
+      if (attempt >= retries) throw e;
     }
   }
-  throw last instanceof Error ? last : new Error(`fetch failed for ${url}`);
 }
 
 /** Online-first fetch: try network, cache on success, fall back to CacheStorage. */
@@ -377,60 +387,47 @@ async function fetchArrayBuffer(
   url: string,
   opts?: { signal?: AbortSignal | null; onHeaders?: (response: Response) => void },
 ): Promise<ArrayBuffer> {
-  const g = globalThis as unknown as { caches?: any };
-  let cache: any = null;
-  let hit: any = null;
+  const signal = opts?.signal;
+  signal?.throwIfAborted();
+  let cache: Cache | undefined;
+  let hit: Response | undefined;
   try {
-    if (g.caches && typeof g.caches.open === "function") {
-      try {
-        cache = await g.caches.open(CACHE_KEY);
-        try {
-          hit = await cache.match(url);
-        } catch {
-          hit = null;
-        }
-      } catch {
-        cache = null;
-      }
-    }
+    cache = await globalThis.caches?.open(CACHE_KEY);
+    hit = await cache?.match(url);
   } catch {
-    cache = null;
+    /* CacheStorage may be blocked, including access to the property itself. */
   }
-  if (cache) {
-    try {
-      const res = await fetchWithRetry(url, { signal: opts?.signal ?? undefined });
-      opts?.onHeaders?.(res);
-      if (res.ok) {
-        try {
-          await cache.put(url, res.clone());
-        } catch {
-          /* cache full/blocked: still return network bytes */
-        }
-        return await res.arrayBuffer();
+
+  try {
+    const res = await fetchWithRetry(url, { signal });
+    signal?.throwIfAborted();
+    opts?.onHeaders?.(res);
+    if (!res.ok) throw new Error(`fetch failed for ${url}: ${res.status}`);
+    if (cache) {
+      try {
+        await cache.put(url, res.clone());
+      } catch {
+        /* cache full/blocked: still return network bytes */
       }
-    } catch (e) {
-      if (hit) {
-        try {
-          return await hit.arrayBuffer();
-        } catch {
-          /* fall through to throw original */
-        }
-      }
-      throw e;
+      signal?.throwIfAborted();
     }
+    const buf = await res.arrayBuffer();
+    signal?.throwIfAborted();
+    return buf;
+  } catch (e) {
+    rethrowAbort(e, signal);
     if (hit) {
       try {
-        return await hit.arrayBuffer();
-      } catch {
-        /* fall through to direct error below */
+        const buf = await hit.arrayBuffer();
+        signal?.throwIfAborted();
+        return buf;
+      } catch (cacheError) {
+        rethrowAbort(cacheError, signal);
+        // If the cached response is unreadable, keep the original network error.
       }
     }
-    throw new Error(`fetch failed for ${url}`);
+    throw e;
   }
-  const res = await fetchWithRetry(url, { signal: opts?.signal ?? undefined });
-  opts?.onHeaders?.(res);
-  if (!res.ok) throw new Error(`fetch failed for ${url}: ${res.status}`);
-  return await res.arrayBuffer();
 }
 
 export interface NodeBundle {
@@ -591,6 +588,7 @@ export async function loadWebBundle(
       },
     });
     if (expectedSha256) await expectDigest(rel, buf, expectedSha256);
+    opts?.signal?.throwIfAborted();
     return JSON.parse(new TextDecoder().decode(buf));
   };
   let cfg: any;
@@ -598,7 +596,7 @@ export async function loadWebBundle(
     cfg = await fetchVerifiedJson("rl_agent_config.json");
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("laya: SHA-256 mismatch")) throw e;
-    if ((e as Error)?.name === "AbortError") throw e;
+    rethrowAbort(e, opts?.signal);
     throw new Error(`Incompatible model: ${JSON.stringify(repoOrUrl)} does not contain 'rl_agent_config.json'.`);
   }
   refuseUnsupportedOptionLayout(cfg);
@@ -610,6 +608,7 @@ export async function loadWebBundle(
       break;
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("laya: SHA-256 mismatch")) throw e;
+      rethrowAbort(e, opts?.signal);
       // Try the next supported Hugging Face layout.
     }
   }
@@ -722,13 +721,14 @@ export async function createNodeProvider(
 }
 
 /** Best-effort fetch of a `<model>.data` sidecar; null when the model is single-file. */
-async function fetchSidecar(url: string): Promise<{ path: string; data: Uint8Array } | null> {
+async function fetchSidecar(url: string, signal?: AbortSignal | null): Promise<{ path: string; data: Uint8Array } | null> {
   const name = `${url.split("/").pop()}.data`;
   const sidecarUrl = `${trimSlashes(url).split("/").slice(0, -1).join("/")}/${name}`;
   try {
-    const buf = await fetchArrayBuffer(sidecarUrl);
+    const buf = await fetchArrayBuffer(sidecarUrl, { signal });
     return { path: name, data: new Uint8Array(buf) };
-  } catch {
+  } catch (e) {
+    rethrowAbort(e, signal);
     return null;
   }
 }
@@ -737,6 +737,7 @@ export async function createWebProvider(
   modelUrl: string,
   opts?: ProviderOptions,
 ): Promise<SessionProvider> {
+  opts?.signal?.throwIfAborted();
   const expectedSha256 = effectiveDigests(opts?.expectedSha256);
   const spec = "onnxruntime-" + "web";
   const ort: any = await import(/* @vite-ignore */ spec);
@@ -748,7 +749,7 @@ export async function createWebProvider(
   // Nothing pin-worthy is retained: after each create, buffers are droppable.
   const readEncoderParts = async (signal?: AbortSignal | null) => {
     const buf = await fetchArrayBuffer(encUrl, { signal: signal ?? undefined });
-    const sidecar = await fetchSidecar(encUrl);
+    const sidecar = await fetchSidecar(encUrl, signal);
     return { buf, extra: sidecar ? { externalData: [sidecar] } : {} };
   };
   let encBuf: ArrayBuffer;
@@ -756,7 +757,7 @@ export async function createWebProvider(
   try {
     ({ buf: encBuf, extra: encExtra } = await readEncoderParts(opts?.signal));
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw e;
+    rethrowAbort(e, opts?.signal);
     throw new Error(`Incompatible model: 'encoder.onnx' not found (expected ${encUrl}).`);
   }
   opts?.onProgress?.(1, 2, "encoder.onnx");
@@ -764,10 +765,9 @@ export async function createWebProvider(
   try {
     headBuf = await fetchArrayBuffer(headUrl, { signal: opts?.signal ?? undefined });
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw e;
+    rethrowAbort(e, opts?.signal);
     throw new Error(`Incompatible model: 'head.onnx' not found (expected ${headUrl}).`);
   }
-  opts?.onProgress?.(2, 2, "head.onnx");
   // Verify before the bytes reach the runtime: a tampered ONNX never becomes a session.
   if (expectedSha256) {
     await expectDigest("encoder.onnx", encBuf, expectedSha256);
@@ -775,27 +775,47 @@ export async function createWebProvider(
   }
   // Split ONNX references its weights relatively ("encoder.onnx.data"); buffered
   // sessions have no filesystem, so mount the sidecar via externalData.
-  const headSidecar = await fetchSidecar(headUrl);
+  const headSidecar = await fetchSidecar(headUrl, opts?.signal);
+  opts?.onProgress?.(2, 2, "head.onnx");
   const headExtra = headSidecar ? { externalData: [headSidecar] } : {};
+  // ORT cannot interrupt a pending create. Check after each one and release
+  // anything we built if the caller can no longer take ownership of it.
   let enc: any;
+  let head: any;
   try {
-    // "basic" skips the Skip+LayerNorm fusion whose fused Beta shape the
-    // WebGPU kernel rejects; unfused LayerNormalization runs fine on GPU.
-    enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
-      executionProviders: ["webgpu", "wasm"],
-      graphOptimizationLevel: "basic",
-      ...encExtra,
-    });
-  } catch (e) {
-    enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
+    opts?.signal?.throwIfAborted();
+    try {
+      // "basic" skips the Skip+LayerNorm fusion whose fused Beta shape the
+      // WebGPU kernel rejects; unfused LayerNormalization runs fine on GPU.
+      enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
+        executionProviders: ["webgpu", "wasm"],
+        graphOptimizationLevel: "basic",
+        ...encExtra,
+      });
+    } catch (e) {
+      rethrowAbort(e, opts?.signal);
+      enc = await ort.InferenceSession.create(new Uint8Array(encBuf), {
+        executionProviders: ["wasm"],
+        ...encExtra,
+      });
+    }
+    opts?.signal?.throwIfAborted();
+    head = await ort.InferenceSession.create(new Uint8Array(headBuf), {
       executionProviders: ["wasm"],
-      ...encExtra,
+      ...headExtra,
     });
+    opts?.signal?.throwIfAborted();
+  } catch (e) {
+    const failure = opts?.signal?.aborted ? opts.signal.reason : e;
+    for (const session of [head, enc]) {
+      try {
+        await session?.release();
+      } catch {
+        // Preserve the load failure and still try the other session.
+      }
+    }
+    throw failure;
   }
-  const head = await ort.InferenceSession.create(new Uint8Array(headBuf), {
-    executionProviders: ["wasm"],
-    ...headExtra,
-  });
   // Lazy WASM encoder: some graphs pass WebGPU session creation but hit an
   // unsupported kernel at run time (e.g. SkipLayerNormalization shape gaps).
   // On the first such failure we build a WASM session and stick with it.

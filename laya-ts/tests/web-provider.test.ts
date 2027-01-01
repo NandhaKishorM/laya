@@ -14,6 +14,7 @@ vi.mock("onnxruntime-web", () => ({
   InferenceSession: { create: (...args: unknown[]) => ortMocks.create(...args) },
 }));
 
+import { Agent } from "../src/agent.js";
 import { createWebProvider, loadWebBundle } from "../src/providers.js";
 
 const batch: any = {
@@ -46,6 +47,102 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe("Agent.load in the browser", () => {
+  const base = "https://example.com/m";
+  const files = [
+    "rl_agent_config.json", "tokenizer.json",
+    "encoder.onnx", "encoder.onnx.data", "head.onnx", "head.onnx.data",
+  ];
+
+  function browserFetch(controller: AbortController, stopAt?: string) {
+    vi.stubGlobal("window", {});
+    const requests: string[] = [];
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      signals.push(init?.signal);
+      const file = url.slice(base.length + 1);
+      requests.push(file);
+      if (file === stopAt) controller.abort(new Error("switched models"));
+      init?.signal?.throwIfAborted();
+      if (file === "tokenizer.json") return Response.json({ model: { vocab: { a: 1 }, merges: [] } });
+      return Response.json({});
+    });
+    ortMocks.create.mockResolvedValue({});
+    return { requests, signals };
+  }
+
+  it.each(files.slice(2))("cancels %s without starting another download or session", async (file) => {
+    const c = new AbortController();
+    const { requests } = browserFetch(c, file);
+    const progress: string[] = [];
+    await expect(Agent.load(base, {
+      signal: c.signal,
+      onProgress: (_done, _total, name) => progress.push(name),
+    })).rejects.toThrow("switched models");
+    expect(requests).toEqual(files.slice(0, files.indexOf(file) + 1));
+    expect(progress).not.toContain(file.replace(/\.data$/, ""));
+    expect(ortMocks.create).not.toHaveBeenCalled();
+  });
+
+  it("reports metadata and model progress once per logical file", async () => {
+    const c = new AbortController();
+    const { requests, signals } = browserFetch(c);
+    const onProgress = vi.fn();
+    await Agent.load(base, { signal: c.signal, onProgress });
+    expect(requests).toEqual(files);
+    for (const signal of signals) expect(signal).toBe(c.signal);
+    expect(onProgress.mock.calls).toEqual([
+      [1, 2, "rl_agent_config.json"], [2, 2, "tokenizer.json"],
+      [1, 2, "encoder.onnx"], [2, 2, "head.onnx"],
+    ]);
+  });
+});
+
+describe("web session setup", () => {
+  const base = "https://example.com/m";
+
+  it.each([1, 2])("releases the sessions created when load is cancelled during create #%i", async (at) => {
+    fetchStub();
+    const c = new AbortController();
+    const sessions = [{ release: vi.fn() }, { release: vi.fn() }];
+    let created = 0;
+    ortMocks.create.mockImplementation(async () => {
+      const session = sessions[created++];
+      if (created === at) c.abort();
+      return session;
+    });
+
+    await expect(createWebProvider(base, { signal: c.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(created).toBe(at);
+    expect(sessions[0].release).toHaveBeenCalledTimes(1);
+    expect(sessions[1].release).toHaveBeenCalledTimes(at - 1);
+  });
+
+  it("does not start a WASM retry when the first create rejects after cancellation", async () => {
+    fetchStub();
+    const c = new AbortController();
+    const reason = new Error("load cancelled");
+    ortMocks.create.mockImplementationOnce(async () => {
+      c.abort(reason);
+      throw new Error("device lost");
+    });
+    await expect(createWebProvider(base, { signal: c.signal })).rejects.toBe(reason);
+    expect(ortMocks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the head failure even if releasing the fallback encoder fails", async () => {
+    fetchStub();
+    const release = vi.fn().mockRejectedValue(new Error("cleanup failed"));
+    const headError = new Error("bad head");
+    ortMocks.create
+      .mockRejectedValueOnce(new Error("WebGPU unavailable"))
+      .mockResolvedValueOnce({ release })
+      .mockRejectedValueOnce(headError);
+    await expect(createWebProvider(base)).rejects.toBe(headError);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("web provider external data", () => {
   it("mounts the sidecar via externalData", async () => {
     fetchStub();
@@ -73,7 +170,9 @@ describe("web provider external data", () => {
         ? { run: async () => { throw webgpuErr; } }
         : { run: goodRun },
     );
-    const provider = await createWebProvider("https://example.com/m");
+    const c = new AbortController();
+    const provider = await createWebProvider("https://example.com/m", { signal: c.signal });
+    c.abort(); // A later inference-time fallback is independent of the completed load.
     const encFetches = () => calls.filter((u) => u === "https://example.com/m/encoder.onnx").length;
     expect(encFetches()).toBe(1);
     const out = await provider.runEncoder(batch);

@@ -154,7 +154,9 @@ const DISCLAIMER = new RegExp(
     `${B_L}confidential${B_R}[^.]{0,60}${B_L}(and (may|is) (also )?privileged)|` +
     "if you (have )?received this (e-?mail|message) in error|" +
     `${B_L}(esta|este) (mensagem|e-?mail|mensaje|correo)${B_R}[^.]{0,80}(confidencia|sigilos|privilegiad)|` +
-    `${B_L}(uso exclusivo|exclusivamente|únicamente|unicamente)${B_R}[^.]{0,30}` +
+    // the adverb needs the footer's "meant for" word beside it: a request says "only to <a person>" too
+    `${B_L}(uso exclusivo|(destina(-se|d[oa]s?)?|dirig(e(-se)?|id[oa]s?)|reservad[oa]s?)${SP}+([úu]nica${SP}+[ye]${SP}+)?(exclusivamente|únicamente|unicamente)|` +
+    `(exclusivamente|únicamente|unicamente)${SP}+(se${SP}+)?(destina(d[oa]s?)?|dirig(e|id[oa]s?)|reservad[oa]s?))${B_R}[^.]{0,30}` +
     "(destinatári|destinatari|pessoa|persona|entidade|entidad)|" +
     `${B_L}(recebeu|recebido|receber) (esta|este) (mensagem|e-?mail)${B_R}[^.]{0,20} por (engano|erro)|` +
     `${B_L}(ha recibido|recibió|recibe) (este|esta) (mensaje|correo)${B_R}[^.]{0,20} por error|` +
@@ -164,7 +166,8 @@ const DISCLAIMER = new RegExp(
     // sender's own request ("le contrat confidentiel") uses just as often
     `${B_L}(ce|cet|cette) (message|e-?mail|mail|courriel)${B_R}[^.]{0,80}(confidentiel|privil[eé]gi)|` +
     `${B_L}avez re[çc]u (ce|cet|cette) (message|e-?mail|mail)${B_R}[^.]{0,20} par erreur|` +
-    `${B_L}(usage exclusif|exclusivement|uniquement)${B_R}[^.]{0,30}destinataire)`,
+    `${B_L}(usage exclusif|(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?)${SP}+(exclusivement|uniquement)|` +
+    `(exclusivement|uniquement)${SP}+(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?))${B_R}[^.]{0,30}destinataire)`,
   "iu",
 );
 const SENTENCE = new RegExp(`(?<=[.!?])${SP}+`, "u");

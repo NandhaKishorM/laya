@@ -92,9 +92,9 @@ func viewOf(runes []rune) string {
 	return string(out)
 }
 
-// disclaimerViewOf is the view for the disclaimer pattern, which has no \s or \d of its own but
-// does use \b: a non-ASCII digit has to read as a word character there. A non-ASCII space stays
-// the control byte it is, which is non-word and matches no literal.
+// disclaimerViewOf is the view for the disclaimer pattern, which has no \d of its own but does use
+// \b: a non-ASCII digit has to read as a word character there. A non-ASCII space stays the control
+// byte it is, which is non-word and which sp matches.
 func disclaimerViewOf(runes []rune) string {
 	out := []byte(viewOf(runes))
 	for i, c := range out {

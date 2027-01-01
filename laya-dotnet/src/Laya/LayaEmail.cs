@@ -79,14 +79,16 @@ public static partial class LayaEmail
         + @"" + Wb + @"conf[iIıİ]dent[iIıİ]al" + Wb + @"[^.]{0,60}" + Wb + @"(and (may|[iIıİ][sSſ]) (al[sSſ]o )?pr[iIıİ]v[iIıİ]leged)|"
         + @"[iIıİ]f you (have )?rece[iIıİ]ved th[iIıİ][sSſ] (e-?ma[iIıİ]l|me[sSſ][sSſ]age) [iIıİ]n error|"
         + @"" + Wb + @"(e[sSſ]ta|e[sSſ]te) (men[sSſ]agem|e-?ma[iIıİ]l|men[sSſ]aje|correo)" + Wb + @"[^.]{0,80}(conf[iIıİ]denc[iIıİ]a|[sSſ][iIıİ]g[iIıİ]lo[sSſ]|pr[iIıİ]v[iIıİ]leg[iIıİ]ad)|"
-        + @"" + Wb + @"(u[sSſ]o exclu[sSſ][iIıİ]vo|exclu[sSſ][iIıİ]vamente|ún[iIıİ]camente|un[iIıİ]camente)" + Wb + @"[^.]{0,30}(de[sSſ]t[iIıİ]natár[iIıİ]|de[sSſ]t[iIıİ]natar[iIıİ]|pe[sSſ][sSſ]oa|per[sSſ]ona|ent[iIıİ]dade|ent[iIıİ]dad)|"
+        + @"" + Wb + @"(u[sSſ]o exclu[sSſ][iIıİ]vo|(de[sSſ]t[iIıİ]na(-[sSſ]e|d[oa][sSſ]?)?|d[iIıİ]r[iIıİ]g(e(-[sSſ]e)?|[iIıİ]d[oa][sSſ]?)|re[sSſ]ervad[oa][sSſ]?)[\s\x1c-\x1f]+([úu]n[iIıİ]ca[\s\x1c-\x1f]+[ye][\s\x1c-\x1f]+)?(exclu[sSſ][iIıİ]vamente|ún[iIıİ]camente|un[iIıİ]camente)|"
+        + @"(exclu[sSſ][iIıİ]vamente|ún[iIıİ]camente|un[iIıİ]camente)[\s\x1c-\x1f]+([sSſ]e[\s\x1c-\x1f]+)?(de[sSſ]t[iIıİ]na(d[oa][sSſ]?)?|d[iIıİ]r[iIıİ]g(e|[iIıİ]d[oa][sSſ]?)|re[sSſ]ervad[oa][sSſ]?))" + Wb + @"[^.]{0,30}(de[sSſ]t[iIıİ]natár[iIıİ]|de[sSſ]t[iIıİ]natar[iIıİ]|pe[sSſ][sSſ]oa|per[sSſ]ona|ent[iIıİ]dade|ent[iIıİ]dad)|"
         + @"" + Wb + @"(recebeu|receb[iIıİ]do|receber) (e[sSſ]ta|e[sSſ]te) (men[sSſ]agem|e-?ma[iIıİ]l)" + Wb + @"[^.]{0,20} por (engano|erro)|"
         + @"" + Wb + @"(ha rec[iIıİ]b[iIıİ]do|rec[iIıİ]b[iIıİ]ó|rec[iIıİ]be) (e[sSſ]te|e[sSſ]ta) (men[sSſ]aje|correo)" + Wb + @"[^.]{0,20} por error|"
         + @"" + Wb + @"ante[sSſ] de [iIıİ]mpr[iIıİ]m[iIıİ]r" + Wb + @"[^.]{0,100}(me[iIıİ]o amb[iIıİ]ente|med[iIıİ]o amb[iIıİ]ente|natureza|planeta|realmente nece[sSſ][sSſ])|"
         + @"" + Wb + @"(me[iIıİ]o|med[iIıİ]o) amb[iIıİ]ente" + Wb + @"[^.]{0,30}ante[sSſ] de [iIıİ]mpr[iIıİ]m[iIıİ]r|"
         + @"" + Wb + @"(ce|cet|cette) (me[sSſ][sSſ]age|e-?ma[iIıİ]l|ma[iIıİ]l|courr[iIıİ]el)" + Wb + @"[^.]{0,80}(conf[iIıİ]dent[iIıİ]el|pr[iIıİ]v[iIıİ]l[eé]g[iIıİ])|"
         + @"" + Wb + @"avez re[çc]u (ce|cet|cette) (me[sSſ][sSſ]age|e-?ma[iIıİ]l|ma[iIıİ]l)" + Wb + @"[^.]{0,20} par erreur|"
-        + @"" + Wb + @"(u[sSſ]age exclu[sSſ][iIıİ]f|exclu[sSſ][iIıİ]vement|un[iIıİ]quement)" + Wb + @"[^.]{0,30}de[sSſ]t[iIıİ]nata[iIıİ]re)",
+        + @"" + Wb + @"(u[sSſ]age exclu[sSſ][iIıİ]f|(de[sSſ]t[iIıİ]n[ée]e?[sSſ]?|adre[sSſ][sSſ][ée]e?[sSſ]?|r[ée][sSſ]erv[ée]e?[sSſ]?)[\s\x1c-\x1f]+(exclu[sSſ][iIıİ]vement|un[iIıİ]quement)|"
+        + @"(exclu[sSſ][iIıİ]vement|un[iIıİ]quement)[\s\x1c-\x1f]+(de[sSſ]t[iIıİ]n[ée]e?[sSſ]?|adre[sSſ][sSſ][ée]e?[sSſ]?|r[ée][sSſ]erv[ée]e?[sSſ]?))" + Wb + @"[^.]{0,30}de[sSſ]t[iIıİ]nata[iIıİ]re)",
         RegexOptions.IgnoreCase)]
     private static partial Regex Disclaimer();
 

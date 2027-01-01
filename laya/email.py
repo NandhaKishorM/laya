@@ -167,7 +167,10 @@ _DISCLAIMER = re.compile(
     # Portuguese/Spanish: tied to "this message/e-mail" rather than the bare word `confidencial`,
     # which a sender's own request ("preciso do contrato confidencial") uses just as often
     r"\b(esta|este) (mensagem|e-?mail|mensaje|correo)\b[^.]{0,80}(confidencia|sigilos|privilegiad)|"
-    r"\b(uso exclusivo|exclusivamente|únicamente|unicamente)\b[^.]{0,30}"
+    # "only to <a person>" is also how a request reads ("hablar únicamente con una persona"), so the
+    # adverb needs the footer's own "meant for" word beside it
+    r"\b(uso exclusivo|(destina(-se|d[oa]s?)?|dirig(e(-se)?|id[oa]s?)|reservad[oa]s?)\s+([úu]nica\s+[ye]\s+)?(exclusivamente|únicamente|unicamente)|"
+    r"(exclusivamente|únicamente|unicamente)\s+(se\s+)?(destina(d[oa]s?)?|dirig(e|id[oa]s?)|reservad[oa]s?))\b[^.]{0,30}"
     r"(destinatári|destinatari|pessoa|persona|entidade|entidad)|"
     r"\b(recebeu|recebido|receber) (esta|este) (mensagem|e-?mail)\b[^.]{0,20} por (engano|erro)|"
     r"\b(ha recibido|recibió|recibe) (este|esta) (mensaje|correo)\b[^.]{0,20} por error|"
@@ -179,7 +182,8 @@ _DISCLAIMER = re.compile(
     # which a sender's own request ("le contrat confidentiel") uses just as often
     r"\b(ce|cet|cette) (message|e-?mail|mail|courriel)\b[^.]{0,80}(confidentiel|privil[eé]gi)|"
     r"\bavez re[çc]u (ce|cet|cette) (message|e-?mail|mail)\b[^.]{0,20} par erreur|"
-    r"\b(usage exclusif|exclusivement|uniquement)\b[^.]{0,30}destinataire)",
+    r"\b(usage exclusif|(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?)\s+(exclusivement|uniquement)|"
+    r"(exclusivement|uniquement)\s+(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?))\b[^.]{0,30}destinataire)",
     re.I,
 )
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")

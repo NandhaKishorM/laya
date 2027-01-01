@@ -418,6 +418,28 @@ check(
     clean_email_body("Le montant est destiné exclusivement au paiement de la facture. Pouvez-vous confirmer ?"),
     "Le montant est destiné exclusivement au paiement de la facture. Pouvez-vous confirmer ?",
 )
+# "only to/with <a person>" is how a customer asks for things; a footer says who the text is *meant for*
+for _label, _request in [
+    ("es/asks for a human", "Quiero hablar únicamente con una persona, no con un bot."),
+    ("pt/asks for a human", "Quero falar exclusivamente com uma pessoa, não com o robô."),
+    ("pt/delivery instruction", "Peço que a encomenda seja entregue exclusivamente ao destinatário."),
+    ("fr/delivery instruction", "Merci de remettre le colis uniquement au destinataire."),
+]:
+    check("%s is kept" % _label, clean_email_body(_request), _request)
+for _label, _footer in [
+    ("pt/`destina-se exclusivamente`", "Destina-se exclusivamente ao destinatário indicado."),
+    ("es/wrapped `dirigido únicamente`", "Dirigido\núnicamente a su destinatario."),
+    ("es/`exclusivamente dirigida`", "Información exclusivamente dirigida a la persona indicada."),
+    ("es/`reservado exclusivamente`", "Reservado exclusivamente al destinatario."),
+    ("fr/`exclusivement destiné`", "Ce texte est exclusivement destiné au destinataire."),
+    ("fr/`réservé uniquement`", "Ce document est réservé uniquement au destinataire."),
+    ("fr/`reserve uniquement` without accents", "Ce document est reserve uniquement au destinataire."),
+    ("fr/`s'adresse exclusivement`", "Ce document s'adresse exclusivement au destinataire."),
+    ("es/`se destina única y exclusivamente`", "Este aviso se destina única y exclusivamente a su destinatario."),
+    ("pt/`destina-se única e exclusivamente`", "Destina-se única e exclusivamente ao destinatário."),
+    ("es/`se dirige exclusivamente`", "La información se dirige exclusivamente a la persona indicada."),
+]:
+    check("%s footer is dropped" % _label, clean_email_body("ok.\n\n" + _footer), "ok.")
 check(
     "fr/`De :` without an address is body text",
     clean_email_body("J'ai besoin de congés.\nDe : 10/09 à 15/09\nC'est possible ?"),

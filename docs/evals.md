@@ -340,6 +340,11 @@ an entropy `confidence` of 0.7887, `score` 0.90 against 0.6410, `noul` 0.87 -- t
 projection. Two reports are comparable only when their answers carry the same field;
 `tests/test_evals.py` pins both paths so a change to that fallback order has to be made deliberately.
 
+When comparing confidence metrics, `laya-evals compare` and `laya-evals run --baseline` warn on
+stderr if both reports' cases show different confidence fields for choice or score answers.
+The warning leaves the deltas and exit status unchanged. Accuracy-only comparisons and reports
+without case data keep their previous behavior.
+
 ### Coverage cuts and ties
 
 Both coverage metrics cut on a confidence **threshold**, and a threshold accepts every answer at its

@@ -490,6 +490,11 @@ def default_evaluators() -> List[Evaluator]:
     return [factory() for factory in DEFAULT_EVALUATORS]
 
 
+def _numeric_confidence(value: Any) -> bool:
+    # A JSON boolean must not mask the next numeric fallback.
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _answer_confidence(answer: Dict[str, Any]) -> Optional[float]:
     """The column the calibration metrics read: `answer_confidence` when the answer carries one.
 
@@ -519,10 +524,10 @@ def _answer_confidence(answer: Dict[str, Any]) -> Optional[float]:
     # `confidence` fallback below. A yes/no flag is not a probability, so it is skipped exactly
     # like an absent or non-numeric field -- the same exclusion `confidence.py` and the schema
     # guards apply to every other caller-supplied probability.
-    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+    if _numeric_confidence(confidence):
         return float(confidence)
     confidence = answer.get("confidence")
-    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+    if _numeric_confidence(confidence):
         return float(confidence)
     if answer.get("type") == "noul":
         p = float(answer.get("noul", 0.0))

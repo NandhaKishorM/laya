@@ -199,6 +199,35 @@ def test_the_two_shapes_do_not_score_the_same_report():
         "the same answers, the same labels, a different field: 0.09 -> 0.17065"
 
 
+def test_compare_warns_when_strict_jev_changes_the_confidence_source(tmp_path, capsys):
+    from laya import evals_cli
+
+    full, strict = [_contract_report(shape).to_json() for shape in _contract_shapes()]
+    baseline = tmp_path / "baseline.json"
+    candidate = tmp_path / "candidate.json"
+
+    def compare(before, after):
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        candidate.write_text(json.dumps(after), encoding="utf-8")
+        code = evals_cli.main(["compare", str(candidate), "--baseline", str(baseline)])
+        return code, capsys.readouterr()
+
+    code, output = compare(full, strict)
+    assert code == 1 and "ece" in output.out
+    assert "choice confidence source changed from answer_confidence to confidence" in output.err
+    assert "score confidence source" in output.err
+    assert "confidence source" in compare(strict, full)[1].err
+
+    # The warning explains a delta. It never changes the verdict, even on a tie.
+    full["overall"] = {"selective_accuracy@80": 1.0}
+    code, output = compare(full, strict)
+    assert code == 0 and "confidence source" in output.err
+    assert "score confidence source" not in output.err
+    assert "confidence source" not in compare(full, full)[1].err
+    assert "confidence source" not in compare(dict(full, cases=[]), strict)[1].err
+    assert "confidence source" not in compare(dict(full, overall={"choice_accuracy": 1.0}), strict)[1].err
+
+
 def test_the_docs_name_the_fallback_and_refuse_to_call_the_shipped_number_calibrated():
     import ast
     import inspect

@@ -27,6 +27,7 @@ instead of changing it (it needs an answering mode: routing has no confidence to
 
 import argparse
 import inspect
+import io
 import json
 import sys
 
@@ -367,13 +368,14 @@ def read_batch_lines(source):
             # a Windows editor prefixes U+FEFF, which would otherwise become the first request's
             # first character. It reads plain UTF-8 unchanged when there is no BOM.
             sys.stdin.reconfigure(encoding="utf-8-sig")
-        lines = sys.stdin.read().splitlines()
+        text = sys.stdin.read()
     else:
         # `utf-8-sig`: a batch file saved by Notepad or Excel starts with a UTF-8 BOM, which plain
         # `utf-8` would keep as U+FEFF at the front of the first request.
         with open(source, encoding="utf-8-sig") as handle:
-            lines = handle.read().splitlines()
-    return [line.strip() for line in lines if line.strip()]
+            text = handle.read()
+    # Newlines only: `str.splitlines` also breaks on U+2028, form feed and others a request can hold.
+    return [line.strip() for line in io.StringIO(text, newline=None) if line.strip()]
 
 
 def _takes_predict_diagnostics(router) -> bool:

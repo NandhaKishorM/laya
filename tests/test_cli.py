@@ -451,6 +451,30 @@ _states = [list(r["state"].values()) for r in stub.predict_batch_calls[0][0]]
 check("batch -: stdin is decoded as utf-8, like FILE", code == 0 and _states == [[_hindi]],
       "code %r states %r" % (code, _states))
 
+# "One per line" means a newline ends a request. `str.splitlines` also breaks on U+2028, form feed
+# and other characters text pasted from a web page or a document carries, which cut one request in
+# two and shifted every answer after it off its line.
+_inside = ["a\u2028b", "c\u2029d", "e\x85f", "g\x0ch", "i\x0bj", "k\x1cl", "m\x1dn", "o\x1ep"]
+_breaks_path = os.path.join(tmp, "separators.txt")
+with open(_breaks_path, "w", encoding="utf-8", newline="") as handle:
+    handle.write("\n".join(_inside) + "\n")
+code, out, err, stub = run_batch_cli(["--batch", _breaks_path, "--predict"])
+_states = [r["state"]["request"] for r in stub.predict_batch_calls[0][0]]
+check("batch: only a newline ends a request", code == 0 and _states == _inside,
+      "code %r states %r" % (code, _states))
+
+# `\r\n` and a lone `\r` still end a line. `newline="\n"` is how Python opens a piped stdin on
+# POSIX, so nothing has translated them by the time they are split.
+_mixed = "a\u2028b\r\nsecond\rthird\n"
+sys.stdin = io.TextIOWrapper(io.BytesIO(_mixed.encode("utf-8")), encoding="utf-8", newline="\n")
+try:
+    code, out, err, stub = run_batch_cli(["--batch", "-", "--predict"])
+finally:
+    sys.stdin = _original_stdin
+_states = [r["state"]["request"] for r in stub.predict_batch_calls[0][0]]
+check("batch -: splits on newlines only", code == 0 and _states == ["a\u2028b", "second", "third"],
+      "code %r states %r" % (code, _states))
+
 # The same holds on the way out: redirected output is encoded with the locale's codec, which
 # cannot hold the request each batch line echoes, so the run failed instead of writing it.
 _hindi_path = os.path.join(tmp, "hindi.txt")

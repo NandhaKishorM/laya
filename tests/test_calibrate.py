@@ -1192,6 +1192,27 @@ check("records/noul k", labeled[1][3], 2)
 check("records/noul logits unscaled", labeled[1][1].tolist(), [2.0, 4.0])
 
 
+class _SlotAgent(_RecAgent):
+    """Slot `s` always scores `s`, so a record shows which option each slot was read as."""
+
+    def _forward(self, batch):
+        n, kmax = batch["marker_pos"].shape
+        return np.tile(np.arange(kmax, dtype=np.float32), (n, 1)), np.zeros((n, 2), dtype=np.float32)
+
+
+# Targets are in the caller's option order, so logits asked under an `option_order` have to be too.
+ordered = records_from_labeled(_SlotAgent(), [("hello", {
+    "c": {"type": "choice", "instructions": "pick", "criteria": ["a", "b", "c"], "option_order": [2, 0, 1]},
+    "s": {"type": "score", "instructions": "rate", "criteria": ["lo", "mid", "hi"], "option_order": [1, 2, 0]},
+    "n": {"type": "noul", "instructions": "yes?", "option_order": [1, 0]},
+}, {"c": [0.0, 1.0, 0.0], "s": [1.0, 0.0, 0.0], "n": [1.0, 0.0]})])
+check("records/choice logits follow option_order", ordered[0][1].tolist(), [1.0, 2.0, 0.0])
+check("records/score logits follow option_order", ordered[1][1].tolist(), [2.0, 0.0, 1.0])
+check("records/noul logits follow option_order", ordered[2][1].tolist(), [1.0, 0.0])
+check("records/ordered targets untouched", [r[2].tolist() for r in ordered],
+      [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0]])
+
+
 # public exports stay lazy: importing the package must not import torch for these names
 import laya as _laya  # noqa: E402
 for name in ("fit_temperatures", "fit_one_temperature", "fit_temperature_map"):

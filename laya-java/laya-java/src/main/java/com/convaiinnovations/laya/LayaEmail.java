@@ -311,7 +311,9 @@ public final class LayaEmail {
                 // `confidencial`, which a sender's own request uses just as often.
                 + BB + "(esta|este) (mensagem|e-?mail|mensaje|correo)" + BA + "[^.]{0,80}"
                 + "(confidencia|sigilos|privilegiad)|"
-                + BB + "(uso exclusivo|exclusivamente|únicamente|unicamente)" + BA + "[^.]{0,30}"
+                + BB + "(uso exclusivo|(destina(-se|d[oa]s?)?|dirig(e(-se)?|id[oa]s?)|reservad[oa]s?)" + S + "+([úu]nica" + S + "+[ye]" + S + "+)?(exclusivamente|únicamente|unicamente)|"
+                + "(exclusivamente|únicamente|unicamente)" + S + "+(se" + S + "+)?(destina(d[oa]s?)?|dirig(e|id[oa]s?)|reservad[oa]s?))"
+                + BA + "[^.]{0,30}"
                 + "(destinatári|destinatari|pessoa|persona|entidade|entidad)|"
                 + BB + "(recebeu|recebido|receber) (esta|este) (mensagem|e-?mail)" + BA
                 + "[^.]{0,20} por (engano|erro)|"
@@ -328,7 +330,8 @@ public final class LayaEmail {
                 + "(confidentiel|privil[eé]gi)|"
                 + BB + "avez re[çc]u (ce|cet|cette) (message|e-?mail|mail)" + BA
                 + "[^.]{0,20} par erreur|"
-                + BB + "(usage exclusif|exclusivement|uniquement)" + BA + "[^.]{0,30}destinataire)");
+                + BB + "(usage exclusif|(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?)" + S + "+(exclusivement|uniquement)|"
+                + "(exclusivement|uniquement)" + S + "+(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?))" + BA + "[^.]{0,30}destinataire)");
 
         /**
          * A necessary condition for DISCLAIMER, checked first.

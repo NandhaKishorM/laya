@@ -98,7 +98,8 @@ var disclaimer = compile(
 		`\bconfidential\b[^.]{0,60}\b(and (may|is) (also )?privileged)|` +
 		`if you (have )?received this (e-?mail|message) in error|` +
 		`\b(esta|este) (mensagem|e-?mail|mensaje|correo)\b[^.]{0,80}(confidencia|sigilos|privilegiad)|` +
-		`\b(uso exclusivo|exclusivamente|únicamente|unicamente)\b[^.]{0,30}` +
+		`\b(uso exclusivo|(destina(-se|d[oa]s?)?|dirig(e(-se)?|id[oa]s?)|reservad[oa]s?)` + sp + `+([úu]nica` + sp + `+[ye]` + sp + `+)?(exclusivamente|únicamente|unicamente)|` +
+		`(exclusivamente|únicamente|unicamente)` + sp + `+(se` + sp + `+)?(destina(d[oa]s?)?|dirig(e|id[oa]s?)|reservad[oa]s?))\b[^.]{0,30}` +
 		`(destinatári|destinatari|pessoa|persona|entidade|entidad)|` +
 		`\b(recebeu|recebido|receber) (esta|este) (mensagem|e-?mail)\b[^.]{0,20} por (engano|erro)|` +
 		`\b(ha recibido|recibió|recibe) (este|esta) (mensaje|correo)\b[^.]{0,20} por error|` +
@@ -106,7 +107,8 @@ var disclaimer = compile(
 		`\b(meio|medio) ambiente\b[^.]{0,30}antes de imprimir|` +
 		`\b(ce|cet|cette) (message|e-?mail|mail|courriel)\b[^.]{0,80}(confidentiel|privil[eé]gi)|` +
 		`\bavez re[çc]u (ce|cet|cette) (message|e-?mail|mail)\b[^.]{0,20} par erreur|` +
-		`\b(usage exclusif|exclusivement|uniquement)\b[^.]{0,30}destinataire)`)
+		`\b(usage exclusif|(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?)` + sp + `+(exclusivement|uniquement)|` +
+		`(exclusivement|uniquement)` + sp + `+(destin[ée]e?s?|adress[ée]e?s?|r[ée]serv[ée]e?s?))\b[^.]{0,30}destinataire)`)
 
 // blankLine is re.split's `\n\s*\n`.
 var blankLine = compile(`\n` + sp + `*\n`)

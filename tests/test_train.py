@@ -587,6 +587,29 @@ class EndToEndTests(unittest.TestCase):
                 self.assertTrue(torch.allclose(before[name].half().float(), after[name].float()), name)
         self.assertFalse(torch.allclose(before["scorer.1.weight"].half().float(), after["scorer.1.weight"].float()))
 
+    def before_metrics(self, name, temperature, by_options):
+        base = self.root / name
+        make_checkpoint(base, self.tok)
+        path = base / "rl_agent_config.json"
+        cfg = dict(json.loads(path.read_text(encoding="utf-8")),
+                   temperature=temperature, temperature_by_options=by_options)
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        out = self.root / (name + "_out")
+        finetune(str(self.data), str(base), str(out), TrainConfig(epochs=1, loss="soft-ce"), device="cpu")
+        return json.loads((out / "train_report.json").read_text(encoding="utf-8"))["before"]
+
+    def test_before_metrics_use_the_temperatures_predict_applies(self):
+        # The shipped English checkpoint records choice:11+ = 0.1006, and Agent answers at TEMP_MIN.
+        for name, raw, applied in (("sharp", 0.1006, TEMP_MIN), ("soft", 50.0, TEMP_MAX)):
+            with self.subTest(name):
+                self.assertEqual(
+                    self.before_metrics(name + "_raw", [1.0, 1.0, raw], {"choice:3-5": raw}),
+                    self.before_metrics(name + "_applied", [1.0, 1.0, applied], {"choice:3-5": applied}))
+
+    def test_base_temperatures_agent_refuses_still_train(self):
+        self.assertEqual(self.before_metrics("odd_shapes", 2, ["unused"]),
+                         self.before_metrics("plain_shapes", [2.0, 2.0, 2.0], {}))
+
     def test_model_is_on_the_device_before_the_base_evaluation(self):
         # finetune scores the base checkpoint before train_model moves the model, which crashed
         # on CUDA and MPS (inputs on the device, weights on CPU). CPU cannot show the crash, so

@@ -1004,7 +1004,8 @@ def _group_cases(cases: Sequence[Dict[str, Any]], key: str) -> Dict[str, List[Di
     groups: Dict[str, List[Dict[str, Any]]] = {}
     for case in cases:
         if key == "tag":
-            values = case.get("tags") or []
+            # A tag selects the answer once, just as it does for the slice gate's min_count.
+            values = dict.fromkeys(str(tag) for tag in (case.get("tags") or ()))
         else:
             value = case.get(key)
             values = [] if value is None else [value]

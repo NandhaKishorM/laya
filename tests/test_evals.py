@@ -3821,6 +3821,26 @@ def test_slice_gate_ece_requires_boolean_correct_evidence(tmp_path):
     assert _eval_policy.check_policy(EvalReport(**candidate), policy) == []
 
 
+def test_tag_slice_counts_each_answer_once_before_applying_the_gate(tmp_path):
+    from laya import _eval_policy
+
+    dataset = Dataset([
+        Example("s1", Q, {"intent": "a"}, tags=("critical", "billing", "critical")),
+        Example("s2", Q, {"intent": "b"}, tags=("critical",)),
+    ])
+    runner = StubRunner({state: {"intent": choice_answer("a")} for state in ("s1", "s2")})
+    report = evaluate(runner, dataset, evaluators=[ChoiceAccuracy()])
+
+    assert report.slices["tag"]["critical"]["choice_accuracy"] == 0.5
+    assert report.slices["tag"]["billing"]["choice_accuracy"] == 1.0
+    assert sum(row["count"] for row in report.reliability("tag")["critical"]) == 2
+    assert report.cases[0]["tags"] == ["critical", "billing", "critical"]
+    policy = _eval_policy.load_policy(_write_gate_policy(
+        tmp_path, {"slice": {"tag": "critical"}, "metric": "choice_accuracy",
+                   "min_count": 2, "min": 0.6}))
+    assert any("min=0.6000" in failure for failure in _eval_policy.check_policy(report, policy))
+
+
 def test_slice_gate_counts_each_tagged_answer_once_and_accepts_boundary(tmp_path):
     from laya import _eval_policy
 

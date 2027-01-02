@@ -4,7 +4,7 @@ import math
 import os
 import threading
 import warnings
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import wraps
 from numbers import Integral
@@ -19,6 +19,54 @@ from torch.utils.checkpoint import checkpoint
 QTYPES = {"choice": 0, "score": 1, "noul": 2}
 QTYPE_NAMES = {v: k for k, v in QTYPES.items()}
 _DEFAULT_NOUL_LABELS = {"false": "false", "true": "true"}
+
+
+def _needs_mps_checkpoint_rng_replay(device_type: str) -> bool:
+    """Whether `torch.utils.checkpoint` omits MPS RNG state saving on this PyTorch build.
+
+    Non-reentrant checkpointing only saves device RNG state when `device_module._initialized`
+    is truthy, and `torch.mps` does not define `_initialized` (pytorch/pytorch#127676). Once a
+    PyTorch release exposes `_initialized` on `torch.mps`, PyTorch replays MPS RNG state itself
+    and this shim steps aside.
+    """
+    return (
+        device_type == "mps"
+        and hasattr(torch, "mps")
+        and hasattr(torch.mps, "get_rng_state")
+        and hasattr(torch.mps, "set_rng_state")
+        and not getattr(torch.mps, "_initialized", False)
+    )
+
+
+def _mps_checkpoint_context_fn():
+    """Checkpoint `context_fn` that captures MPS RNG state in forward and replays it on recompute."""
+    saved_state = None
+
+    @contextmanager
+    def _forward():
+        nonlocal saved_state
+        saved_state = torch.mps.get_rng_state().clone()
+        yield
+
+    @contextmanager
+    def _recompute():
+        caller_state = torch.mps.get_rng_state().clone()
+        if saved_state is not None:
+            torch.mps.set_rng_state(saved_state)
+        try:
+            yield
+        finally:
+            torch.mps.set_rng_state(caller_state)
+
+    return _forward(), _recompute()
+
+
+def _checkpoint_kwargs(device_type: str) -> Dict[str, Any]:
+    """Keyword arguments for `torch.utils.checkpoint.checkpoint` on `device_type`."""
+    kwargs: Dict[str, Any] = {"use_reentrant": False}
+    if _needs_mps_checkpoint_rng_replay(device_type):
+        kwargs["context_fn"] = _mps_checkpoint_context_fn
+    return kwargs
 
 
 def _autocast_enabled(device_type: str) -> bool:
@@ -791,8 +839,11 @@ class DecisionModel(nn.Module):
             for i, layer in enumerate(self.head.layers):
                 if self.head_checkpointing and self.training and torch.is_grad_enabled():
                     # Non-reentrant checkpointing also trains the head when its input
-                    # is frozen. Default RNG preservation keeps dropout consistent.
-                    h = checkpoint(layer, h, src_key_padding_mask=pad, use_reentrant=False)
+                    # is frozen. On MPS builds where `torch.mps` lacks `_initialized`,
+                    # `_checkpoint_kwargs` replays the MPS RNG state so dropout matches.
+                    h = checkpoint(
+                        layer, h, src_key_padding_mask=pad, **_checkpoint_kwargs(h.device.type)
+                    )
                 elif not self.training and _can_use_cpu_head(layer, h):
                     # The scorer reads the markers; the action head also needs token zero.
                     positions = None

@@ -140,6 +140,14 @@ class TrainConfig:
             raise ValueError("calib_frac must be in [0, 1), got %r" % (self.calib_frac,))
         if isinstance(self.label_smoothing, bool) or not (0.0 <= self.label_smoothing < 1.0):
             raise ValueError("label_smoothing must be in [0, 1), got %r" % (self.label_smoothing,))
+        # Zero makes `clip_grad_norm_` erase updates; a negative limit reverses gradient signs.
+        # Comparing here preserves numeric types such as Decimal while naming malformed values.
+        try:
+            positive_clip = self.grad_clip > 0.0
+        except TypeError:
+            positive_clip = False
+        if isinstance(self.grad_clip, bool) or not positive_clip:
+            raise ValueError("grad_clip must be a positive number, got %r" % (self.grad_clip,))
         if isinstance(self.target_error, bool) or not (0.0 <= self.target_error <= 1.0):
             raise ValueError("target_error must be in [0, 1], got %r" % (self.target_error,))
         if isinstance(self.min_abstain_n, bool) or not isinstance(self.min_abstain_n, int) or self.min_abstain_n < 1:

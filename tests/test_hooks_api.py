@@ -77,6 +77,7 @@ check("HTTP batch response stays outside core exports", "BatchPrediction" in lay
 check("HTTP batch options stay outside core exports", "BatchPredictOptions" in laya.__all__, False)
 check("HTTP aggregate usage stays outside core exports", "BatchUsage" in laya.__all__, False)
 check("HTTP route snapshot stays outside core exports", "RouteSnapshot" in laya.__all__, False)
+check("HTTP route snapshot is defined only in the SDK", hasattr(laya, "RouteSnapshot"), False)
 check("HTTP route options stay outside core exports", "RouteOptions" in laya.__all__, False)
 check("core does not import the HTTP SDK", "laya_client" in sys.modules, False)
 

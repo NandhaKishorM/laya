@@ -97,14 +97,40 @@ All client errors inherit `LayaError`:
 | `LayaAPIError` | Non-2xx response; `status_code` and `detail` preserve HTTP diagnostics |
 | `LayaConnectionError` | Connection, DNS, TLS or interrupted-response failure |
 | `LayaTimeoutError` | A blocking operation timed out; also a `LayaConnectionError` |
-| `LayaResponseError` | A 2xx response contained invalid JSON or required prediction fields |
+| `LayaResponseError` | A 2xx response contained invalid JSON or lacked valid fields for the requested operation |
 
 HTTP error details can be strings, objects or arrays. Error bodies are read up to
 64 KiB; bodies that cannot be decoded as JSON are returned as text. The SDK does not log requests or credentials;
 applications should handle server diagnostics according to their own logging policy.
 
-The client exposes `predict`, `predict_batch` and `health`. It does not implement
+The client exposes `predict`, `predict_batch`, `route` and `health`. It does not implement
 async, local routing, model loading or Python prediction hooks.
+
+## Inspect routing
+
+Ask the deployed Router which checkpoint it would select without running a prediction.
+This uses the same base URL, authentication and timeout as `predict`.
+
+```python
+snapshot = client.route("Ich brauche Hilfe mit meiner Rechnung", lang="de", explain=True)
+print(snapshot["model"], snapshot["repo"], snapshot["reason"])
+print(snapshot["diagnostic"])
+```
+
+`route(state, questions=None, *, model=None, task=None, lang=None, lang_guess=None, explain=False, timeout=None)`
+sends one `POST /v1/route`. Omitted questions become `{}`. A routing hook may need
+only question IDs, so `{"intent": {}}` is valid here. The result is a
+`laya_client.types.RouteSnapshot` dictionary. The server can return a custom model
+name and an attached model can have `repo=None`.
+
+With `explain=True` the server includes `diagnostic`, which may be `None` or
+custom JSON from a routing hook. The client preserves it as returned. If the
+Router does not support explanations, the client surfaces the HTTP error
+without running the hooks a second time.
+
+Routing runs the server's hooks. A snapshot neither checks model readiness nor
+reserves that selection for a future prediction. A server without this endpoint
+returns a `LayaAPIError` (typically 404). The client never falls back to inference.
 
 ## Batch predictions
 
@@ -175,6 +201,11 @@ A tiny offline checkpoint exercises actual HTTP inference. The client process
 has only the SDK installed. This verifies transport and inference parity, not
 pretrained model quality. CI exercises the current server and the 0.4.7 fixture;
 version compatibility is determined by those checks, not by a version handshake.
+
+The routing checks share the TypeScript SDK's model-free server fixture. They
+compare HTTP results with direct Router decisions, check the final hook output
+and verify that the server loads no models and runs no predictions. They also
+cover a Router without explanation support and a server without `/v1/route`.
 
 ## Publishing
 

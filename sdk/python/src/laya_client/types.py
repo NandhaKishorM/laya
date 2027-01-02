@@ -66,5 +66,15 @@ class BatchPrediction(TypedDict):
     total_usage: Usage
 
 
+class _RouteExtensions(TypedDict, total=False):
+    diagnostic: JsonValue
+
+
+class RouteSnapshot(_RouteExtensions):
+    model: str
+    repo: Union[str, None]
+    reason: str
+
+
 class Health(TypedDict):
     status: Literal["ok"]

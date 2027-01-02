@@ -6,9 +6,11 @@ import urllib.parse
 import urllib.request
 from typing import Any, Optional, cast
 
-from ._validation import batch_prediction, expect, json_value, prediction, probability, questions_value, timeout_value
+from ._validation import (
+    batch_prediction, expect, json_value, prediction, probability, questions_value, route_snapshot, timeout_value,
+)
 from .errors import LayaAPIError, LayaConnectionError, LayaResponseError, LayaTimeoutError, LayaValidationError
-from .types import BatchPrediction, Health, MinConfidence, Prediction, Questions, State
+from .types import BatchPrediction, Health, MinConfidence, Prediction, Questions, RouteSnapshot, State
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -92,15 +94,40 @@ class LayaClient:
         batch_prediction(result, questions, len(states))
         return cast(BatchPrediction, result)
 
+    def route(self, state: State, questions: Optional[Questions] = None, *, model: Optional[str] = None,
+              task: Optional[str] = None, lang: Optional[str] = None, lang_guess: Optional[str] = None,
+              explain: bool = False, timeout: Optional[float] = None) -> RouteSnapshot:
+        """Ask the deployed Router which checkpoint it would select, without running inference."""
+        if not isinstance(state, (str, dict, list)):
+            raise LayaValidationError("state must be text, a JSON object or an array")
+        # A routing hook may only need question IDs. Prediction requires complete questions.
+        if questions is None:
+            questions = {}
+        if not isinstance(questions, dict):
+            raise LayaValidationError("questions must be an object")
+        if not isinstance(explain, bool):
+            raise LayaValidationError("explain must be a boolean")
+        body = self._routing_body(questions, model, task, lang, lang_guess)
+        body["state"] = state
+        if explain:
+            body["explain"] = True
+        result = self._request("/v1/route", body, timeout)
+        route_snapshot(result, explain)
+        return cast(RouteSnapshot, result)
+
     @staticmethod
-    def _prediction_body(questions, model, task, lang, lang_guess, max_len, head_max_len, min_confidence):
-        questions_value(questions)
+    def _routing_body(questions, model, task, lang, lang_guess):
         body: dict[str, Any] = {"questions": questions}
         for key, value in (("model", model), ("task", task), ("lang", lang), ("lang_guess", lang_guess)):
             if value is not None:
                 if not isinstance(value, str) or not value.strip():
                     raise LayaValidationError(key + " must be a nonempty string")
                 body[key] = value
+        return body
+
+    def _prediction_body(self, questions, model, task, lang, lang_guess, max_len, head_max_len, min_confidence):
+        questions_value(questions)
+        body = self._routing_body(questions, model, task, lang, lang_guess)
         for key, value in (("max_len", max_len), ("head_max_len", head_max_len)):
             if value is not None:
                 if type(value) is not int or value <= 0:

@@ -202,6 +202,11 @@ has only the SDK installed. This verifies transport and inference parity, not
 pretrained model quality. CI exercises the current server and the 0.4.7 fixture;
 version compatibility is determined by those checks, not by a version handshake.
 
+The routing checks share the TypeScript SDK's model-free server fixture. They
+compare HTTP results with direct Router decisions, check the final hook output
+and verify that the server loads no models and runs no predictions. They also
+cover a Router without explanation support and a server without `/v1/route`.
+
 ## Publishing
 
 Package ownership, versioning and PyPI publication are maintained separately

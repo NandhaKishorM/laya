@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 
 from laya_client import LayaAPIError, LayaClient, LayaConnectionError
 
@@ -78,11 +79,48 @@ def check_batch_http(client, anonymous, fixture, strict, legacy):
             raise AssertionError("Batch request should have failed with HTTP %d" % status)
 
 
-def run(server_python, fixture_path, strict=False, legacy=False):
+def expect_route_error(client, state, status, **options):
+    try:
+        client.route(state, **options)
+    except LayaAPIError as error:
+        assert error.status_code == status, error
+    else:
+        raise AssertionError("Routing should have failed with HTTP %d" % status)
+
+
+def check_routes(client, fixture, legacy_router):
+    if legacy_router:
+        # This Router can select a checkpoint, but cannot explain a decision.
+        assert client.route("hello")["model"] == "english"
+        expect_route_error(client, "hello", 422, explain=True)
+        calls = 1
+    else:
+        for case in fixture["route_cases"]:
+            result = client.route(case["state"], case["questions"], **case["options"])
+            assert result == case["expected"], (result, case["expected"])
+        for diagnostic in (None, {"source": None, "signals": [False, "operator"]}):
+            result = client.route({"operator_diagnostic": diagnostic}, explain=True)
+            assert result == {"model": "support", "repo": None, "reason": "operator override",
+                              "diagnostic": diagnostic}, result
+        expect_route_error(LayaClient(base_url=fixture["baseURL"]), "hello", 401)
+        expect_route_error(client, "x" * 50_001, 413)
+        expect_route_error(client, "hello", 422, model="unregistered/checkpoint")
+        calls = len(fixture["route_cases"]) + 2
+
+    with urllib.request.urlopen(fixture["baseURL"] + "/fixture-counts", timeout=5) as response:
+        counts = json.load(response)
+    assert counts == {"route": calls, "hook": calls, "load": 0, "predict": 0}, counts
+    print("PASS routing over HTTP:", counts, flush=True)
+
+
+def run(server_python, fixture_path, strict=False, legacy=False, routing=False):
     with tempfile.TemporaryDirectory(prefix="laya-sdk-live-") as directory:
         root = Path(directory)
         command = [str(server_python), "-u", str(fixture_path)]
-        if not legacy:
+        if routing:
+            if legacy:
+                command.append("--legacy-router")
+        elif not legacy:
             command.extend(["--tournament", "--batch"])
             if strict:
                 command.append("--strict")
@@ -118,6 +156,12 @@ def run(server_python, fixture_path, strict=False, legacy=False):
                         if time.monotonic() >= deadline or server.poll() is not None:
                             raise
                         time.sleep(0.05)
+                if routing:
+                    check_routes(client, fixture, legacy)
+                    return
+                if legacy:
+                    # v0.4.7 predates /v1/route. Do not substitute a prediction.
+                    expect_route_error(client, "hello", 404)
                 result = client.predict(fixture["state"], fixture["questions"], model="english")
                 expected = fixture["expected"]
                 assert result["model"] == expected["model"]
@@ -206,3 +250,6 @@ if __name__ == "__main__":
     run(args.server_python.resolve(), args.server_fixture.resolve(), legacy=args.legacy_fixture)
     if not args.legacy_fixture:
         run(args.server_python.resolve(), args.server_fixture.resolve(), strict=True)
+        route_fixture = Path(__file__).resolve().parents[3] / "tests" / "sdk_route_server_fixture.py"
+        run(args.server_python.resolve(), route_fixture, routing=True)
+        run(args.server_python.resolve(), route_fixture, routing=True, legacy=True)

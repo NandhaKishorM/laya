@@ -47,6 +47,7 @@ from .common import (
     QTYPES,
     TEMP_MAX,
     TEMP_MIN,
+    _checkpoint_kwargs,
     build_head,
     build_model,
     build_sequence,
@@ -661,7 +662,8 @@ def train_model(model, tok, items: Sequence[Dict[str, Any]], config: TrainConfig
         for p in model.encoder.parameters():
             p.requires_grad_(False)
     elif checkpointing and hasattr(model.encoder, "gradient_checkpointing_enable"):
-        model.encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.encoder.gradient_checkpointing_enable(
+            gradient_checkpointing_kwargs=_checkpoint_kwargs(device.type))
     model.head_checkpointing = checkpointing
     model.to(device).train()
     if config.freeze_encoder:

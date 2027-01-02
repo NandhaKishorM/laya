@@ -6,6 +6,7 @@ import copy
 import os
 from pathlib import Path
 import sys
+import types
 import unittest
 from unittest.mock import patch
 
@@ -15,9 +16,14 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import torch  # noqa: E402
+from torch.utils.checkpoint import checkpoint as torch_checkpoint  # noqa: E402
 from transformers import BertConfig, BertModel  # noqa: E402
 
-from laya.common import DecisionModel  # noqa: E402
+from laya.common import (  # noqa: E402
+    DecisionModel,
+    _checkpoint_kwargs,
+    _mps_checkpoint_context_fn,
+)
 
 
 def tiny_model(head_layers=2):
@@ -34,7 +40,7 @@ def tiny_model(head_layers=2):
     return model
 
 
-def inputs():
+def inputs(device=None):
     torch.manual_seed(42)
     ids = torch.randint(0, 64, (3, 12))
     attention = torch.ones_like(ids)
@@ -42,27 +48,46 @@ def inputs():
     attention[1, 11:] = 0
     positions = torch.tensor([[2, 0, 0], [2, 5, 0], [2, 5, 8]])
     markers = torch.tensor([[1, 0, 0], [1, 1, 0], [1, 1, 1]], dtype=torch.bool)
-    return ids, attention, positions, markers, torch.tensor([0, 2, 1])
+    batch = (ids, attention, positions, markers, torch.tensor([0, 2, 1]))
+    if device is not None:
+        batch = tuple(t.to(device) for t in batch)
+    return batch
 
 
-def training_step(model, *, detach_encoder=False):
-    batch = inputs()
+def _device_rng_state(device):
+    if device is not None and torch.device(device).type == "mps":
+        return torch.mps.get_rng_state().detach().cpu().clone()
+    return torch.get_rng_state().clone()
+
+
+def training_step(model, *, detach_encoder=False, device=None):
+    batch = inputs(device=device)
     optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
     optimizer.zero_grad(set_to_none=True)
     torch.manual_seed(123)
     logits, act = model(*batch, detach_encoder=detach_encoder)
     loss = logits.masked_select(batch[3]).square().mean() + act.square().mean()
     loss.backward()
-    gradients = {name: p.grad.detach().clone() if p.grad is not None else None
+    gradients = {name: p.grad.detach().cpu().clone() if p.grad is not None else None
                  for name, p in model.named_parameters()}
     optimizer.step()
-    return logits.detach(), act.detach(), loss.detach(), gradients, torch.get_rng_state()
+    return (
+        logits.detach().cpu(),
+        act.detach().cpu(),
+        loss.detach().cpu(),
+        gradients,
+        _device_rng_state(device),
+    )
 
 
 class HeadCheckpointingTests(unittest.TestCase):
     def assert_same_step(self, model, **kwargs):
+        device = kwargs.get("device")
         ordinary = copy.deepcopy(model).train()
         checkpointed = copy.deepcopy(model).train()
+        if device is not None:
+            ordinary = ordinary.to(device)
+            checkpointed = checkpointed.to(device)
         ordinary.head_checkpointing = False
         checkpointed.head_checkpointing = True
         expected = training_step(ordinary, **kwargs)
@@ -79,7 +104,9 @@ class HeadCheckpointingTests(unittest.TestCase):
                     torch.testing.assert_close(gradient, other, rtol=1e-5, atol=1e-6)
         self.assertTrue(torch.equal(expected[4], actual[4]), "dropout RNG state changed")
         for name, value in ordinary.state_dict().items():
-            torch.testing.assert_close(value, checkpointed.state_dict()[name], rtol=1e-5, atol=1e-6)
+            torch.testing.assert_close(
+                value.detach().cpu(), checkpointed.state_dict()[name].detach().cpu(), rtol=1e-5, atol=1e-6
+            )
         return actual[3]
 
     def test_enabled_head_recomputes_each_layer_during_backward(self):
@@ -145,6 +172,82 @@ class HeadCheckpointingTests(unittest.TestCase):
         self.assertFalse(model.head_checkpointing)
         with patch("laya.common.checkpoint", side_effect=AssertionError("unexpected checkpoint")):
             training_step(model)
+
+    def test_mps_checkpoint_context_fn_replays_and_restores_rng_state(self):
+        state = [torch.tensor([10], dtype=torch.uint8)]
+        seen_during_layer = []
+
+        fake_mps = types.SimpleNamespace(
+            get_rng_state=lambda: state[0],
+            set_rng_state=lambda new_state: state.__setitem__(0, new_state.clone()),
+        )
+
+        def layer_using_mps_rng(x):
+            cur = int(state[0].item())
+            seen_during_layer.append(cur)
+            state[0] = torch.tensor([cur + 1], dtype=torch.uint8)
+            return (x * float(cur)).sin()
+
+        with patch.object(torch, "mps", fake_mps):
+            x = torch.full((4,), 0.1, requires_grad=True)
+            out = torch_checkpoint(
+                layer_using_mps_rng,
+                x,
+                use_reentrant=False,
+                context_fn=_mps_checkpoint_context_fn,
+            )
+            # Advance caller RNG state between forward and backward.
+            state[0] = torch.tensor([99], dtype=torch.uint8)
+            out.sum().backward()
+
+            self.assertEqual(seen_during_layer, [10, 10])
+            expected_grad = 10.0 * torch.cos(torch.full_like(x, 1.0))
+            torch.testing.assert_close(x.grad, expected_grad)
+            self.assertEqual(int(state[0].item()), 99)
+
+            # Exceptions during recompute still restore the caller's MPS RNG state.
+            fwd_ctx, rec_ctx = _mps_checkpoint_context_fn()
+            with fwd_ctx:
+                state[0] = torch.tensor([12], dtype=torch.uint8)
+            state[0] = torch.tensor([77], dtype=torch.uint8)
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                with rec_ctx:
+                    self.assertEqual(int(state[0].item()), 99)
+                    state[0] = torch.tensor([55], dtype=torch.uint8)
+                    raise RuntimeError("boom")
+            self.assertEqual(int(state[0].item()), 77)
+
+    def test_checkpoint_kwargs_enables_mps_replay_only_when_needed(self):
+        fake_mps_uninit = types.SimpleNamespace(
+            get_rng_state=lambda: torch.zeros(1, dtype=torch.uint8),
+            set_rng_state=lambda _s: None,
+        )
+        fake_mps_init = types.SimpleNamespace(
+            _initialized=True,
+            get_rng_state=lambda: torch.zeros(1, dtype=torch.uint8),
+            set_rng_state=lambda _s: None,
+        )
+        with patch.object(torch, "mps", fake_mps_uninit):
+            self.assertEqual(_checkpoint_kwargs("cpu"), {"use_reentrant": False})
+            self.assertEqual(_checkpoint_kwargs("cuda"), {"use_reentrant": False})
+            mps_kw = _checkpoint_kwargs("mps")
+            self.assertEqual(mps_kw["use_reentrant"], False)
+            self.assertIs(mps_kw["context_fn"], _mps_checkpoint_context_fn)
+
+        with patch.object(torch, "mps", fake_mps_init):
+            self.assertEqual(_checkpoint_kwargs("mps"), {"use_reentrant": False})
+
+    @unittest.skipUnless(torch.backends.mps.is_available(), "MPS unavailable")
+    def test_mps_head_checkpointing_matches_uncheckpointed_gradients_and_rng(self):
+        self.assert_same_step(tiny_model(), device=torch.device("mps"))
+
+    @unittest.skipUnless(torch.backends.mps.is_available(), "MPS unavailable")
+    def test_mps_encoder_and_head_checkpointing_match_uncheckpointed(self):
+        model = tiny_model()
+        model.encoder.gradient_checkpointing_enable(
+            gradient_checkpointing_kwargs=_checkpoint_kwargs("mps")
+        )
+        self.assert_same_step(model, device=torch.device("mps"))
 
 
 if __name__ == "__main__":

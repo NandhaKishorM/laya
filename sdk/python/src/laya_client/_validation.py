@@ -67,6 +67,14 @@ def expect(condition: bool, field: str) -> None:
         raise LayaResponseError("Invalid Laya response: " + field)
 
 
+def route_snapshot(value: Any) -> None:
+    expect(isinstance(value, dict), "route object")
+    expect(isinstance(value.get("model"), str), "route.model")
+    # An attached agent may have no repository. The key is still required.
+    expect("repo" in value and (value["repo"] is None or isinstance(value["repo"], str)), "route.repo")
+    expect(isinstance(value.get("reason"), str), "route.reason")
+
+
 def batch_prediction(value: Any, questions: dict, count: int) -> None:
     expect(isinstance(value, dict), "batch prediction object")
     results = value.get("results")

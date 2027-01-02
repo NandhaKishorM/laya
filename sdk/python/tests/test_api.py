@@ -41,6 +41,19 @@ class APITests(unittest.TestCase):
         self.assertIs(signature.return_annotation, BatchPrediction)
         self.assertEqual(BatchPrediction.__required_keys__, {"results", "total_usage"})
 
+    def test_route_parameters(self):
+        from laya_client.types import RouteSnapshot
+        signature = inspect.signature(LayaClient.route)
+        parameters = signature.parameters
+        self.assertEqual(list(parameters), ["self", "state", "questions", "model", "task", "lang",
+                                           "lang_guess", "timeout"])
+        self.assertIsNone(parameters["questions"].default)
+        for name in list(parameters)[3:]:
+            self.assertEqual(parameters[name].kind, inspect.Parameter.KEYWORD_ONLY)
+            self.assertIsNone(parameters[name].default)
+        self.assertIs(signature.return_annotation, RouteSnapshot)
+        self.assertEqual(RouteSnapshot.__required_keys__, {"model", "repo", "reason"})
+
     def test_constructor_defaults(self):
         parameters = inspect.signature(LayaClient).parameters
         self.assertEqual({k: p.default for k, p in parameters.items()},

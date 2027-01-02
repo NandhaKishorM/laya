@@ -66,5 +66,11 @@ class BatchPrediction(TypedDict):
     total_usage: Usage
 
 
+class RouteSnapshot(TypedDict):
+    model: str
+    repo: Union[str, None]
+    reason: str
+
+
 class Health(TypedDict):
     status: Literal["ok"]

@@ -96,7 +96,7 @@ class LayaClient:
 
     def route(self, state: State, questions: Optional[Questions] = None, *, model: Optional[str] = None,
               task: Optional[str] = None, lang: Optional[str] = None, lang_guess: Optional[str] = None,
-              timeout: Optional[float] = None) -> RouteSnapshot:
+              explain: bool = False, timeout: Optional[float] = None) -> RouteSnapshot:
         """Ask the deployed Router which checkpoint it would select, without running inference."""
         if not isinstance(state, (str, dict, list)):
             raise LayaValidationError("state must be text, a JSON object or an array")
@@ -105,10 +105,14 @@ class LayaClient:
             questions = {}
         if not isinstance(questions, dict):
             raise LayaValidationError("questions must be an object")
+        if not isinstance(explain, bool):
+            raise LayaValidationError("explain must be a boolean")
         body = self._routing_body(questions, model, task, lang, lang_guess)
         body["state"] = state
+        if explain:
+            body["explain"] = True
         result = self._request("/v1/route", body, timeout)
-        route_snapshot(result)
+        route_snapshot(result, explain)
         return cast(RouteSnapshot, result)
 
     @staticmethod

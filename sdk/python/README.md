@@ -112,15 +112,21 @@ Ask the deployed Router which checkpoint it would select without running a predi
 This uses the same base URL, authentication and timeout as `predict`.
 
 ```python
-snapshot = client.route("Ich brauche Hilfe mit meiner Rechnung", lang="de")
+snapshot = client.route("Ich brauche Hilfe mit meiner Rechnung", lang="de", explain=True)
 print(snapshot["model"], snapshot["repo"], snapshot["reason"])
+print(snapshot["diagnostic"])
 ```
 
-`route(state, questions=None, *, model=None, task=None, lang=None, lang_guess=None, timeout=None)`
+`route(state, questions=None, *, model=None, task=None, lang=None, lang_guess=None, explain=False, timeout=None)`
 sends one `POST /v1/route`. Omitted questions become `{}`. A routing hook may need
 only question IDs, so `{"intent": {}}` is valid here. The result is a
 `laya_client.types.RouteSnapshot` dictionary. The server can return a custom model
 name and an attached model can have `repo=None`.
+
+With `explain=True` the server includes `diagnostic`, which may be `None` or
+custom JSON from a routing hook. The client preserves it as returned. If the
+Router does not support explanations, the client surfaces the HTTP error
+without running the hooks a second time.
 
 Routing runs the server's hooks. A snapshot neither checks model readiness nor
 reserves that selection for a future prediction. A server without this endpoint

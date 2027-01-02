@@ -66,7 +66,11 @@ class BatchPrediction(TypedDict):
     total_usage: Usage
 
 
-class RouteSnapshot(TypedDict):
+class _RouteExtensions(TypedDict, total=False):
+    diagnostic: JsonValue
+
+
+class RouteSnapshot(_RouteExtensions):
     model: str
     repo: Union[str, None]
     reason: str

@@ -46,13 +46,14 @@ class APITests(unittest.TestCase):
         signature = inspect.signature(LayaClient.route)
         parameters = signature.parameters
         self.assertEqual(list(parameters), ["self", "state", "questions", "model", "task", "lang",
-                                           "lang_guess", "timeout"])
+                                           "lang_guess", "explain", "timeout"])
         self.assertIsNone(parameters["questions"].default)
         for name in list(parameters)[3:]:
             self.assertEqual(parameters[name].kind, inspect.Parameter.KEYWORD_ONLY)
-            self.assertIsNone(parameters[name].default)
+            self.assertIs(parameters[name].default, False if name == "explain" else None)
         self.assertIs(signature.return_annotation, RouteSnapshot)
         self.assertEqual(RouteSnapshot.__required_keys__, {"model", "repo", "reason"})
+        self.assertEqual(RouteSnapshot.__optional_keys__, {"diagnostic"})
 
     def test_constructor_defaults(self):
         parameters = inspect.signature(LayaClient).parameters

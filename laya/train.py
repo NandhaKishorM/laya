@@ -138,6 +138,9 @@ class TrainConfig:
                 raise ValueError("%s must be a positive integer, got %r" % (name, value))
         if not 0.0 <= self.calib_frac < 1.0:
             raise ValueError("calib_frac must be in [0, 1), got %r" % (self.calib_frac,))
+        # This is a non-negative item cap; zero is valid and requests no calibration holdout.
+        if isinstance(self.calib_max, bool) or not isinstance(self.calib_max, int) or self.calib_max < 0:
+            raise ValueError("calib_max must be a non-negative integer, got %r" % (self.calib_max,))
         if isinstance(self.label_smoothing, bool) or not (0.0 <= self.label_smoothing < 1.0):
             raise ValueError("label_smoothing must be in [0, 1), got %r" % (self.label_smoothing,))
         if isinstance(self.target_error, bool) or not (0.0 <= self.target_error <= 1.0):

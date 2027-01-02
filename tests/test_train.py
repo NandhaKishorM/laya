@@ -657,6 +657,24 @@ class EndToEndTests(unittest.TestCase):
         self.assertIsNone(dry_args.output_dir)
         self.assertTrue(dry_args.dry_run)
 
+    def test_train_config_calib_max_validation(self):
+        TrainConfig().validate()                  # the 400 default
+        TrainConfig(calib_max=1).validate()
+        # Zero is valid and means no calibration holdout.
+        TrainConfig(calib_max=0).validate()
+        self.assertEqual([len(part) for part in split_calibration(list(range(100)), 0, 0.1, 1)],
+                         [100, 0])
+        self.assertEqual([len(part) for part in split_calibration(list(range(100)), 400, 0.0, 1)],
+                         [100, 0])
+
+        # A negative slice bound holds out 99 of 100 items instead of one.
+        self.assertEqual([len(part) for part in split_calibration(list(range(100)), -1, 0.1, 1)],
+                         [1, 99])
+
+        for bad in (-1, -5, -400, 400.0, "400", None, True, False):
+            with self.subTest(calib_max=bad), self.assertRaises(ValueError):
+                TrainConfig(calib_max=bad).validate()
+
     def test_train_config_eval_validation(self):
         cfg = TrainConfig(eval_data="val.csv", target_error=0.15, min_abstain_n=20)
         cfg.validate()

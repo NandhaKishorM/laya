@@ -51,6 +51,15 @@ SILENCE_RMS = 1e-3
 #: A transcript with fewer words than this is noise the transcriber dressed up, not speech.
 MIN_WORDS = 3
 
+# Words with letters or digits in them. Chinese and Japanese put no spaces between words, so a
+# whole sentence would count as one: there a Han character is a word, and so is a run of hiragana
+# or of katakana, which is where Japanese words mostly begin and end.
+_HAN = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_HIRAGANA = r"\u3041-\u3096"
+_KATAKANA = r"\u30a1-\u30fa\u30fc"
+_WORD = re.compile(r"[%s]|[%s]+|[%s]+|[^\W_%s%s%s]+"
+                   % (_HAN, _HIRAGANA, _KATAKANA, _HAN, _HIRAGANA, _KATAKANA))
+
 _NO_FFMPEG = ("video needs the ffmpeg binary on the PATH (brew install ffmpeg, apt install "
               "ffmpeg, or https://ffmpeg.org/download.html); laya takes no Python dependency "
               "for it. Images and audio work without it.")
@@ -148,9 +157,9 @@ def has_speech(wave: Optional[np.ndarray], transcript: Optional[str] = None) -> 
         return False
     if transcript is None:
         return True            # loud enough to be worth transcribing; the caller decides after
-    # Words with letters or digits in them. A tone or music comes back from whisper as rows of
-    # dots or dashes, which split() counts as words and this does not.
-    return len(re.findall(r"[^\W_]+", transcript)) >= MIN_WORDS
+    # A tone or music comes back from whisper as rows of dots or dashes, which split() counts as
+    # words and this does not.
+    return len(_WORD.findall(transcript)) >= MIN_WORDS
 
 
 def sample_frames(path: str, n: int = 4, duration_s: Optional[float] = None) -> Tuple[List, List[float]]:

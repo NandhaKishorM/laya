@@ -1022,6 +1022,21 @@ def test_video_helpers_on_synthetic_clips(tmp_path):
     assert sheet.size == (256, 256), "four frames tile 2x2"
 
 
+def test_a_sentence_written_without_spaces_is_speech():
+    import numpy as np
+    from laya import video as v
+
+    loud = np.full(v.TARGET_SR, 0.1, dtype=np.float32)
+    for said in ("我被重复扣款了请退款",            # I was charged twice, please refund me
+                 "你好，我想取消我的订单",          # hello, I want to cancel my order
+                 "注文をキャンセルしてください",     # please cancel the order
+                 "このアプリはぜんぜんうごかない"):  # this app does not work at all
+        assert v.has_speech(loud, said), said
+    # the word gate still holds: "thank you" in both, and the dots and marks of a tone
+    for noise in ("谢谢", "ありがとうございました", "。。。。。。", "・ ・ ・ ・ ・"):
+        assert not v.has_speech(loud, noise), noise
+
+
 @needs_ffmpeg
 def test_video_bytes_go_through_a_temporary_file(tmp_path):
     from laya import video as v

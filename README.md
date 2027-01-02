@@ -307,6 +307,31 @@ How to do it, on Kaggle or on Apple Silicon: [Fine-Tuning](#fine-tuning).
 
 **[nandhakishorm.github.io/laya](https://nandhakishorm.github.io/laya/)**: guides for [prediction hooks](https://nandhakishorm.github.io/laya/hooks/), [schema-driven decisions](https://nandhakishorm.github.io/laya/structured/), [Docker](https://nandhakishorm.github.io/laya/docker/) and [LangChain and LangGraph](https://nandhakishorm.github.io/laya/langchain/), plus a full [API reference](https://nandhakishorm.github.io/laya/reference/).
 
+## What's new in 0.7.2
+
+A release of fixes. 570 results from the real checkpoints came out identical to 0.7.1.
+
+* **Calibration with `option_order`:** the recorded logits are now put back in your own option order (#1812).
+  Before, one option's score could be compared with another option's label, with no warning. If you fitted
+  temperatures, binning or abstention thresholds on questions that set `option_order`, fit them again.
+* **Forwarded emails are no longer lost:** `clean_email_body` came back empty, or with only the first header
+  line, when nothing was typed above a forward or a reply was written under the quote. It now keeps the
+  message (#1809).
+* **Batches keep `1` and `"1"` apart:** `Router.predict_batch` (#1817) and `laya.evals` (#1818) could put two
+  questions whose option keys differ only in type into one batch, and answer the second with the first one's keys.
+* **`laya.vega.Router`** reads the language of a structured state from its values, so English field names no
+  longer send a message in another language to the English encoder (#1805).
+* **`laya.evals` and `laya-evals`:**
+  * an answer with the same tag twice counts once for that tag (#1813);
+  * a warning says how many labels a built-in metric could not score (#1816), and another says when two
+    compared reports take confidence from different fields (#1822);
+  * a report's question fingerprint keeps the type of each option key (#1823). Ordinary string keys give the
+    same fingerprint as before; a baseline made with other key types may need to be made again.
+* **TypeScript, Java, Go, Rust and .NET** follow the Python fixes that apply to them. Java gains a minimum
+  confidence, hooks and token budgets per call, and `routeBatch` with reasons for each route (#1785, #1787 to
+  #1790). In the browser, cancelling TypeScript's `Agent.load` now stops its downloads (#1819). They are built
+  from this repository and are not part of the PyPI package.
+
 ## What's new in 0.7.1
 
 * **Changed: a `score` answer from the new engine now means what it does on the encoders.** `score` is the
